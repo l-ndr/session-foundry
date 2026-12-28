@@ -697,6 +697,8 @@ async function backgroundChecks() {
       entries.push({ id: 'ask', agent: 'claude', account: 'default', nativeId, cwd: repo, path: path.join(claudeDir, `${nativeId}.jsonl`), updatedAt: '' });
       const key = T.terminalKey('claude', nativeId);
       const send = (text, more) => svc.run({ kind: 'send', session: cloudId('m-bg', 'claude', 'default', nativeId), agent: 'claude', account: 'default', nativeId, text, ...more }, 'mini');
+      // It is idle before that turn too, and a message sent then becomes part of it.
+      await until('its first turn', saw('BG_HELLO'));
       await until('its first turn ends', async () => (await whereIs(dir, nativeId, CLAUDE)).bg?.status === 'idle' && T.readPresence(key)?.state === 'idle');
       await send('ASK_ME');
       await until('its question', () => T.shownQuestion(key));
