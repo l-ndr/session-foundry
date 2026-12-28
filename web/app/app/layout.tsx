@@ -8,7 +8,7 @@ import { Refresh } from '@/components/refresh';
 import { OWN_PROJECT } from '@/edition';
 import { DEMO } from '@/lib/demo';
 import { stateOf } from '@/lib/format';
-import { REPO } from '@/lib/join';
+import { DOCS } from '@/lib/join';
 import { LOCAL } from '@/lib/local';
 import { projectBehind } from '@/lib/setup';
 import { teamNav } from '@/lib/team';
@@ -36,7 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Logo href="/app" />
         <SideNav waiting={waiting} team={team && (team.show ? team.invites : null)} local={LOCAL} live={live} />
         <div className="me">
-          {LOCAL ? <p className="only-here">Only on this computer. <a href={`${REPO}#sync-your-machines`} className="link">Add your other machines</a></p>
+          {LOCAL ? <p className="only-here">Only on this computer. <a href={`${DOCS}/#sync-your-machines`} className="link">Add your other machines</a></p>
             : <form action={signOut}><button><Icon name="out" />Sign out</button></form>}
         </div>
       </aside>
