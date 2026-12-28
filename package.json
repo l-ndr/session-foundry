@@ -52,7 +52,7 @@
     "web/tsconfig.json",
     "web/package.json",
     "web/package-lock.json",
-    "docs",
+    "docs/*.md",
     "SECURITY.md",
     ".agents/skills",
     "README.md",
@@ -67,12 +67,14 @@
     "native": "node cli/native/get.mjs",
     "licenses": "node cli/native/licenses.mjs",
     "prepack": "npm run build && node cli/native/get.mjs --all && npm run licenses",
-    "sf": "node dist/cli/src/cli.js"
+    "sf": "node dist/cli/src/cli.js",
+    "docs": "npm run build && node docs/site/build.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",
     "@electric-sql/pglite-pgvector": "0.2.0",
     "@types/node": "^22.0.0",
+    "marked": "18.4.2",
     "typescript": "^7.1.2"
   }
 }

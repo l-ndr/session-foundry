@@ -43,6 +43,14 @@ Only a pushed version tag can publish.
 A published version can't be changed. If one is bad, release a fix, and
 `npm deprecate session-foundry@<version> "use <version>"`.
 
+## The documentation site
+
+https://l-ndr.github.io/session-foundry/ is README.md, SECURITY.md, the files in `docs/` (but
+this one) and `sf <command> --help`. `docs.yml` publishes it when a change to them reaches main, so it needs
+no new version of sf. It describes main, which may be ahead of the version on npm: when a
+document tells of something that isn't released yet, release soon after.
+`npm run docs` makes it on your machine, in `dist/site/`.
+
 ## The first time
 
 The first version, in this order. Each step needs the one before.
@@ -107,6 +115,8 @@ under Settings.
   and this environment, and a pushed tag runs the `release.yml` of its own commit. So
   your approval is what stands between a tag and a publish. Leave "Prevent self-review"
   off if you are the only maintainer.
+- **Pages: Source, "GitHub Actions".** `docs.yml` publishes the documentation site. It makes the
+  environment `github-pages`, which takes deployments from main only.
 - **Actions, General.** Allow GitHub's own actions and `Swatinem/rust-cache@*`, and require a full commit
   id. Give workflows a read-only token, don't let them approve pull requests, and require
   approval to run workflows for every contributor from outside.

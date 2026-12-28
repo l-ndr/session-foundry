@@ -22,13 +22,14 @@ sessions. `sf --help` and `sf <command> --help` are the command reference.
 ## Commands
 
 ```sh
-npm install                 # dev deps only: TypeScript, Node's types, and PGlite with pgvector (sf local's database, for its tests)
+npm install                 # dev deps only: TypeScript, Node's types, and PGlite with pgvector (sf local's database, for its tests), and marked (the documentation site)
 npm run build               # tsc -> dist/
 npm test                    # build (the native program too, if this version is missing) + all unit tests
 node --test dist/cli/test/sync.test.js        # one file, after a build
 node --test --test-name-pattern "redact" dist/cli/test/sync.test.js
 node cli/test/e2e/run.mjs       # end-to-end, after a build (see below)
 npm run sf -- ls --all      # run the built CLI without npm link
+npm run docs                # the documentation site, in dist/site/; fails on a broken link
 ```
 
 - Node 22+. ESM only (`"type": "module"`, `NodeNext`), so relative imports end
@@ -49,7 +50,7 @@ npm run sf -- ls --all      # run the built CLI without npm link
   `e2e.yml` runs the e2e test, weekly too; `full-ci.yml` starts those three when a pull request
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
   and then skips counts as passed); `release.yml` publishes to npm from a version
-  tag (`docs/releasing.md`). Actions are pinned to a commit, with the version in a comment.
+  tag (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
 - **CI costs money while the repository is private** (macOS minutes are billed 10x, Windows 2x,
   and each job is rounded up to a minute), so a pull request there gets one Linux job, and a merge
   tests nothing again. The `full-ci` label adds everything: Linux, macOS and Windows, the
@@ -290,7 +291,7 @@ Each module starts with a comment on what it does and why; this is the map.
 - **Few settings.** Pick the behaviour that is right for nearly everyone and
   leave out the flag. A new option needs a person who needs it.
 - Update `README.md` (what a new user needs, kept short) or `docs/` (how it
-  works, agents, teams) when user-visible behaviour or commands change, and
+  works, agents, teams), which are also the documentation site (`docs/site/build.mjs`; a new page goes in `PAGES` there), when user-visible behaviour or commands change, and
   `cli/src/help.ts` with it.
 
 ## Security rules
