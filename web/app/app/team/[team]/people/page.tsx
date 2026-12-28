@@ -5,7 +5,7 @@ import { Icon } from '@/components/icons';
 import { Face, Said, TeamHead } from '@/components/team';
 import { origin } from '@/app/login/actions';
 import { invitation } from '@/edition';
-import { REPO } from '@/lib/join';
+import { DOCS } from '@/lib/join';
 import { personName } from '@/lib/overlap';
 import { me } from '@/lib/sf';
 import { mayIn, myTeams, teamOf } from '@/lib/team';
@@ -139,7 +139,7 @@ export default kept(async function People({ params, searchParams }: { params: Pr
           </div>
         </section>
       )}
-      <p className="faint">Groups, your own roles, rules that deny and the log of every change are in <a className="link sm" href={`${REPO}/blob/main/docs/teams.md`}>sf permission <Icon name="external" /></a></p>
+      <p className="faint">Groups, your own roles, rules that deny and the log of every change are in <a className="link sm" href={`${DOCS}/teams.html`}>sf permission <Icon name="external" /></a></p>
     </>
   );
 });

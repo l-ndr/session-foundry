@@ -5,6 +5,7 @@
 import { SUPABASE_KEY, SUPABASE_URL } from './supabase';
 
 export const REPO = 'https://github.com/l-ndr/session-foundry';
+export const DOCS = 'https://l-ndr.github.io/session-foundry';
 /** The placeholder shows in the demo, which has no project. */
 export const PROJECT_URL = SUPABASE_URL || 'https://<project-ref>.supabase.co';
 const key = () => SUPABASE_KEY || '<publishable key>';

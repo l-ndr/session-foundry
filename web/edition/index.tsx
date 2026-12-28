@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { loginCommand, PROJECT_URL, REPO } from '@/lib/join';
+import { DOCS, loginCommand, PROJECT_URL } from '@/lib/join';
 
 /**
  * Everything that is different between this app and sessionfoundry.ai, which is
@@ -28,7 +28,7 @@ export const JOIN_NOTE = '';
 
 /** What to send someone invited to a team. This address is only on this computer, so they join from a terminal. */
 export function invitation(team: string, email: string, _site: string) {
-  const text = `Install sf (${REPO}#install), then run these in your terminal:\n\n${loginCommand(email)}\nsf permission join ${team}`;
+  const text = `Install sf (${DOCS}/#install), then run these in your terminal:\n\n${loginCommand(email)}\nsf permission join ${team}`;
   return { copy: { label: 'Copy the steps', text }, mail: text };
 }
 

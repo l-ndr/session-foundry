@@ -5,7 +5,7 @@ import { Command } from '@/components/copy';
 import { PageHead } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { apiAddress, WebAgents } from '@/edition';
-import { REPO } from '@/lib/join';
+import { DOCS } from '@/lib/join';
 
 export const metadata: Metadata = { title: 'Docs' };
 
@@ -36,7 +36,7 @@ export default async function Docs() {
       <div className="docs">
         <nav className="toc" aria-label="On this page">
           {PARTS.map(([id, name]) => <a key={id} href={`#${id}`}>{name}</a>)}
-          <a href={`${REPO}#readme`}>Full guide <Icon name="external" /></a>
+          <a href={`${DOCS}/`}>Full guide <Icon name="external" /></a>
         </nav>
         <article>
           <section id="connect">
@@ -67,7 +67,7 @@ export default async function Docs() {
             <p>For scripts. Make a token in <Link href="/app/settings#access" className="link">Settings</Link>, then send it with each request. A token reads your sessions and can save chats, but can&apos;t send, start or approve anything.</p>
             <pre className="cmd">{`curl -X POST ${apiAddress(origin)}/search \\
   -H "Authorization: Bearer $SF_TOKEN" -d '{"text": "login bug"}'`}</pre>
-            <a className="link" href={`${REPO}/blob/main/docs/agents.md#the-api`}>All operations <Icon name="external" /></a>
+            <a className="link" href={`${DOCS}/agents.html#the-api`}>All operations <Icon name="external" /></a>
           </section>
         </article>
       </div>
