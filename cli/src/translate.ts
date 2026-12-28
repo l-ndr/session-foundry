@@ -1,15 +1,6 @@
 import { SHELL_TOOL, type SfEvent, type SfSession } from './model.js';
 import { oneLine, truncateMiddle } from './util.js';
 
-export interface TranslateOptions {
-  /** Rough budget for the whole history, in characters (about 4 per token). */
-  maxChars?: number;
-  /** Longest single tool output kept, in characters. */
-  maxToolOutput?: number;
-}
-
-const DEFAULTS: Required<TranslateOptions> = { maxChars: 480_000, maxToolOutput: 12_000 };
-
 /**
  * Prepares a session's events for writing in another agent's format.
  *
@@ -18,10 +9,10 @@ const DEFAULTS: Required<TranslateOptions> = { maxChars: 480_000, maxToolOutput:
  * turn, so the target agent still sees what happened without being handed a
  * tool it doesn't have. Hidden reasoning is dropped, because neither agent
  * accepts the other's. Results without a call are turned into text, and
- * answerCalls pairs the rest as both APIs require.
+ * answerCalls pairs the rest as both APIs require. `maxChars` is a rough budget for
+ * the whole history (about 4 characters a token), `maxToolOutput` for one tool's output.
  */
-export function portableEvents(session: SfSession, opts: TranslateOptions = {}): SfEvent[] {
-  const o = { ...DEFAULTS, ...opts };
+export function portableEvents(session: SfSession, maxChars = 480_000, maxToolOutput = 12_000): SfEvent[] {
   const calls = new Map<string, Extract<SfEvent, { kind: 'tool_call' }>>();
   for (const e of session.events) if (e.kind === 'tool_call') calls.set(e.id, e);
 
@@ -48,7 +39,7 @@ export function portableEvents(session: SfSession, opts: TranslateOptions = {}):
         break;
       case 'tool_result': {
         const call = calls.get(e.callId);
-        const output = truncateMiddle(e.output, o.maxToolOutput);
+        const output = truncateMiddle(e.output, maxToolOutput);
         if (call && call.name === SHELL_TOOL) {
           out.push({ ...e, callId: safeCallId(e.callId), output });
         } else {
@@ -58,7 +49,7 @@ export function portableEvents(session: SfSession, opts: TranslateOptions = {}):
       }
     }
   }
-  return fitBudget(answerCalls(out), o.maxChars);
+  return fitBudget(answerCalls(out), maxChars);
 }
 
 /**
@@ -173,7 +164,7 @@ export function digest(events: SfEvent[], maxChars: number): string {
  * carries the recent history, for a fresh session in any agent.
  */
 export function handoffPrompt(session: SfSession, maxChars = 60_000): string {
-  const events = portableEvents(session, { maxChars: Math.floor(maxChars * 0.8), maxToolOutput: 2000 });
+  const events = portableEvents(session, Math.floor(maxChars * 0.8), 2000);
   const parts: string[] = [
     `You are continuing a coding session that started in ${session.agent}` +
       (session.cwd ? ` in ${session.cwd}` : '') +

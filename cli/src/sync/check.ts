@@ -25,11 +25,6 @@ export function isOnline(lastSeen: string | undefined, now = Date.now()): boolea
   return Boolean(lastSeen) && now - Date.parse(lastSeen!) < ONLINE_WITHIN_MS;
 }
 
-/** Written by the work: when each kind of run is next due (see cli/native/src/check.rs). */
-export function scheduleFile() {
-  return path.join(sfStateDir(), 'schedule');
-}
-
 /** Its date is when a check last ran, which is how sf tells that the scheduler works. */
 export function checkedFile() {
   return path.join(sfStateDir(), 'checked');

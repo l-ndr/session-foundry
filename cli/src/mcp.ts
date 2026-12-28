@@ -6,7 +6,8 @@
  * checks it. The tools that only read what is in the cloud live in the sf-api
  * Edge Function (setup/supabase/functions/sf-api); this passes each JSON-RPC line to
  * it with this machine's sign-in and writes the answer back. The ones in TOOLS
- * (tools.ts there, since an app that connects to sf-api has some of them too) need the machine: remote commands are signed by its device key and encrypted
+ * (tools.ts there, since an app that connects to sf-api has some of them too)
+ * need the machine: remote commands are signed by its device key and encrypted
  * with the content key, and what a session says is decrypted with it. Each
  * runs the command itself, with --json, so a tool can't do more, or anything
  * else, than the command does.
@@ -31,7 +32,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { RUNNING, TOOLS, type Tool } from '../../setup/supabase/functions/sf-api/tools.js';
+import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../setup/supabase/functions/sf-api/tools.js';
 import { Events, Tasks, type Need } from './mcp-push.js';
 import { type Supabase } from './sync/supabase.js';
 import { cliFile } from './util.js';
@@ -97,14 +98,6 @@ export function runCommand(argv: string[], stdin = '', env = process.env): Promi
   });
 }
 
-/** What a command printed, as a tool's result. */
-export function toolResult(out: unknown, isError?: boolean): object {
-  const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
-  // MCP takes only an object as structured content; a list goes as text.
-  const structured = out && typeof out === 'object' && !Array.isArray(out);
-  return { content: [{ type: 'text', text }], ...(structured ? { structuredContent: out } : {}), ...(isError && { isError }) };
-}
-
 /** The version of MCP with no handshake: every request says its version and what the client can do. */
 const MODERN = '2026-07-28';
 const LEGACY = '2025-11-25';
@@ -150,7 +143,7 @@ export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], st
       if (asTask && out?.state === 'sent' && typeof out.message === 'string') return tasks.start(out.message, out.expect?.text);
       return toolResult(out);
     } catch (err) {
-      return { content: [{ type: 'text', text: (err as Error).message }], isError: true };
+      return toolFailure(err);
     }
   };
 

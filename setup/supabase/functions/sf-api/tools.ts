@@ -194,6 +194,16 @@ export const APP_TOOLS: Record<string, Tool> = Object.fromEntries(
   }),
 );
 
+/** What a tool gave, as MCP has it. Only an object goes as structured content; a list is text. */
+export function toolResult(out: unknown, isError?: boolean): object {
+  const text = typeof out === 'string' ? out : JSON.stringify(out, null, 2);
+  const structured = out && typeof out === 'object' && !Array.isArray(out);
+  return { content: [{ type: 'text', text }], ...(structured ? { structuredContent: out } : {}), ...(isError && { isError }) };
+}
+
+/** A tool's failure goes back to the agent as a result it can read and act on. */
+export const toolFailure = (err: unknown) => toolResult((err as Error).message, true);
+
 /** How an agent runs the user's sessions, wherever it is. */
 export const RUNNING =
   "To run the user's sessions from this chat: inbox answers \"what is going on\". Start there, and look again whenever the user comes back with a new message, since not every agent is told by itself. " +

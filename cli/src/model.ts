@@ -63,7 +63,6 @@ export interface SessionInfo extends SessionMetadata {
   syncedAt?: string;
   /** sf_machines.id of the machine a remote session lives on. */
   machineId?: string;
-  imported?: boolean;
   /** running, waiting, idle or error, when known (see remote/). */
   state?: string;
   /** Another team member's session, seen through a team grant: whose it is (their email), and the team's name. */
@@ -98,7 +97,6 @@ export function soundInfo(x: any): SessionInfo | undefined {
   const odd: string[] = [
     ...INFO_TEXT.filter((k) => x[k] !== undefined && typeof x[k] !== 'string'),
     ...INFO_TIMES.filter((k) => x[k] !== undefined && !asTime(x[k])),
-    ...(x.imported === undefined || typeof x.imported === 'boolean' ? [] : ['imported']),
   ];
   const sized = Number.isFinite(x.sizeBytes);
   if (!odd.length && sized) return x;

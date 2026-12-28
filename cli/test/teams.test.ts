@@ -1590,11 +1590,11 @@ test('who changes what a project covers holds what others were given on it', { s
 test('someone who joins or leaves while the team is changed waits their turn', { skip }, async () => {
   const t = team('queue', ['ben']);
   rpc('alice', 'sf_permission_member', { team_name: 'queue', who: email('dan') });
-  const change = (p: Who, what: string) => `select public.sf_permission_${what}`;
+  const change = (what: string) => `select public.sf_permission_${what}`;
   for (const [mine, theirs] of [['carol', 'me'], ['fay', 'me']] as [Who, string][]) {
-    const first = pg.start(id('alice'), `${change('alice', `member('queue', '${email(mine)}', '${machine('alice')}')`)}; select pg_sleep(1)`);
+    const first = pg.start(id('alice'), `${change(`member('queue', '${email(mine)}', '${machine('alice')}')`)}; select pg_sleep(1)`);
     await new Promise((ok) => setTimeout(ok, 300));
-    const second = pg.tryAs(id('dan'), change('dan', `${mine === 'carol' ? 'member' : 'member_rm'}('queue', '${theirs}', '${machine('dan')}')`));
+    const second = pg.tryAs(id('dan'), change(`${mine === 'carol' ? 'member' : 'member_rm'}('queue', '${theirs}', '${machine('dan')}')`));
     assert.equal(await first, 0);
     assert.equal(second.error, undefined);
   }

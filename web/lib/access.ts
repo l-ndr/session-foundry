@@ -16,7 +16,7 @@ export interface Access {
   /** as is the role it comes from. */
   access: (Folder & { who: string; can: Can[]; as: string })[];
 }
-export const folderId = (f: Folder) => `folder:${f.project ?? ''}/${f.folder}`;
+const folderId = (f: Folder) => `folder:${f.project ?? ''}/${f.folder}`;
 export type Level = 'own' | 'see' | 'read' | 'steer';
 
 /** Six colours that stay apart for colour-blind eyes too; someone past the sixth is grey rather than a second green. */
@@ -83,7 +83,7 @@ export function tree(people: Person[], groups: Group[]): Place[] {
 const SAYS: Record<Level, string> = { own: 'Only their own', see: 'Sees', read: 'Reads all', steer: 'Steers' };
 // A role or a guardrail can allow steering without the transcripts.
 const says = (can: Can[]) => SAYS[levelOf(can)] + (can.includes('steer') && !can.includes('read') ? ', no transcripts' : '');
-export const levelOf = (can: Can[]): Level => (can.includes('steer') ? 'steer' : can.includes('read') ? 'read' : can.includes('see') ? 'see' : 'own');
+const levelOf = (can: Can[]): Level => (can.includes('steer') ? 'steer' : can.includes('read') ? 'read' : can.includes('see') ? 'see' : 'own');
 
 export function graph({ access, folders }: Access, people: Person[], groups: Group[], note: (f: Folder, sessions: number) => string,
   until: (who: string, project: string | null, as: string) => string | undefined = () => undefined) {

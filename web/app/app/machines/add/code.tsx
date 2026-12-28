@@ -10,7 +10,7 @@ export function MachineCode() {
   return (
     <form action={act} className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
       {made.code && <Command text={made.code} prompt={false} />}
-      {made.until && <p role="status" style={{ fontSize: 14 }}>Works once, until {new Date(made.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Whoever types it is signed in as you, so keep it out of chats.</p>}
+      {made.until && <p role="status">Works once, until {new Date(made.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Whoever types it is signed in as you, so keep it out of chats.</p>}
       {made.error && <p role="alert" className="alert">{made.error}</p>}
       <div><button className={made.code ? 'button sm' : 'button primary'} disabled={busy}>{busy ? 'Making…' : made.code ? 'Get another code' : 'Get a code'}</button></div>
     </form>

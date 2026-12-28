@@ -21,11 +21,11 @@ export async function listTokens(): Promise<TokenRow[]> {
 /** Letters, digits, spaces and . @ - _, as sf-api allows, at most 60. */
 export const tokenName = (s: string) => s.replace(/[^\w .@-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 
-export async function createToken(name: string, accessToken?: string): Promise<string> {
+export async function createToken(name: string): Promise<string> {
   if (DEMO) return 'sf_demo_' + 'x'.repeat(24);
   const res = await fetch(`${SUPABASE_URL}/functions/v1/sf-api/tokens`, {
     method: 'POST',
-    headers: { apikey: SUPABASE_KEY, authorization: `Bearer ${accessToken ?? (await token())}`, 'content-type': 'application/json' },
+    headers: { apikey: SUPABASE_KEY, authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
     body: JSON.stringify({ name }),
     cache: 'no-store',
   });

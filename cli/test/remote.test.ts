@@ -380,7 +380,6 @@ test('send, approve and deny: a hosted session on another machine, end to end', 
   assert.equal((await client.waitingOn(session))?.request, w2.request);
   assert.equal((await events()).filter((e) => e.k === 'text' && e.text === 'tool ran: rm -rf build').length, 1, 'only the one that was approved ran');
   const reason = 'example-denial-value';
-  const { writeFileSync } = await import('node:fs');
   const cwd = mkdtempSync(path.join(tmp, 'sender-'));
   writeFileSync(path.join(cwd, '.env'), 'LOCAL_SETTING=' + reason);
   const denial = await client.send({ ...entry, cwd }, (ref) => ({
@@ -426,7 +425,6 @@ test('send, approve and deny: a hosted session on another machine, end to end', 
 });
 
 test('a hosted approval withheld during redaction returns only while the same prompt is pending', async (t) => {
-  const { writeFileSync } = await import('node:fs');
   const { requestId } = await import('../src/remote/protocol.js');
   const cwd = mkdtempSync(path.join(tmp, 'retry-'));
   mkdirSync(path.join(process.env.SF_HOME_OVERRIDE!, '.claude'), { recursive: true });

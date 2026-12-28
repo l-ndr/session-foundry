@@ -14,7 +14,6 @@ export type Method = 'fork' | 'translate' | 'handoff';
 
 export interface ForkPlan {
   method: Method;
-  from: Entry;
   to: Account;
   /** What will be shown to the user before running. */
   summary: string;
@@ -74,7 +73,6 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
   if (!crossProvider) {
     return {
       method: 'fork',
-      from,
       to,
       crossProvider,
       summary: `Forking ${label} into a new session under ${agent}/${to.name}; the original is untouched.`,
@@ -88,7 +86,6 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
     `other tool calls from ${from.agent} are shown as text. Hidden reasoning from ${from.agent} is not carried over.${partial ? ` ${partial}` : ''})`;
   return {
     method: 'translate',
-    from,
     to,
     crossProvider,
     summary: `Forking ${label} into a new ${agent} session under ${agent}/${to.name}; the original is untouched. Its history will be sent to ${agent}'s provider.`,
@@ -115,7 +112,6 @@ export function handoffPlan(from: Entry, to: Account, opts: ForkOptions): ForkPl
   const target = ADAPTERS[to.agent];
   return {
     method: 'handoff',
-    from,
     to,
     crossProvider: to.agent !== from.agent,
     summary: `Starting a new ${to.agent} session under ${to.agent}/${to.name} with a summary of ${from.agent}/${from.account} ${from.id} as its first prompt.`,

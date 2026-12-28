@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import { Command, CopyButton } from '@/components/copy';
 import { kept, PageHead } from '@/components/dash';
 import { addMachine, loginCommand } from '@/edition';
@@ -8,6 +9,10 @@ import { myMachines } from '@/lib/team';
 import { MachineCode } from './code';
 
 export const metadata: Metadata = { title: 'Add a machine' };
+
+const Step = ({ title, children }: { title: string; children: ReactNode }) => (
+  <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}><h3>{title}</h3>{children}</div></li>
+);
 
 // Connecting a computer: an agent can do it from one prompt, or a person runs
 // a few commands. Either way the person signs it in with a one-time code from here.
@@ -36,13 +41,12 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
       {!byHand ? (
         <div className="card stack" style={{ padding: 28, '--gap': '16px' } as React.CSSProperties}>
           <ol className="steps">
-            <li><div><h3>Copy this prompt</h3><p style={{ fontSize: 14 }}>It tells the agent where to get sf and how to set it up for your account.</p></div></li>
-            <li><div><h3>Paste it into Claude Code or Codex on the {first ? 'machine' : 'new machine'}</h3><p style={{ fontSize: 14 }}>It installs everything and stops only for what is yours to do.</p></div></li>
-            <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
-              <h3>Run the one command it gives you, in your own terminal, and type this code</h3>
+            <Step title="Copy this prompt"><p>It tells the agent where to get sf and how to set it up for your account.</p></Step>
+            <Step title={`Paste it into Claude Code or Codex on the ${first ? 'machine' : 'new machine'}`}><p>It installs everything and stops only for what is yours to do.</p></Step>
+            <Step title="Run the one command it gives you, in your own terminal, and type this code">
               <MachineCode />
-              <p style={{ fontSize: 14 }}>{secret}</p>
-            </div></li>
+              <p>{secret}</p>
+            </Step>
           </ol>
           <pre className="cmd prompt-box">{prompt}</pre>
           <div><CopyButton text={prompt} label="Copy setup prompt" className="button primary" /></div>
@@ -50,28 +54,24 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
       ) : (
         <div className="card" style={{ padding: 28 }}>
           <ol className="steps">
-            <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
-              <h3>Install sf</h3>
-              <p style={{ fontSize: 14 }}>Needs Node 22 or newer.</p>
+            <Step title="Install sf">
+              <p>Needs Node 22 or newer.</p>
               <Command text={INSTALL} />
-            </div></li>
-            <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
-              <h3>Sign it in</h3>
+            </Step>
+            <Step title="Sign it in">
               <Command text={loginCommand} />
-              <p style={{ fontSize: 14 }}>It asks for a code:</p>
+              <p>It asks for a code:</p>
               <MachineCode />
-              <p style={{ fontSize: 14 }}>{secret}</p>
-            </div></li>
-            <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
-              <h3>Keep it in sync</h3>
-              <p style={{ fontSize: 14 }}>A small check every minute uploads what changed. On macOS, give <code>sf-check</code> Full Disk Access first if your code is in Documents or Desktop.</p>
+              <p>{secret}</p>
+            </Step>
+            <Step title="Keep it in sync">
+              <p>A small check every minute uploads what changed. On macOS, give <code>sf-check</code> Full Disk Access first if your code is in Documents or Desktop.</p>
               <Command text="sf daemon install" />
-            </div></li>
-            <li><div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
-              <h3>Optional: let your other machines reach it</h3>
-              <p style={{ fontSize: 14 }}>Send messages to its sessions and start new ones from anywhere. Then <Link href="/app/docs#connect" className="link">connect your agents</Link>.</p>
+            </Step>
+            <Step title="Optional: let your other machines reach it">
+              <p>Send messages to its sessions and start new ones from anywhere. Then <Link href="/app/docs#connect" className="link">connect your agents</Link>.</p>
               <Command text="sf remote on" />
-            </div></li>
+            </Step>
           </ol>
         </div>
       )}

@@ -204,7 +204,6 @@ interface SessionRow extends TurnRow {
   updated_at: string;
   synced_at: string | null;
   size_bytes: number;
-  imported: boolean;
 }
 
 /**
@@ -219,7 +218,7 @@ export async function remoteSessions(sb: Supabase, ownMachineId: string, keys?: 
     // session of the project in id order, looking for the few this person may read.
     sb.selectAll<SessionRow>(
       'sf_sessions',
-      `select=id,owner_id,team_id,machine_id,agent,account,native_id,meta,created_at,updated_at,synced_at,size_bytes,imported,state,state_at,progress_at&deleted_at=is.null&machine_id=neq.${ownMachineId}${only ? `&${only}` : ''}&order=owner_id.asc,id.asc`,
+      `select=id,owner_id,team_id,machine_id,agent,account,native_id,meta,created_at,updated_at,synced_at,size_bytes,state,state_at,progress_at&deleted_at=is.null&machine_id=neq.${ownMachineId}${only ? `&${only}` : ''}&order=owner_id.asc,id.asc`,
     ),
   ]);
   // Team members' sessions come too (setup/supabase/schema.sql, sf_read): say whose they are.
@@ -251,7 +250,6 @@ export async function remoteSessions(sb: Supabase, ownMachineId: string, keys?: 
       machine: names.get(r.machine_id) ?? r.machine_id.slice(0, 8),
       machineId: r.machine_id,
       remoteId: r.id,
-      imported: r.imported,
       state: moved ? 'running' : (r.state ?? undefined),
       stateAt: moved ?? r.state_at ?? undefined,
       ...(r.owner_id && me && r.owner_id !== me && { owner: asText(dir?.people?.[r.owner_id]) ?? 'a team member', team: r.team_id ? dir?.teams?.[r.team_id] : undefined }),

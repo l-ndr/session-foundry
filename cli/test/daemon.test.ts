@@ -15,13 +15,15 @@ process.env.SF_CREDSTORE = 'file';
 for (const v of ['SF_CHAT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) delete process.env[v];
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 mkdirSync(process.env.SF_STATE_DIR, { recursive: true, mode: 0o700 });
+/** Written by the native work: when each kind of run is next due (cli/native/src/check.rs). */
+const scheduleFile = path.join(process.env.SF_STATE_DIR, 'schedule');
 
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { lightFetch } = await import('../src/sync/http.js');
 const { Supabase, saveProject } = await import('../src/sync/supabase.js');
 const { deleteSecret, getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
-const { isOnline, scheduleFile } = await import('../src/sync/check.js');
+const { isOnline } = await import('../src/sync/check.js');
 const { WORK_NODE_FLAGS, launchdPlist, nativeCheck, needsNative, runnerFile, runnerLines, serviceNode, installService, serviceStatus, systemdService, uninstallService, windowsTask } = await import('../src/sync/daemon.js');
 const { lock, remoteSessions } = await import('../src/sync/engine.js');
 const { nodePath } = await import('../src/util.js');
@@ -116,7 +118,7 @@ interface Schedule {
 /** The schedule file as the work writes it (cli/native/src/work.rs write_schedule). */
 function writeSchedule(s: Schedule) {
   const lines = [`since\t${s.since}`, `soon\t${s.soon}`, `late\t${s.late}`, `beat\t${s.beat}`, `peek\t${s.peek}`, `progress\t${s.progress ?? 0}`, ...s.config.map((f) => `config\t${f}`), ...s.roots.map((r) => `root\t${r.depth}\t${r.dir}`)];
-  writeFileSync(scheduleFile(), lines.join('\n') + '\n', { mode: 0o600 });
+  writeFileSync(scheduleFile, lines.join('\n') + '\n', { mode: 0o600 });
 }
 
 const due = (now: number) => execFileSync(native!, ['--due', process.env.SF_STATE_DIR!, String(now)], { encoding: 'utf8' }).trim();
@@ -158,7 +160,7 @@ test('the check starts the work only for new transcripts, changed settings, a he
   assert.equal(due(now), 'no', 'no heartbeat when the schedule has none');
   schedule({ soon: now + 1000, beat: now + 86400_000 });
   assert.equal(due(now), 'beat', 'the clock was set back');
-  rmSync(scheduleFile());
+  rmSync(scheduleFile);
   assert.equal(due(now), 'yes', 'first run');
 });
 
@@ -201,7 +203,7 @@ test('the check asks whether commands wait once a minute, only with remote contr
   schedule(now + 60_000);
   assert.equal(peek(now + 59_000), 'no');
   assert.equal(peek(now + 60_000), 'yes');
-  rmSync(scheduleFile());
+  rmSync(scheduleFile);
   assert.equal(peek(now), 'no', 'no schedule: the whole work runs first');
 });
 
@@ -352,8 +354,8 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
     });
   /** Moves the schedule as if this much time had passed. */
   const later = (ms: number) => {
-    const t = readFileSync(scheduleFile(), 'utf8').replace(/^(soon|late)\t(\d+)/gm, (_, k, v) => `${k}\t${Number(v) - ms}`);
-    writeFileSync(scheduleFile(), t);
+    const t = readFileSync(scheduleFile, 'utf8').replace(/^(soon|late)\t(\d+)/gm, (_, k, v) => `${k}\t${Number(v) - ms}`);
+    writeFileSync(scheduleFile, t);
   };
   try {
     assert.match(await check(), /pushed 1 lines/);
@@ -371,8 +373,8 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
     assert.match(await check(), /pushed 1 lines/);
 
     // The heartbeat alone: one update of last_seen, no transcripts read, the rest of the schedule kept.
-    const before = readFileSync(scheduleFile(), 'utf8');
-    writeFileSync(scheduleFile(), before.replace(/^beat\t\d+/m, `beat\t${Date.now() - 1000}`));
+    const before = readFileSync(scheduleFile, 'utf8');
+    writeFileSync(scheduleFile, before.replace(/^beat\t\d+/m, `beat\t${Date.now() - 1000}`));
     const beatFrom = s.fake.requests.length;
     s.fake.tables.sf_machines[0].last_seen = '2026-01-01T00:00:00.000Z';
     assert.equal(await check(), '');
@@ -380,7 +382,7 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
     assert.ok(isOnline(s.fake.tables.sf_machines[0].last_seen));
     // ...which carries how busy this machine is, for sf new's suggestions.
     assert.ok(s.fake.tables.sf_machines[0].cpus > 0 && s.fake.tables.sf_machines[0].load_at);
-    const after = readFileSync(scheduleFile(), 'utf8');
+    const after = readFileSync(scheduleFile, 'utf8');
     assert.equal(after.replace(/^beat.*\n/m, ''), before.replace(/^beat.*\n/m, ''));
     assert.ok(Number(after.match(/^beat\t(\d+)/m)![1]) > Date.now() + 240_000);
 

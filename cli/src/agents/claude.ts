@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { asText, asTime, SHELL_TOOL, type Message, type SessionInfo, type SfSession } from '../model.js';
-import { portableEvents, type TranslateOptions } from '../translate.js';
+import { portableEvents } from '../translate.js';
 import { asPrompt, homeDir, oneLine, parseLines, RAW_TEXT, readHeadTail, readJsonl, risingClock, scanJsonl, textOf, uuidFrom, uuidv4 } from '../util.js';
 
 /**
@@ -213,20 +213,11 @@ export function claudeSaid(given: any): Message | undefined {
   return { role: 'user', text, ts: e.timestamp };
 }
 
-export interface WriteOptions extends TranslateOptions {
-  sessionId?: string;
-  cwd?: string;
-  /** Claude Code version to stamp; any recent one works. */
-  version?: string;
-  /** Short note appended as the last assistant message. */
-  note?: string;
-}
-
-/** Writes a session as a Claude Code transcript. Returns the new session id and its JSONL text. */
-export function writeClaude(session: SfSession, opts: WriteOptions = {}): { sessionId: string; jsonl: string } {
-  const sessionId = opts.sessionId ?? uuidv4();
+/** Writes a session as a Claude Code transcript, `note` as its last message. Returns the new session id and its JSONL text. */
+export function writeClaude(session: SfSession, opts: { cwd?: string; note?: string } = {}): { sessionId: string; jsonl: string } {
+  const sessionId = uuidv4();
   const cwd = opts.cwd ?? session.cwd ?? process.cwd();
-  const events = portableEvents(session, opts);
+  const events = portableEvents(session);
   if (opts.note) events.push({ kind: 'message', role: 'assistant', text: opts.note });
 
   const base = {
@@ -234,7 +225,7 @@ export function writeClaude(session: SfSession, opts: WriteOptions = {}): { sess
     userType: 'external',
     cwd,
     sessionId,
-    version: opts.version ?? '2.1.0',
+    version: '2.1.0', // any recent one works
     ...(session.gitBranch ? { gitBranch: session.gitBranch } : {}),
   };
   const lines: string[] = [];
