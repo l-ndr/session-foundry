@@ -29,14 +29,13 @@ const PAGES = [
 ];
 
 const escape = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const plain = (html) => html.replace(/<[^>]+>/g, '');
 const code = (text, dim) => `<pre tabindex="0"><code>${dim ? escape(text).replace(/(^|\s)# .*$/gm, '<i>$&</i>') : escape(text)}</code></pre>\n`;
 
 /** A heading's anchor, as GitHub makes it, so that a link works in both places. */
 function slugs() {
   const seen = new Map();
   return (text) => {
-    const slug = text.replace(/&[a-z0-9#]+;/g, '').trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
+    const slug = text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-');
     const n = seen.get(slug) ?? 0;
     seen.set(slug, n + 1);
     return n ? `${slug}-${n}` : slug;
@@ -67,9 +66,9 @@ function href(link, page) {
 function render(page) {
   const slug = slugs();
   page.headings = [];
-  const heading = (depth, html) => {
-    const id = slug(plain(html));
-    page.headings.push({ id, depth, html: plain(html) });
+  const heading = (depth, text, html = escape(text)) => {
+    const id = slug(text);
+    page.headings.push({ id, depth, text });
     return depth === 1 ? `<h1 id="${id}">${html}</h1>\n` : `<h${depth} id="${id}"><a href="#${id}">${html}</a></h${depth}>\n`;
   };
   if (!page.source) {
@@ -80,7 +79,7 @@ function render(page) {
   }
   const marked = new Marked({
     renderer: {
-      heading({ tokens, depth }) { return heading(depth, this.parser.parseInline(tokens)); },
+      heading({ tokens, depth }) { return heading(depth, this.parser.parseInline(tokens, this.parser.textRenderer), this.parser.parseInline(tokens)); },
       link({ href: to, tokens }) { return `<a href="${escape(href(to, page))}">${this.parser.parseInline(tokens)}</a>`; },
       code({ text, lang }) { return code(text, lang === 'sh'); },
       // Wide tables scroll by themselves on a phone.
@@ -94,7 +93,7 @@ function menu(current) {
   return `<ul>${PAGES.map((p) => {
     const sections = p === current ? p.headings.filter((h) => h.depth === 2) : [];
     return `<li><a href="${p.file}"${p === current ? ' aria-current="page"' : ''}>${p.name}</a>`
-      + (sections.length ? `<ul>${sections.map((h) => `<li><a href="#${h.id}">${h.html}</a></li>`).join('')}</ul>` : '') + '</li>';
+      + (sections.length ? `<ul>${sections.map((h) => `<li><a href="#${h.id}">${escape(h.text)}</a></li>`).join('')}</ul>` : '') + '</li>';
   }).join('')}</ul>`;
 }
 
