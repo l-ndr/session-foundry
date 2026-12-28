@@ -43,9 +43,9 @@ test('frontmatter: one-line, quoted and folded descriptions; names Claude Code a
   assert.deepEqual(parseSkill(skill('deploy', 'Run it.')), { name: 'deploy', description: 'Deploy the shop to staging.' });
   assert.deepEqual(parseSkill('---\nname: "a-b"\ndescription: >\n  Two\n  lines.\nother: x\n---\nbody'), { name: 'a-b', description: 'Two lines.' });
   assert.deepEqual(parseSkill('no frontmatter'), {});
-  // sf-api reads what anyone signed in sends, so a line made to be slow must not be: this one took seconds.
+  // sf-api reads what anyone signed in sends, so a line made to be slow must not be: this one took many seconds.
   const start = Date.now();
-  parseSkill(`---\nname:${' '.repeat(200_000)}\u2028x\n---\n`);
+  parseSkill(`---\nname:${' '.repeat(200_000)}x\u2028x\n---\n`);
   assert.ok(Date.now() - start < 1000);
   assert.throws(() => checkSkill('just text'), /frontmatter/);
   assert.throws(() => checkSkill(skill('Deploy It', 'x')), /can't be a skill name/);
