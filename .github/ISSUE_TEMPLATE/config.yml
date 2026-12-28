@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/l-ndr/session-foundry/discussions
+    about: How to do something, or whether sf can.
+  - name: Report a security problem
+    url: https://github.com/l-ndr/session-foundry/security/advisories/new
+    about: Privately, please, not in an issue.

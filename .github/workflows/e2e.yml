@@ -1,0 +1,41 @@
+# The newest claude and codex, against sf: do they still resume what sf writes and run
+# its hooks? No accounts, a local fake model. Weekly too, since the agents change their
+# formats without a change here. Not required for a merge: a new agent release can fail
+# it on a change that has nothing to do with it. A private repository pays for its minutes, so there
+# pull requests run it only with the full-ci label; run it on your own machine instead.
+name: agents
+on:
+  # Not labeled: full-ci.yml starts this when the full-ci label is added.
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: ['cli/src/**', 'cli/native/src/**', 'cli/test/e2e/**', '.github/workflows/e2e.yml']
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agents-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  e2e:
+    name: real claude and codex
+    if: ${{ !github.event.repository.private || github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            cli/native
+            cli/native/redact
+          key: ubuntu-latest
+          save-if: false
+      - run: npm ci && npm run build
+      - run: rustup target add wasm32-unknown-unknown && npm run native
+      - run: npm install -g @anthropic-ai/claude-code @openai/codex && claude --version && codex --version
+      - run: node cli/test/e2e/run.mjs

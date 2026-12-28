@@ -1,0 +1,32 @@
+# The full-ci label on a pull request, in a private repository: starts CI, the native check and the
+# agents test on the pull request's branch, as starting each by hand does. They then run every
+# system, the native builds and the end-to-end test. AGENTS.md says what that costs and when to use it.
+# While the label stays, each push runs them again. A pull request opened with the label may run
+# them twice, once for being opened and once for the label, so add it afterwards.
+#
+# It is a workflow of its own because a pull request gets other labels too. A workflow that listens
+# for labels starts for every one of them, and the jobs it then skips count as passed. Here that is
+# one job with a name nothing requires. A public repository runs everything for every pull request,
+# so there the label starts nothing.
+name: full CI
+on:
+  pull_request:
+    types: [labeled]
+permissions: {}
+jobs:
+  start:
+    name: start every workflow
+    # Only for a branch of this repository: a fork's is not here to start them on.
+    if: >-
+      github.event.label.name == 'full-ci' && github.event.repository.private &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start them
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.head_ref }}
+    steps:
+      - run: for workflow in ci.yml native.yml e2e.yml; do gh workflow run "$workflow" --ref "$BRANCH"; done

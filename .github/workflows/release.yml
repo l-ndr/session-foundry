@@ -1,0 +1,98 @@
+# A version tag (v1.2.3, the version in package.json) becomes a GitHub release and the npm
+# package. docs/releasing.md has the steps. Started by hand it only builds the package, as a rehearsal.
+#
+# npm trusts this workflow by name (trusted publishing), so there is no npm token to keep
+# or leak, and npm records which commit and run built the package.
+name: release
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read # to check who built the native programs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      # No npm cache: nothing another workflow could have written goes into a release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - name: The tag is package.json's version, on main
+        if: github.ref_type == 'tag'
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')" || { echo "::error::the tag and package.json's version differ"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+      - run: npm ci
+      # prepack builds it and brings every system's native program from its own release.
+      - run: mkdir out && npm pack --pack-destination out
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Only what native.yml built on main goes into a package, so that everyone can check it
+      # (SECURITY.md). A release made while the repository was private has no attestation.
+      - name: The native programs are the ones native.yml built
+        if: ${{ !github.event.repository.private }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            import wasm from "./setup/supabase/functions/sf-api/redact.wasm.js";
+            writeFileSync(process.argv[1], Buffer.from(wasm, "base64"));' "$RUNNER_TEMP/sf-redact.wasm"
+          for file in cli/native/bin/*/sf-check* "$RUNNER_TEMP/sf-redact.wasm"; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/native.yml" --source-ref refs/heads/main
+          done
+      # Exercise the published binary and Wasm that prepack downloaded. A stale
+      # native version or missing redactor should fail before the tag is released.
+      - run: npm test
+      - run: bash .github/scripts/check-package.sh out/*.tgz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: package, path: out/*.tgz }
+  github:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package, path: out }
+      - name: Release notes from the merged pull requests
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && exit 0 # run again after npm failed
+          # Named, or GitHub would compare with the last native-v release.
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre=--latest ;; esac
+          if [ -n "$last" ]; then notes=(--generate-notes --notes-start-tag "$last"); else notes=(--notes "The first release."); fi
+          gh release create "$GITHUB_REF_NAME" out/*.tgz --verify-tag "$pre" "${notes[@]}"
+  npm:
+    # Never from a private repository: the package would publish its code.
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.repository.private
+    needs: github
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package, path: out }
+      # No token: npm trusts this workflow and environment for a package that exists
+      # (docs/releasing.md, The first time), and adds the provenance itself.
+      - name: Publish
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) tag=next ;; *) tag=latest ;; esac
+          npm publish ./out/*.tgz --access public --tag "$tag"

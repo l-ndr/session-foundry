@@ -1,0 +1,156 @@
+# Builds sf's native program (cli/native/, the check and the upload) for each system and
+# tries it there, the check with the system's own scheduler. On main it is published as a release, which
+# npm run native downloads on machines without Rust.
+#
+# A private repository pays for its minutes (macOS 10x, Windows 2x), so there it runs on main, where the
+# release needs it, when started by hand, and on a pull request labelled full-ci (for changes to the
+# scheduler or other platform code); ci.yml tests the program on Linux for the others. A public one always runs it.
+name: native check
+on:
+  # Not labeled: full-ci.yml starts this when the full-ci label is added.
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: ['cli/native/**', 'cli/src/sync/**', '.github/workflows/native.yml', '.github/scripts/check-package.sh']
+  push:
+    branches: [main]
+    paths: ['cli/native/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-${{ github.ref }}
+  # Never on main: a publish cut short leaves a draft release behind. The next run waits instead.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  build:
+    if: ${{ !github.event.repository.private || github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        here: [linux-x64, darwin-arm64, win32-x64]
+    runs-on: ${{ matrix.here == 'darwin-arm64' && 'macos-latest' || matrix.here == 'win32-x64' && 'windows-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      # rustc's own linker, and clang for ring's C and assembly (the upload's TLS),
+      # so no musl or cross gcc is needed.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CC_aarch64_unknown_linux_musl: clang
+      CC_x86_64_unknown_linux_musl: clang
+      # Every target built here, as rust-target:name. The darwin-x64 build is cross-compiled on Apple silicon.
+      TARGETS: >-
+        ${{ matrix.here == 'darwin-arm64' && 'aarch64-apple-darwin:darwin-arm64 x86_64-apple-darwin:darwin-x64'
+        || matrix.here == 'win32-x64' && 'x86_64-pc-windows-msvc:win32-x64'
+        || 'x86_64-unknown-linux-musl:linux-x64 aarch64-unknown-linux-musl:linux-arm64' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      # Reuses the crates and build output of the last run on main, so most of the Rust build is skipped.
+      # Only main saves, so pull requests don't fill the cache with copies of their own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            cli/native
+            cli/native/redact
+          key: ${{ matrix.here }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        working-directory: cli/native
+        run: |
+          mkdir -p out
+          ext=${{ runner.os == 'Windows' && '.exe' || '' }}
+          for t in $TARGETS; do
+            rustup target add "${t%%:*}"
+            cargo build --release --locked --target "${t%%:*}"
+            cp "target/${t%%:*}/release/sf-check$ext" "out/sf-check-${t##*:}$ext"
+          done
+          if [ "${{ matrix.here }}" = linux-x64 ]; then
+            # The redactor for the sf-api Edge Function; one build serves every machine.
+            rustup target add wasm32-unknown-unknown
+            (cd redact && cargo build --release --locked --target wasm32-unknown-unknown)
+            cp redact/target/wasm32-unknown-unknown/release/sf_redact.wasm out/sf-redact.wasm
+          fi
+          mkdir -p "bin/${{ matrix.here }}"
+          cp "out/sf-check-${{ matrix.here }}$ext" "bin/${{ matrix.here }}/sf-check$ext"
+          ls -l out
+      - name: Unit tests of the upload
+        working-directory: cli/native
+        run: cargo test --release --locked
+      - run: npm ci && npm run build
+      - name: Same decisions and output as the Node side
+        run: node --test dist/cli/test/daemon.test.js dist/cli/test/native-sync.test.js
+      - name: The Edge Function's redactor against the machines' one
+        if: matrix.here == 'linux-x64'
+        run: node cli/native/get.mjs --if-missing && node --test dist/cli/test/save.test.js
+      - name: Run by the system's scheduler
+        run: node cli/native/try-service.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sf-native-${{ matrix.here }}
+          path: cli/native/out/*
+  # Exercise the archive before the new native version exists on GitHub.
+  # This job only reads the artifacts of this run and has no publish permissions.
+  package:
+    if: github.ref != 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: cli/native/out, pattern: sf-native-*, merge-multiple: true }
+      - run: npm ci && npm run build && npm run licenses
+      - run: node cli/native/get.mjs --from-build && npm pack --ignore-scripts
+      - run: bash .github/scripts/check-package.sh ./session-foundry-*.tgz
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # the attestation, as is the next one
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: out, merge-multiple: true }
+      - name: Each version is published once
+        id: version
+        run: |
+          tag="native-v$(sed -n 's/^version = "\(.*\)"/\1/p' cli/native/Cargo.toml)"
+          # A draft is what a publish that was cut short leaves. Nothing was published, so start again.
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then gh release delete "$tag" --yes; fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            # So a change without a new version would never reach machines that download it,
+            # and their upload would fall behind sf.
+            if ! git diff --quiet "$tag" HEAD -- cli/native/src cli/native/redact cli/native/.cargo cli/native/Cargo.toml cli/native/Cargo.lock; then
+              echo "::error::cli/native/ changed since $tag; raise the version in cli/native/Cargo.toml"
+              exit 1
+            fi
+            exit 0
+          fi
+          # npm run native checks the program it downloads against this list.
+          node cli/native/licenses.mjs && cp cli/native/THIRD_PARTY_LICENSES.txt out/sf-licenses.txt
+          (cd out && sha256sum sf-* > SHA256SUMS && cat SHA256SUMS)
+          echo "new=$tag" >> "$GITHUB_OUTPUT"
+      # Proves these files came from this workflow and commit: gh attestation verify. Before the
+      # release, so that none is ever published without it. Private repositories don't have it.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.version.outputs.new && !github.event.repository.private
+        with: { subject-path: 'out/*' }
+      - name: Publish it
+        if: steps.version.outputs.new
+        env:
+          TAG: ${{ steps.version.outputs.new }}
+        run: |
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" --latest=false --title "$TAG" --notes "sf's native program: the background check, the hooks and the upload. npm run native downloads it."

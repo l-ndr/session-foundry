@@ -1,0 +1,24 @@
+[package]
+name = "sf-redact"
+version = "2.21.0"
+edition = "2021"
+publish = false
+description = "The redactor of sf-check (../src/redact.rs) as WebAssembly, for the sf-api Edge Function."
+
+[lib]
+crate-type = ["cdylib"]
+
+# The same crates and versions as sf-check's redactor.
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+regex = "1"
+regex-automata = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

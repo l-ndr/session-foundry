@@ -1,0 +1,33 @@
+[package]
+name = "sf-check"
+version = "2.21.0"
+edition = "2021"
+publish = false
+description = "Session Foundry's native program: the scheduled check, the hooks, and the background upload."
+
+# Each of these is for something Rust's standard library lacks. Kept to well-known crates.
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+regex = "1"
+regex-automata = "0.4"
+brotli = "7"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+# The TLS ureq already uses, named here for the Realtime WebSocket (ws.rs): no new crates.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+ring = "0.17"
+
+# Already in the tree through ring and the TLS crates; for sf attach's terminal (pty.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Fast for the upload; the check costs about the same either way (a few ms, 2-3 MB).
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

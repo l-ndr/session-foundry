@@ -1,0 +1,150 @@
+// Sample data for a preview without a Supabase project (SF_DEMO=1), so the
+// dashboard can be looked at, designed and screenshotted before any account
+// exists. Never on in production: the dashboard then reads only sf-api.
+
+import { inProject, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
+import type { Account } from './live';
+import type { FileRow, Machine, Message, Ops, Progress, Session } from './sf';
+
+export const DEMO = ['1', 'team', 'invited', 'new-team'].includes(process.env.SF_DEMO ?? '');
+
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const S = (id: string, title: string, machine: string, agent: string, folder: string, branch: string, state: string, min: number): Session => ({
+  id, title, machine, agent, account: agent === 'claude' ? 'work' : 'personal', folder: `/home/you/code/${folder}`, branch, state,
+  updated_at: ago(min), attach: `sf attach ${id}`, ...(inProject(folder) && { team: 'acme', project: inProject(folder) }),
+});
+
+const SESSIONS: Session[] = [
+  S('k3f9a1c2', 'Fix the large file upload test', 'laptop', 'claude', 'sf-cli', 'fix/upload', 'waiting', 4),
+  S('h9p3e7d0', 'OAuth consent page', 'workstation', 'claude', 'web-app', 'main', 'waiting', 42),
+  S('b7m2c4f8', 'Billing page and invoices', 'laptop', 'codex', 'web-app', 'billing', 'running', 1),
+  S('s4n1b9a3', 'Search index migration', 'build-server', 'claude', 'api', 'main', 'running', 6),
+  S('t8v5d2e6', 'API integration tests', 'build-server', 'codex', 'api', 'tests', 'idle', 95),
+  S('d2r7f1a4', 'Windows setup guide', 'workstation', 'codex', 'docs', 'main', 'idle', 380),
+  S('m6q8a2b5', 'Bump dependencies', 'laptop', 'claude', 'sf-cli', 'main', 'idle', 1500),
+  ...TEAM_SESSIONS,
+];
+
+const MACHINES: Machine[] = [
+  { id: 'm1', name: 'laptop', platform: 'darwin', online: true, last_seen: ago(0.5), load: { cpus: 10, load1: 3.1, mem_free_pct: 41 } },
+  { id: 'm2', name: 'workstation', platform: 'linux', online: true, last_seen: ago(1), load: { cpus: 16, load1: 12.8, mem_free_pct: 22 } },
+  { id: 'm3', name: 'build-server', platform: 'linux', online: true, last_seen: ago(0.5), load: { cpus: 32, load1: 30.2, mem_free_pct: 18 } },
+];
+
+export function demoActivity() {
+  return Object.fromEntries(MACHINES.map((m) => {
+    const rows = SESSIONS.filter((s) => !s.owner && s.machine === m.name);
+    return [m.id, { count: rows.length, recent: rows.filter((s) => Date.parse(s.updated_at) >= Date.now() - 86_400_000) }];
+  }));
+}
+
+const step = (text: string, state: 'done' | 'doing' | 'todo') => ({ text, state });
+const PROGRESS: Record<string, Progress> = {
+  ...TEAM_PROGRESS,
+  b7m2c4f8: {
+    plan: [step('Show the current plan and next payment', 'done'), step('List past invoices, newest first', 'done'), step('Link each invoice to its PDF', 'done'),
+      step('Test an account with no invoices', 'doing'), step('Check it on a phone', 'todo')],
+  },
+  s4n1b9a3: { last: 'Copying rows to the new index, 70% done' },
+};
+
+// One short conversation per session, oldest first: [minutes ago, who, text].
+type Turn = [number, 'user' | 'assistant', string];
+const TALK: Record<string, Turn[]> = {
+  ...TEAM_TALK,
+  k3f9a1c2: [
+    [64, 'user', 'The large file upload test fails on CI but passes here. Find out why and fix it.'],
+    [40, 'assistant', 'The test streams a 60 MB fixture, and the CI runner has a 50 MB limit on request bodies, so the upload is cut off. I split the fixture into chunks of 8 MB and the test passes locally.'],
+    [12, 'user', 'Good. Run the whole suite before you push.'],
+    [4, 'assistant', 'All 412 tests pass. One question before I push: the fix also changes the upload limit in the config to 8 MB chunks. Should I keep that, or only change the test?'],
+  ],
+  h9p3e7d0: [
+    [80, 'user', 'Build the OAuth consent page. Show the app name, what it can read, and Allow or Cancel.'],
+    [42, 'assistant', 'The page is ready and shows the app name, the two read scopes and both buttons. Should Cancel send people back to the app with an error, as the OAuth spec says, or keep them here?'],
+  ],
+  b7m2c4f8: [
+    [35, 'user', 'Add a billing page: current plan, next payment, and past invoices with a PDF link.'],
+    [18, 'assistant', 'Plan and next payment are done. I am adding the invoice list now, newest first, with 12 on a page.'],
+    [1, 'assistant', 'The invoice list works. Writing tests for an account with no invoices.'],
+  ],
+  s4n1b9a3: [
+    [50, 'user', 'Move the search index to the new schema without downtime.'],
+    [6, 'assistant', 'The new index is built beside the old one and 70% of the rows are copied. I switch reads over once both give the same results.'],
+  ],
+  t8v5d2e6: [
+    [140, 'user', 'Write integration tests for the orders API.'],
+    [95, 'assistant', 'All **24 tests** pass:\n\n- creating an order, with and without a coupon\n- paying, and a payment that fails\n- cancelling, once and twice\n\nCancelling twice returned a 500. I fixed `cancelOrder` to return a 409.'],
+  ],
+  d2r7f1a4: [
+    [420, 'user', 'Write a setup guide for Windows.'],
+    [380, 'assistant', 'The guide covers installing, signing in and the scheduled task, with the three errors people meet most.'],
+  ],
+  m6q8a2b5: [
+    [1530, 'user', 'Bump the dependencies and check nothing breaks.'],
+    [1500, 'assistant', 'Updated 9 packages. The suite passes, and none of them has a breaking change that touches us.'],
+  ],
+};
+const said = (id: string): Message[] => (TALK[id] ?? []).map(([min, role, text], seq) => ({ seq, role, text, ts: ago(min) }));
+
+const FILES: FileRow[] = [
+  { session_id: 'k3f9a1c2', path: '/home/you/code/sf-cli/docs/upload-limits.md', size_bytes: 3120, updated_at: ago(30) },
+  { session_id: 's4n1b9a3', path: '/home/you/code/api/docs/index-migration.md', size_bytes: 5480, updated_at: ago(44) },
+  { session_id: 'd2r7f1a4', path: '/home/you/code/docs/windows-setup.md', size_bytes: 7900, updated_at: ago(380) },
+];
+
+export function demo(op: keyof Ops, input: any): unknown {
+  const find = (id: string) => SESSIONS.find((s) => s.id.startsWith(id)) ?? SESSIONS[0];
+  switch (op) {
+    case 'machines': return { machines: MACHINES };
+    case 'ls': return { sessions: SESSIONS.filter((s) => !input?.on || s.machine === input.on).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, input?.n ?? 20)
+      .map((s) => ({ ...s, progress: PROGRESS[s.id], last_message: said(s.id).findLast((m) => m.role === 'assistant')?.text })) };
+    case 'search': {
+      const q = String(input.text).toLowerCase();
+      const hits = SESSIONS.flatMap((s) => {
+        if (input.on && s.machine !== input.on) return [];
+        const m = said(s.id).findLast((x) => x.text.toLowerCase().includes(q)) ?? (`${s.title} ${s.folder}`.toLowerCase().includes(q) ? said(s.id).at(-1) : undefined);
+        return m ? [{ session: s, seq: m.seq, role: m.role, snippet: m.text }] : [];
+      });
+      return { mode: 'hybrid', hits };
+    }
+    case 'status': {
+      const s = find(input.id);
+      return { session: s, progress: PROGRESS[s.id] ?? null, last_input: said(s.id).findLast((m) => m.role === 'user'), last_reply: said(s.id).at(-1), online: true, as_of: ago(0.5), age_seconds: 30 };
+    }
+    case 'show': {
+      const s = find(input.id);
+      return { session: { ...s, last_message: said(s.id).at(-1)?.text }, messages: said(s.id), more: false };
+    }
+    case 'read': {
+      const text = DOCS[String(input.path).split('/').pop() ?? ''] ?? '';
+      return { path: input.path, size: text.length, text, next_offset: null };
+    }
+    case 'files': return { files: input?.id ? FILES.filter((f) => find(input.id).id === f.session_id) : FILES };
+  }
+}
+
+const DOCS: Record<string, string> = {
+  'upload-limits.md': '# Upload limits\n\nThe CI runner refuses any request body over **50 MB**. Files go up in chunks, so the size of a file no longer matters.\n\n## What applies where\n\n| Place | Limit |\n| --- | --- |\n| CI runner | 50 MB a request |\n| Upload chunk | 8 MB |\n| Whole file | none |\n\n## Change the chunk size\n\n1. Set `UPLOAD_CHUNK_MB` in the config.\n2. Run the upload tests.\n\n```\nnpm test -- upload\n```',
+  'index-migration.md': '# Search index migration\n\nThe new index is built beside the old one, so search keeps working.\n\n1. Build the new index.\n2. Copy the rows.\n3. Compare results from both.\n4. Switch reads, then drop the old index.',
+  'windows-setup.md': '# Set up on Windows\n\n1. Install Node 22 or newer.\n2. Install the CLI and sign in.\n3. Turn on the scheduled task.\n\n## Common errors\n\n- **Command not found**: open a new terminal.\n- **Access denied**: run the install as yourself, not as an administrator.\n- **Nothing syncs**: check the task in Task Scheduler.',
+};
+
+export const DEMO_ACCOUNTS: Account[] = [
+  { agent: 'claude', account: 'default', state: 'signed-in', email: 'you@example.com' },
+  { agent: 'claude', account: 'work', state: 'signed-out' },
+  { agent: 'codex', account: 'personal', state: 'signed-in', email: 'you@example.com' },
+];
+
+export const DEMO_BROWSERS = [{ id: 'demo-3', name: 'Safari on iPhone', created_at: ago(60 * 24) }];
+
+/** What Attach shows: a still of an agent's screen. */
+export const demoScreen = (s: Session) => [
+  `\x1b[1m${s.agent === 'codex' ? 'Codex' : 'Claude Code'}\x1b[0m  \x1b[2m${s.folder}\x1b[0m`, '',
+  ...said(s.id).flatMap((m) => [m.role === 'user' ? `\x1b[2m>\x1b[0m \x1b[7m ${m.text} \x1b[0m` : `\x1b[32m●\x1b[0m ${m.text.replaceAll('\n', '\r\n  ')}`, '']),
+  '\x1b[2m────────────────────────────────\x1b[0m', '> \x1b[2m(sample screen: on your own sessions you type here)\x1b[0m',
+].join('\r\n');
+
+export const DEMO_TOKENS = [
+  { id: 'demo-1', name: 'ci-reader', created_at: ago(60 * 24 * 9), last_used_at: ago(60 * 3), scope: null },
+  { id: 'demo-2', name: 'app Claude', created_at: ago(60 * 24 * 2), last_used_at: ago(15), scope: null },
+];

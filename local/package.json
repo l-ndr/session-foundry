@@ -1,0 +1,10 @@
+{
+  "name": "session-foundry-local-db",
+  "private": true,
+  "description": "What sf local downloads the first time: a Postgres that runs inside Node, with pgvector.",
+  "type": "module",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-pgvector": "0.2.0"
+  }
+}

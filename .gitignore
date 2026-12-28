@@ -1,0 +1,23 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+
+# Logs
+*.log
+
+# Settings and secrets of your own
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# The native program and the redactor: built or downloaded by npm run native
+cli/native/target/
+cli/native/redact/target/
+cli/native/bin/
+cli/native/THIRD_PARTY_LICENSES.txt
+setup/supabase/functions/sf-api/redact.wasm.js
+/setup/supabase/.temp/
+/setup/supabase/.branches/

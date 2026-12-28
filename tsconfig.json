@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist",
+    "rootDir": ".",
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "declaration": false,
+    "sourceMap": false
+  },
+  "include": ["cli/src/**/*.ts", "cli/test/**/*.ts", "setup/src/**/*.ts", "setup/test/**/*.ts", "local/src/**/*.ts", "local/test/**/*.ts", "setup/supabase/functions/sf-api/index.ts", "setup/supabase/functions/sf-embed/index.ts"]
+}

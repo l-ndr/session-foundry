@@ -1,0 +1,235 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { askSecret, confirm } from '../../cli/src/prompt.js';
+import { NATIVE_VERSION } from '../../cli/src/sync/daemon.js';
+import { deleteSecret, getSecret, setSecret } from '../../cli/src/sync/credstore.js';
+import type { Fetch } from '../../cli/src/sync/supabase.js';
+import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
+
+/**
+ * What sf-setup puts in a Supabase project, and how: the database
+ * (setup/supabase/schema.sql and auto-embed.sql) and the Edge Functions
+ * (setup/supabase/functions/*), through Supabase's Management API, so there is
+ * no SQL to paste and no Supabase CLI to install.
+ *
+ * It needs a personal access token (supabase.com/dashboard/account/tokens),
+ * which can do anything on the account, so it is kept only if you say so (in
+ * the credential store, credstore.ts): it comes from SUPABASE_ACCESS_TOKEN,
+ * the Supabase CLI's own login file, or that store, or it is asked for.
+ */
+
+/**
+ * The version of the setup, which the project keeps (sf_setup_version). Raise it
+ * with any change to setup/supabase/ that sf or the web app needs, and the lowest
+ * version that part works with: NEEDS_SETUP in cli/src/sync/supabase.ts for sf, in
+ * web/lib/setup.ts for the web app. A security fix in setup/supabase/ raises all
+ * three, though sf and the app would work without it: only then is anyone told to
+ * run sf-setup.
+ */
+export const SETUP_VERSION = 17;
+
+/** The Edge Functions sf deploys. Each checks callers themselves, so Supabase's JWT check is off. */
+export const FUNCTIONS = ['sf-embed', 'sf-pair', 'sf-api'] as const;
+
+const API = 'https://api.supabase.com/v1/projects';
+const TOKENS_PAGE = 'https://supabase.com/dashboard/account/tokens';
+const TOKEN_SECRET = 'supabase-access-token';
+
+/** A file of the setup, as this sf has it. */
+export function supabaseFile(...parts: string[]): string {
+  return readFileSync(path.join(PACKAGE_ROOT, 'setup', 'supabase', ...parts), 'utf8');
+}
+
+export function functionSource(slug: string): string {
+  return supabaseFile('functions', slug, 'index.ts');
+}
+
+// A checkout may still have the previous release's generated module. Check the
+// version and the compiled interface without executing JavaScript from the file.
+export function checkRedactor(text: string): void {
+  const match = /^\/\/ ([^,\r\n]+), made by npm run native from cli\/native\/redact\r?\nexport default '([A-Za-z0-9+/]+={0,2})';\r?\n?$/.exec(text);
+  if (!match || match[1] !== NATIVE_VERSION) throw new Error('Expected the redactor for ' + NATIVE_VERSION);
+  const module = new WebAssembly.Module(Buffer.from(match[2], 'base64'));
+  const names = new Map(WebAssembly.Module.exports(module).map((e) => [e.name, e.kind]));
+  if (names.get('memory') !== 'memory' || ['alloc', 'free', 'redact'].some((n) => names.get(n) !== 'function')) {
+    throw new Error('Incomplete redactor');
+  }
+}
+
+/** The SQL that records the version; it goes last, so it is only there once the rest ran. */
+const VERSION_SQL = `
+create or replace function public.sf_setup_version() returns text language sql immutable as $$ select '${SETUP_VERSION}'::text $$;
+revoke all on function public.sf_setup_version() from public, anon;
+grant execute on function public.sf_setup_version() to authenticated;
+`;
+
+/**
+ * The database: the schema, the once-a-minute job that has sf-embed give new
+ * messages their vectors (it calls the project at this URL), and an email that
+ * may make an account.
+ */
+export function databaseSql(url: string, email?: string): string {
+  if (!/^https:\/\/[^'\s]+$/.test(url)) throw new Error(`Not a project URL: ${url}`);
+  const allow = email ? `\ninsert into public.sf_allowed_emails (email) values ('${email.toLowerCase().replace(/'/g, "''")}') on conflict (email) do update set invited = false;\n` : '';
+  return supabaseFile('schema.sql') + supabaseFile('auto-embed.sql').replace('{{project_url}}', url.replace(/\/$/, '')) + allow;
+}
+
+/** All of it, version included, to run by hand after the functions are deployed. */
+export const printedSql = (url: string, email?: string) => databaseSql(url, email) + VERSION_SQL;
+
+async function call(token: string, method: string, route: string, o: { json?: unknown; form?: FormData }, fetchImpl: Fetch) {
+  const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+  if (o.json) headers['content-type'] = 'application/json';
+  const res = await fetchImpl(API + route, { method, headers, body: o.json ? JSON.stringify(o.json) : o.form });
+  if (!res.ok) {
+    const text = await res.text();
+    if (res.status === 401) throw new Error(`Supabase refused the access token (expired or revoked). Make a new one at ${TOKENS_PAGE}.`);
+    if (res.status === 403) throw new Error(`This access token may not change that project. Set SUPABASE_ACCESS_TOKEN to one from the Supabase account that owns it (${TOKENS_PAGE}).`);
+    throw new Error(`Supabase management API ${route.split('?')[0]}: ${res.status} ${text}`);
+  }
+  return res;
+}
+
+/** Runs SQL as the database owner. */
+export async function managementQuery<T = any>(ref: string, token: string, query: string, fetchImpl: Fetch = fetch): Promise<T[]> {
+  return (await call(token, 'POST', `/${ref}/database/query`, { json: { query } }, fetchImpl)).json() as Promise<T[]>;
+}
+
+/** The projects this token can reach. */
+export async function listProjects(token: string, fetchImpl: Fetch = fetch): Promise<{ ref: string; name: string; region: string }[]> {
+  const rows = (await (await call(token, 'GET', '', {}, fetchImpl)).json()) as { ref?: string; id: string; name: string; region: string }[];
+  return rows.map((p) => ({ ref: p.ref ?? p.id, name: p.name, region: p.region }));
+}
+
+/**
+ * The key sf signs in with, which is public by design: the publishable one, or
+ * the older anon key. The answer lists the secret keys too, so only these two are ever
+ * looked at, and one that comes back masked counts as none.
+ */
+export async function publicKey(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<string | undefined> {
+  const keys = (await (await call(token, 'GET', `/${ref}/api-keys`, {}, fetchImpl)).json()) as { name: string; type?: string | null; api_key?: string | null }[];
+  const key = (keys.find((k) => k.type === 'publishable') ?? keys.find((k) => k.name === 'anon'))?.api_key ?? '';
+  return /^(sb_publishable_[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/.test(key) ? key : undefined;
+}
+
+/** A change to the project's sign-in settings, or false where Supabase refuses it in the words of `refusal`. */
+async function authConfig(ref: string, token: string, json: Record<string, unknown>, refusal: RegExp, fetchImpl: Fetch): Promise<boolean> {
+  try {
+    await call(token, 'PATCH', `/${ref}/config/auth`, { json }, fetchImpl);
+    return true;
+  } catch (err) {
+    if (refusal.test((err as Error).message)) return false;
+    throw err;
+  }
+}
+
+/** The emailed sign-in code: the most digits Supabase takes, and as long as a pairing code lasts. */
+export const CODE_DIGITS = 10;
+export const CODE_SECONDS = 600;
+
+/**
+ * Makes the emailed sign-in code 10 digits, good for 10 minutes; Supabase starts a project with 6 and an hour.
+ * Supabase Auth counts guesses by the address they come from (30, and 30 more every 5 minutes), not by the
+ * account, and a wrong guess leaves the code as it is (internal/api/verify.go and apilimiter in
+ * github.com/supabase/auth). So only its length stands against someone with many addresses: with a thousand,
+ * a code of 6 digits is guessed within its hour four times in ten, and one of 10 digits within its 10 minutes
+ * once in a hundred thousand. The link in the email is made from the same code, so this protects both.
+ * False where Supabase refuses the change, whatever its reason (any 4xx but a refused token): the project
+ * works with the code as it is, and one that could not be set up at all would be no safer.
+ */
+export async function signInCode(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
+  return authConfig(ref, token, { mailer_otp_length: CODE_DIGITS, mailer_otp_exp: CODE_SECONDS }, /config\/auth: 4\d\d /, fetchImpl);
+}
+
+/**
+ * Has sign-in emails carry the code rather than only a link, which is easier
+ * to use on a machine without a browser. False where the plan can't change the
+ * templates (free projects on Supabase's own email service): the link works too.
+ */
+export async function emailCodes(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
+  const subject = 'Your Session Foundry sign-in code';
+  const content = '<p>Your sign-in code is <strong>{{ .Token }}</strong></p>';
+  return authConfig(ref, token, {
+    mailer_subjects_magic_link: subject,
+    mailer_templates_magic_link_content: content,
+    mailer_subjects_confirmation: subject,
+    mailer_templates_confirmation_content: content,
+  }, /entitlement_required|email template/i, fetchImpl);
+}
+
+// Prepare all the files before the first write. Deploy exactly what we checked,
+// even if another process updates the installation while the SQL runs.
+function functionForm(slug: string): FormData {
+  const form = new FormData();
+  form.append('metadata', JSON.stringify({ name: slug, entrypoint_path: 'index.ts', verify_jwt: false }));
+  form.append('file', new Blob([functionSource(slug)], { type: 'application/typescript' }), 'index.ts');
+  if (slug === 'sf-api') {
+    const name = 'redact.wasm.js';
+    try {
+      const text = supabaseFile('functions', slug, name);
+      checkRedactor(text);
+      form.append('file', new Blob([text], { type: 'application/javascript' }), name);
+    } catch {
+      throw new Error(`sf-api needs a working redactor for ${NATIVE_VERSION}. Run npm --prefix "${PACKAGE_ROOT}" run native, then retry sf-setup.`);
+    }
+  }
+  return form;
+}
+
+/** Database first (the functions read its tables), then the functions, then the version. */
+export async function provision(ref: string, token: string, sql: string, log: (s: string) => void, fetchImpl: Fetch = fetch) {
+  const functions = FUNCTIONS.map((slug) => ({ slug, form: functionForm(slug) }));
+  // A concurrent upload can still be writing tables the schema needs.
+  // Only retry a confirmed rollback, never an ambiguous network failure.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await managementQuery(ref, token, sql, fetchImpl);
+      break;
+    } catch (err) {
+      if (attempt >= 3 || !/ERROR:\s*40P01:/.test((err as Error).message)) throw err;
+      log('The database was busy. Retrying setup.');
+      await wait(250 * attempt);
+    }
+  }
+  log('Set up the database: tables, row-level security, search and the automatic vectors.');
+  for (const { slug, form } of functions) {
+    try {
+      await call(token, 'POST', `/${ref}/functions/deploy?slug=${slug}`, { form }, fetchImpl);
+    } catch (err) {
+      const msg = (err as Error).message;
+      if (msg.includes(TOKENS_PAGE)) throw err;
+      throw new Error(`${msg}\nThe database is set up. Retry sf-setup or, from ${path.join(PACKAGE_ROOT, 'setup')}, run npx supabase functions deploy ${slug} --no-verify-jwt --project-ref ${ref}`);
+    }
+    log(`Deployed the Edge Function ${slug}.`);
+  }
+  await managementQuery(ref, token, VERSION_SQL, fetchImpl);
+}
+
+/** The Supabase CLI keeps its login here when it has no keychain to use. */
+function cliToken(): string | undefined {
+  try {
+    return readFileSync(path.join(homeDir(), '.supabase', 'access-token'), 'utf8').trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * An access token from where you already keep one, or asked for, in a terminal
+ * only: an agent running this can't type a secret, and mustn't see one. One typed
+ * here is kept in the OS credential store only if you agree.
+ */
+export async function accessToken(ask = Boolean(process.stdin.isTTY)): Promise<string | undefined> {
+  const found = process.env.SUPABASE_ACCESS_TOKEN?.trim() || getSecret(TOKEN_SECRET) || cliToken();
+  if (found || !ask) return found;
+  const typed = (await askSecret(`Supabase access token (make one at ${TOKENS_PAGE}):`)).trim();
+  if (!typed) return undefined;
+  if (await confirm("Keep it in this machine's credential store, for the next sf-setup?", false)) setSecret(TOKEN_SECRET, typed);
+  return typed;
+}
+
+/** After Supabase refused `token`, so the next run asks again. One from elsewhere leaves the kept one alone. */
+export function forgetToken(token: string) {
+  if (getSecret(TOKEN_SECRET) === token) deleteSecret(TOKEN_SECRET);
+}

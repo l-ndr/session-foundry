@@ -1,0 +1,13 @@
+# Dependencies, and what Next.js writes
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Logs
+*.log
+
+# Settings and secrets of your own
+.env
+.env.*
+!.env.example

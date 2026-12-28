@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+/**
+ * Shared skills (cli/src/sync/skills.ts): saved redacted through sf_skill_save,
+ * read back with their versions, and read by agents through sf-api.
+ */
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-skills-'));
+process.env.SF_STATE_DIR = path.join(tmp, 'state');
+process.env.SF_CREDSTORE = 'file';
+process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
+
+const { Supabase } = await import('../src/sync/supabase.js');
+const { setSecret } = await import('../src/sync/credstore.js');
+const sk = await import('../src/sync/skills.js');
+const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
+const { fakeSupabase } = await import('./fake-supabase.js');
+const { nativeCheck } = await import('../src/sync/daemon.js');
+
+setSecret('refresh-token', 'rt');
+const fake = fakeSupabase();
+const sb = new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, fake.impl);
+const machine = 'm1';
+// Stands in for the native redactor; built here so secret scanners don't flag the repo.
+const secret = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
+const redactor = (s: string) => s.split(secret).join('[REDACTED:github_token]');
+
+const skill = (name: string, steps: string, description = 'Deploy the shop to staging.') => `---\nname: ${name}\ndescription: ${description}\n---\n\n${steps}\n`;
+
+test('skill history remains complete on projects with a one-row limit', async () => {
+  const small = fakeSupabase(1);
+  small.tables.sf_skill_versions.push(...[1, 2, 3].map((version) => ({ name: 'shop', version })));
+  const client = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, small.impl);
+  assert.deepEqual((await sk.skillVersions(client, 'shop')).map((v) => v.version), [3, 2, 1]);
+});
+
+test('frontmatter: one-line, quoted and folded descriptions; names Claude Code accepts', () => {
+  assert.deepEqual(sk.parseSkill(skill('deploy', 'Run it.')), { name: 'deploy', description: 'Deploy the shop to staging.' });
+  assert.deepEqual(sk.parseSkill('---\nname: "a-b"\ndescription: >\n  Two\n  lines.\nother: x\n---\nbody'), { name: 'a-b', description: 'Two lines.' });
+  assert.deepEqual(sk.parseSkill('no frontmatter'), {});
+  assert.throws(() => sk.checkSkill('just text'), /frontmatter/);
+  assert.throws(() => sk.checkSkill(skill('Deploy It', 'x')), /can't be a skill name/);
+  assert.throws(() => sk.checkSkill(skill('sf-control', 'x')), /sf's own/);
+  assert.throws(() => sk.checkSkill('---\nname: a\n---\nx'), /description/);
+  assert.throws(() => sk.checkSkill(skill('a', 'x'.repeat(sk.MAX_BYTES))), /larger/);
+  assert.equal(sk.checkSkill('---\ndescription: d\n---\n', 'from-folder').name, 'from-folder');
+});
+
+test('save: redacted, versioned, unchanged text keeps its version, a stale base is refused', async () => {
+  const first = await sk.saveSkill(sb, machine, skill('deploy', `Use ${secret} to push.`), { redactor });
+  assert.deepEqual(first, { name: 'deploy', version: 1, redacted: true });
+  assert.ok(!JSON.stringify(fake.tables.sf_skills).includes(secret), 'no secret in the cloud');
+  assert.equal((await sk.saveSkill(sb, machine, skill('deploy', 'Use [REDACTED:github_token] to push.'), { redactor })).version, 1);
+
+  const second = await sk.saveSkill(sb, machine, skill('deploy', 'Run make deploy.'), { base: 1, redactor });
+  assert.equal(second.version, 2);
+  await assert.rejects(sk.saveSkill(sb, machine, skill('deploy', 'Stale edit.'), { base: 1, redactor }), /at version 2.*another session/);
+  await assert.rejects(sk.saveSkill(sb, machine, skill('fresh', 'x'), { base: 3, redactor }), /at version 0/);
+
+  assert.match((await sk.getSkill(sb, 'deploy')).body!, /make deploy/);
+  assert.match((await sk.getSkill(sb, 'deploy', 1)).body!, /REDACTED/);
+  await assert.rejects(sk.getSkill(sb, 'deploy', 7), /no version 7/);
+  assert.deepEqual((await sk.skillVersions(sb, 'deploy')).map((v) => v.version), [1]);
+  assert.deepEqual((await sk.listSkills(sb)).map((s) => [s.name, s.version]), [['deploy', 2]]);
+});
+
+test('remove and restore; saving a removed one brings it back', async () => {
+  await sk.saveSkill(sb, machine, skill('review', 'Read the diff.', 'Review a pull request.'), { redactor });
+  await sk.removeSkill(sb, machine, 'review');
+  assert.ok(!(await sk.listSkills(sb)).some((s) => s.name === 'review'));
+  assert.deepEqual((await sk.listSkills(sb, { deleted: true })).map((s) => s.name), ['review']);
+  await assert.rejects(sk.getSkill(sb, 'review'), /No skill/);
+  await assert.rejects(sk.removeSkill(sb, machine, 'review'), /No skill/);
+  await sk.restoreSkill(sb, machine, 'review');
+  assert.ok((await sk.listSkills(sb)).some((s) => s.name === 'review'));
+  await sk.removeSkill(sb, machine, 'review');
+  assert.equal((await sk.saveSkill(sb, machine, skill('review', 'Read the diff, then test.', 'Review a pull request.'), { redactor })).version, 2);
+  await sk.removeSkill(sb, machine, 'deploy');
+});
+
+test('sf-api: skills and skills_show, current and older versions', async () => {
+  globalThis.fetch = fake.impl;
+  const env = { url: 'http://sb.test', anonKey: 'anon' };
+  const call = async (route: string, body: unknown) =>
+    handle(new Request(`http://fn.test/sf-api${route}`, { method: 'POST', headers: { authorization: 'Bearer at' }, body: JSON.stringify(body) }), env);
+  const list = await (await call('/skills', {})).json();
+  assert.deepEqual(list.skills.map((s: any) => s.name), ['review']);
+  const one = await (await call('/skills_show', { name: 'review' })).json();
+  assert.equal(one.version, 2);
+  assert.match(one.body, /then test/);
+  const old = await (await call('/skills_show', { name: 'review', version: 1 })).json();
+  assert.deepEqual([old.version, old.current_version], [1, 2]);
+  assert.equal((await call('/skills_show', { name: 'deploy' })).status, 400, 'a removed skill is not served');
+  assert.equal((await call('/skills_show', { name: '../x' })).status, 400);
+});
+
+test('save uses the native redactor when none is given', { skip: !nativeCheck() && 'not built; npm run native' }, async () => {
+  const saved = await sk.saveSkill(sb, machine, skill('real-redact', `Push with ${secret}.`));
+  assert.equal(saved.redacted, true);
+  const body = (await sk.getSkill(sb, 'real-redact')).body!;
+  assert.ok(!body.includes(secret));
+  assert.match(body, /\[REDACTED:/);
+});
+
+test('MCP: skills only for the manager, with their names in its instructions', async () => {
+  globalThis.fetch = fake.impl;
+  const env = { url: 'http://sb.test', anonKey: 'anon' };
+  const rpc = async (route: string, method: string, params: unknown = {}) =>
+    (await handle(new Request(`http://fn.test/sf-api${route}`, { method: 'POST', headers: { authorization: 'Bearer at' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), env)).json();
+
+  const plain = await rpc('/mcp', 'initialize');
+  assert.doesNotMatch(plain.result.instructions, /skill/i, 'other sessions are not sent looking for skills');
+  const plainTools = (await rpc('/mcp', 'tools/list')).result.tools.map((t: any) => t.name);
+  assert.ok(!plainTools.includes('skills') && !plainTools.includes('skills_show'));
+  assert.equal((await rpc('/mcp', 'tools/call', { name: 'skills_show', arguments: { name: 'review' } })).error.code, -32602);
+
+  const manager = await rpc('/mcp/manager', 'initialize');
+  assert.match(manager.result.instructions, /manager session/);
+  assert.match(manager.result.instructions, /- review: Review a pull request\./);
+  assert.doesNotMatch(manager.result.instructions, /deploy/, 'removed skills are not listed');
+  const tools = (await rpc('/mcp/manager', 'tools/list')).result.tools.map((t: any) => t.name);
+  assert.ok(tools.includes('skills') && tools.includes('skills_show') && tools.includes('ls'));
+  const got = (await rpc('/mcp/manager', 'tools/call', { name: 'skills_show', arguments: { name: 'review' } })).result;
+  assert.match(got.structuredContent.body, /then test/);
+});

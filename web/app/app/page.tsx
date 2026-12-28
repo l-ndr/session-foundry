@@ -1,0 +1,49 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { Empty, kept, needsMe, PageHead, personal } from '@/components/dash';
+import { Icon } from '@/components/icons';
+import { NowRow, TurnCard } from '@/components/now-row';
+import { stateOf } from '@/lib/format';
+import { LOCAL } from '@/lib/local';
+import { sf, type Session } from '@/lib/sf';
+
+export const metadata: Metadata = { title: 'Now' };
+
+// The sessions that need you first, each with its question and a box to answer it, then what is running and the step it is on, then the last few. It
+// follows them live (components/refresh.tsx). Finding an older one is the
+// Sessions page's job.
+
+const RECENT = 6;
+const start = <Link href="/app/new" className="button primary">New session</Link>;
+
+export default kept(async function Now() {
+  const [{ machines }, list] = await Promise.all([sf('machines', {}), personal()]);
+  if (!list.length) {
+    return (
+      <>
+        <PageHead title={machines.length ? <>All <em>quiet.</em></> : <>Let&apos;s <em>connect.</em></>}>{LOCAL && start}</PageHead>
+        {machines.length ? (
+          <Empty title="No sessions yet"><p>Start Claude Code or Codex on {LOCAL ? 'this computer' : 'a connected machine'}, and it shows up here within a minute.</p></Empty>
+        ) : (
+          <Empty title="Connect your first machine" icon="laptop">
+            <p>Your Claude Code and Codex sessions show up here once a machine is connected.</p>
+            <Link href="/app/machines/add" className="button primary" style={{ marginTop: 8 }}>Add a machine <Icon name="arrow" /></Link>
+          </Empty>
+        )}
+      </>
+    );
+  }
+  const you = list.filter(needsMe);
+  const work = list.filter((s) => stateOf(s.state).group === 'work');
+  const rest = list.filter((s) => !you.includes(s) && !work.includes(s)).slice(0, RECENT);
+  const row = (s: Session) => <NowRow key={s.id} s={s} />;
+
+  return (
+    <>
+      <PageHead title={LOCAL ? <>Your <em>sessions.</em></> : you.length ? <>{you.length} {you.length === 1 ? 'session needs' : 'sessions need'} <em>you.</em></> : <>Nothing needs <em>you.</em></>}>{LOCAL && start}</PageHead>
+      {you.length > 0 && <section className="part"><h2>Your turn <span>{you.length}</span></h2><div className="turns">{you.map((s) => <TurnCard key={s.id} s={s} />)}</div></section>}
+      {work.length > 0 && <section className="part"><h2>Working <span>{work.length}</span></h2><div>{work.map(row)}</div></section>}
+      {rest.length > 0 && <section className="part"><h2>Lately <Link href="/app/all" className="link">All sessions <Icon name="arrow" /></Link></h2><div>{rest.map(row)}</div></section>}
+    </>
+  );
+});

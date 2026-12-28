@@ -1,0 +1,29 @@
+# Monthly and grouped, to keep it to a pull request or two. The week's wait lets a hijacked release be found first.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ['*'] } }
+  # / and /local together, in one pull request: local/package.json must name the same PGlite
+  # as package.json, which the tests use (local/test/local.test.ts checks it).
+  - package-ecosystem: npm
+    directories: [/, /local]
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    groups: { npm: { patterns: ['*'] } }
+    ignore:
+      # The types of the oldest Node sf supports, so newer APIs don't compile.
+      - { dependency-name: '@types/node', update-types: ['version-update:semver-major'] }
+  # Security updates only (0 turns off the others): every change to cli/native/ needs a new
+  # native version (AGENTS.md), so crates are updated together with one.
+  - package-ecosystem: cargo
+    directories: [/cli/native, /cli/native/redact]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 0
+  # The same for the web app, whose updates are tried by hand: sessionfoundry.ai takes them too.
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 0

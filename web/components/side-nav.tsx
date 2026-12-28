@@ -1,0 +1,53 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Icon, type IconName } from './icons';
+import { useLast } from './keep';
+
+const ITEMS: { href: string; label: string; icon: IconName }[] = [
+  { href: '/app', label: 'Now', icon: 'now' },
+  { href: '/app/all', label: 'Sessions', icon: 'find' },
+  { href: '/app/machines', label: 'Machines', icon: 'laptop' },
+  { href: '/app/docs', label: 'Docs', icon: 'book' },
+  { href: '/app/settings', label: 'Settings', icon: 'settings' },
+];
+
+const TEAM = { href: '/app/team', label: 'Team', icon: 'team' } as const;
+
+const LIVE = 9;
+
+/**
+ * team: how many invites wait, or null for someone Team is not for. local: only what sf local has. live: the sessions to jump to.
+ * What could not be read this time is left out, and stays as it was.
+ */
+export function SideNav({ local, ...read }: { waiting?: number; team?: number | null; local: boolean; live?: { id: string; title: string; group: string }[] }) {
+  const path = usePathname();
+  const waiting = useLast(read.waiting) ?? 0;
+  const team = useLast(read.team) ?? null;
+  const live = useLast(read.live) ?? [];
+  const current = (href: string) => (href === '/app' ? path === '/app' : path.startsWith(href) || (href === TEAM.href && path.startsWith('/app/join')));
+  const items = local ? ITEMS.slice(0, 2) : team === null ? ITEMS : ITEMS.toSpliced(3, 0, TEAM);
+  const link = (i: (typeof ITEMS)[number]) => (
+    <Link key={i.href} href={i.href} aria-current={current(i.href) ? 'page' : undefined}>
+      <Icon name={i.icon} /><span>{i.label}</span>
+      {i.href === '/app' && waiting > 0 && <span className="count" title={`${waiting} need you`}>{waiting}</span>}
+      {i.href === TEAM.href && !!team && <span className="count" title="You are invited">{team}</span>}
+    </Link>
+  );
+  const foot = items.findIndex((i) => i.href === '/app/docs');
+  return (
+    <nav aria-label="Dashboard">
+      {items.slice(0, foot < 0 ? undefined : foot).map(link)}
+      {/* Left out on a phone, where Now is a tap away. */}
+      <div className="side-live">
+        {live.slice(0, LIVE).map((s) => (
+          <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} title={s.title} aria-current={path === `/app/s/${encodeURIComponent(s.id)}` ? 'page' : undefined}>
+            <i className={`dot s-${s.group}`} /><span dir="auto">{s.title}</span><span className="sr">{s.group === 'you' ? ', needs you' : ', working'}</span>
+          </Link>
+        ))}
+      </div>
+      {foot >= 0 && items.slice(foot).map(link)}
+    </nav>
+  );
+}

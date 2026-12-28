@@ -1,0 +1,78 @@
+{
+  "name": "session-foundry",
+  "version": "0.1.0",
+  "description": "List, search, continue and control every coding agent session (Claude Code, Codex) across your accounts and machines.",
+  "license": "MIT",
+  "author": "Session Foundry <support@sessionfoundry.ai>",
+  "keywords": [
+    "cli",
+    "coding-agent",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "sessions",
+    "supabase",
+    "mcp"
+  ],
+  "homepage": "https://github.com/l-ndr/session-foundry#readme",
+  "bugs": "https://github.com/l-ndr/session-foundry/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/l-ndr/session-foundry.git"
+  },
+  "type": "module",
+  "bin": {
+    "sf": "dist/cli/src/cli.js",
+    "sf-setup": "dist/setup/src/cli.js"
+  },
+  "files": [
+    "dist/cli/src",
+    "dist/setup/src",
+    "dist/local/src",
+    "dist/setup/supabase/functions/sf-api/index.js",
+    "cli/native/bin",
+    "cli/native/THIRD_PARTY_LICENSES.txt",
+    "cli/native/get.mjs",
+    "cli/native/Cargo.toml",
+    "setup/supabase/schema.sql",
+    "setup/supabase/auto-embed.sql",
+    "setup/supabase/functions/sf-api/index.ts",
+    "setup/supabase/functions/sf-embed/index.ts",
+    "setup/supabase/functions/sf-pair/index.ts",
+    "setup/supabase/functions/sf-api/redact.wasm.js",
+    "local/package.json",
+    "local/package-lock.json",
+    "web/app",
+    "web/components",
+    "web/edition",
+    "web/lib",
+    "web/public",
+    "web/next.config.ts",
+    "web/proxy.ts",
+    "web/tsconfig.json",
+    "web/package.json",
+    "web/package-lock.json",
+    "docs",
+    "SECURITY.md",
+    ".agents/skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p . && node -e \"for (const p of ['cli', 'setup']) require('fs').chmodSync('dist/' + p + '/src/cli.js', 0o755)\"",
+    "test": "npm run build && node cli/native/get.mjs --if-missing && node --test --test-timeout=300000 \"dist/{cli,setup,local}/test/**/*.test.js\"",
+    "native": "node cli/native/get.mjs",
+    "licenses": "node cli/native/licenses.mjs",
+    "prepack": "npm run build && node cli/native/get.mjs --all && npm run licenses",
+    "sf": "node dist/cli/src/cli.js"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-pgvector": "0.2.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.2"
+  }
+}

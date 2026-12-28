@@ -1,0 +1,4 @@
+# Windows has no C runtime of its own that a program built with MSVC can count on
+# (VCRUNTIME140.dll comes with other programs), so it goes into sf-check.exe.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
