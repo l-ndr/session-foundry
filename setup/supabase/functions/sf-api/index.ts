@@ -62,7 +62,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
-import { APP_TOOLS, RUNNING, TOOLS } from './tools.ts';
+import { APP_TOOLS, RUNNING, toolFailure, toolResult, TOOLS } from './tools.ts';
 
 type Json = Record<string, any>;
 type Field = { type: 'string' | 'integer' | 'array'; description: string; enum?: string[]; default?: unknown; items?: Json };
@@ -130,9 +130,8 @@ class Caller {
     await this.call(`/rest/v1/${table}`, row);
   }
 
-  /** The rows that were there to delete. */
-  async remove(table: string, query: string): Promise<any[]> {
-    return this.call(`/rest/v1/${table}?${query}`, undefined, undefined, 'DELETE');
+  async remove(table: string, query: string): Promise<void> {
+    await this.call(`/rest/v1/${table}?${query}`, undefined, undefined, 'DELETE');
   }
 
   async rpc(fn: string, args: Json): Promise<any> {
@@ -176,12 +175,8 @@ class Caller {
     return asKey(this.env.serviceKey);
   }
 
-  private headers() {
-    return { apikey: this.env.anonKey, authorization: this.auth, 'content-type': 'application/json' };
-  }
-
   private async call(path: string, body?: Json, onCount?: (total: number) => void, method = body ? 'POST' : 'GET'): Promise<any> {
-    const headers = { ...this.headers(), ...(onCount ? { prefer: 'count=exact' } : method === 'DELETE' ? { prefer: 'return=representation' } : {}) };
+    const headers = { ...this.as(false), 'content-type': 'application/json', ...(onCount && { prefer: 'count=exact' }) };
     const res = await fetch(this.env.url + path, { method, headers, body: body && JSON.stringify(body) });
     const text = await res.text();
     if (!res.ok) throw new Error(`${path.split('?')[0]}: ${res.status} ${text}`);
@@ -475,7 +470,6 @@ export const OPS: Record<string, Op> = {
         mode,
         hits: rows
           .filter((r) => byId.has(r.session_id))
-          .slice(0, cap(a.n, 50))
           .map((r) => ({ session: summary(byId.get(r.session_id), names, c), seq: r.seq, role: r.role, snippet: (r.snippet ?? '').replace(/\s+/g, ' ').trim() })),
       };
     },
@@ -1073,12 +1067,10 @@ async function mcp(c: Caller, msg: Json, manager = false, app = false): Promise<
       if (!op && !acts) return fail(-32602, isIn(TOOLS) ? needsMachine(msg.params.name) : `Unknown tool: ${named(msg.params?.name)}`);
       try {
         const given = msg.params.arguments ?? {};
-        const out: any = acts ? await onMachine(c, acts, msg.params.name, given) : await op!.run(c, args(op!, given));
-        // MCP takes only an object as structured content; a list goes as text.
-        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out && typeof out === 'object' && !Array.isArray(out) && { structuredContent: out }) });
+        const out = acts ? await onMachine(c, acts, msg.params.name, given) : await op!.run(c, args(op!, given));
+        return reply(toolResult(out));
       } catch (err) {
-        // A tool's failure goes back to the agent as a result it can read and act on.
-        return reply({ content: [{ type: 'text', text: (err as Error).message }], isError: true });
+        return reply(toolFailure(err));
       }
     }
     default:
@@ -1118,13 +1110,13 @@ async function user(env: Env, authz: string): Promise<Who | undefined> {
   return u?.id ? { id: u.id, email: u.email, auth: authz } : undefined;
 }
 
+const TOKEN_IDLE_MS = 90 * 86_400_000;
+
 /**
  * The user behind a long-lived token: its row's access token while it lasts,
  * else a new one from the row's refresh token (Supabase rotates it, so the
  * row keeps the new pair). About once an hour per token.
  */
-const TOKEN_IDLE_MS = 90 * 86_400_000;
-
 async function fromToken(env: Env, token: string): Promise<Who | undefined> {
   if (!env.serviceKey) return undefined;
   const service = { key: env.serviceKey };

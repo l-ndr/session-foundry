@@ -108,7 +108,7 @@ export const refused = (err: unknown): boolean =>
   err instanceof SupabaseError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 
 /** What every command says once Supabase no longer takes this machine's sign-in. */
-export const SIGN_IN_ENDED = "This machine's sign-in has ended. Run sf login.";
+const SIGN_IN_ENDED = "This machine's sign-in has ended. Run sf login.";
 
 /** Whether a request failed for that reason: no cloud read will work until someone signs in here again. */
 export const signInEnded = (err: unknown): boolean => err instanceof SupabaseError && err.message === SIGN_IN_ENDED;

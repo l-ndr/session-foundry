@@ -125,8 +125,8 @@ async function authConfig(ref: string, token: string, json: Record<string, unkno
 }
 
 /** The emailed sign-in code: the most digits Supabase takes, and as long as a pairing code lasts. */
-export const CODE_DIGITS = 10;
-export const CODE_SECONDS = 600;
+const CODE_DIGITS = 10;
+const CODE_SECONDS = 600;
 
 /**
  * Makes the emailed sign-in code 10 digits, good for 10 minutes; Supabase starts a project with 6 and an hour.

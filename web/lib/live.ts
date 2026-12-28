@@ -238,7 +238,7 @@ export async function openScreen(me: Me, t: Target, size: { cols: number; rows: 
   } catch (err) {
     void pipe.close('not opened');
     // Not picked up yet: a machine that wakes later must not open it, or close a terminal, for nobody.
-    if (id) void db().from('sf_commands').delete().eq('id', id).eq('status', 'queued').then();
+    if (id) void takeBack(id).catch(() => {});
     throw err;
   }
   opened = true;
@@ -267,7 +267,7 @@ async function ask(me: Me, machine: string, what: Parameters<typeof sealCommand>
     if (a) throw new Refused(a.text ?? UNREAD);
   }
   // A machine that wakes later must not start it for nobody.
-  void db().from('sf_commands').delete().eq('id', id).eq('status', 'queued').then();
+  void takeBack(id).catch(() => {});
   throw new Error("The machine didn't answer. It may be asleep or offline.");
 }
 

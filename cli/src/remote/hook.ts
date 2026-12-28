@@ -75,7 +75,7 @@ export interface HookResult {
 
 const EVENT_NAMES: Record<string, string> = { prompt: 'UserPromptSubmit', pre: 'PreToolUse', tool: 'PostToolUse', stop: 'Stop' };
 /** Waiting stops a little before the hook's own timeout (24 hours), so it ends on its own terms. */
-export const WAIT_MAX_MS = 23 * 3600_000;
+const WAIT_MAX_MS = 23 * 3600_000;
 const POLL_MS = 1000;
 /** An idle session must stay idle this long before a waiting hook wakes it, so the turn's own hooks go first. */
 const SETTLE_MS = 1500;
@@ -84,7 +84,7 @@ const PERM_MAX_MS = 23 * 3600_000;
 /** The longest pause before a prompt the service could not redact is reported again. */
 const AGAIN_MAX_MS = 5 * 60_000;
 /** The first prompt of a session sf started: `[sf <token>] ...` (claude-bg.ts). */
-export const START_TOKEN = /^\[sf ([a-z0-9]{8,32})\]/;
+const START_TOKEN = /^\[sf ([a-z0-9]{8,32})\]/;
 
 const isOwned = () => process.env.SF_OWNED === '1';
 

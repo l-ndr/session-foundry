@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { asText, asTime, SHELL_TOOL, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
-import { portableEvents, type TranslateOptions } from '../translate.js';
+import { portableEvents } from '../translate.js';
 import { asPrompt, homeDir, oneLine, parseLines, RAW_TEXT, readHeadTail, readJsonl, risingClock, scanJsonl, shellQuote, textOf, uuidv7 } from '../util.js';
 
 /**
@@ -163,21 +163,15 @@ export function codexSaid(line: any): Message | undefined {
   return text.trim() ? { role: p.role, text, ts: line.timestamp } : undefined;
 }
 
-export interface WriteOptions extends TranslateOptions {
-  sessionId?: string;
-  cwd?: string;
-  /** Codex model provider id stamped on the session; "openai" unless you use another. */
-  modelProvider?: string;
-  cliVersion?: string;
-  note?: string;
-}
-
-/** Writes a session as a Codex rollout. Returns the new id, the file name and its JSONL text. */
-export function writeCodex(session: SfSession, opts: WriteOptions = {}): { sessionId: string; file: string; jsonl: string } {
+/**
+ * Writes a session as a Codex rollout, `note` as its last message. Returns the new id, the file name and its
+ * JSONL text. `modelProvider` is stamped on the session; "openai" unless the account uses another.
+ */
+export function writeCodex(session: SfSession, opts: { cwd?: string; note?: string; modelProvider?: string } = {}): { sessionId: string; file: string; jsonl: string } {
   const created = new Date(Date.parse(session.createdAt ?? '') || Date.now());
-  const sessionId = opts.sessionId ?? uuidv7(created.getTime());
+  const sessionId = uuidv7(created.getTime());
   const cwd = opts.cwd ?? session.cwd ?? process.cwd();
-  const events = portableEvents(session, opts);
+  const events = portableEvents(session);
   if (opts.note) events.push({ kind: 'message', role: 'assistant', text: opts.note });
 
   const stamp = risingClock(created.getTime());
@@ -191,7 +185,7 @@ export function writeCodex(session: SfSession, opts: WriteOptions = {}): { sessi
       timestamp: created.toISOString(),
       cwd,
       originator: 'session_foundry',
-      cli_version: opts.cliVersion ?? '0.0.0',
+      cli_version: '0.0.0',
       source: 'cli',
       model_provider: opts.modelProvider ?? 'openai',
       ...(session.gitBranch ? { git: { branch: session.gitBranch } } : {}),
