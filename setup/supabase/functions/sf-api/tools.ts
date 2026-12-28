@@ -224,7 +224,7 @@ export function parseSkill(text: string): { name?: string; description?: string 
   const out: Record<string, string> = {};
   const lines = m[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const kv = /^(name|description):\s*(.*)$/.exec(lines[i]);
+    const kv = /^(name|description):(.*)$/.exec(lines[i]);
     if (!kv) continue;
     let value = kv[2].trim();
     if (/^[>|][-+]?$/.test(value)) {
