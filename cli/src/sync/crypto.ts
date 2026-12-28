@@ -195,11 +195,12 @@ export function pairingSecrets(code: string): { id: string; auth: string; wrap: 
 
 /**
  * The same for a browser's code (sf machines add --browser). PBKDF2, since
- * browsers have no scrypt; web/lib/wire.ts does the same there.
+ * browsers have no scrypt; web/lib/wire.ts does the same there. `app`: one for an app
+ * (--app), which finds nothing where a browser's is asked for, nor the other way round.
  */
-export function browserPairingSecrets(code: string): { id: string; auth: string; wrap: Buffer } {
+export function browserPairingSecrets(code: string, app = false): { id: string; auth: string; wrap: Buffer } {
   const c = normalizePairingCode(code)!.replaceAll('-', '');
-  return codeParts(pbkdf2Sync(c, 'sf-pair-browser-v2', 600_000, 32, 'sha256'));
+  return codeParts(pbkdf2Sync(c, app ? 'sf-pair-app-v1' : 'sf-pair-browser-v2', 600_000, 32, 'sha256'));
 }
 
 /**

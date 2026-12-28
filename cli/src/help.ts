@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
@@ -257,6 +257,9 @@ Sync across machines (Supabase):
        [--no-code]            only the text, no code (for agents: the code is for you to type)
        [--browser]            instead, a one-time code that lets a browser open your sessions from
                               the web app and type in them; you remove it there, in Settings
+       [--app]                instead, a one-time code for the page that connects an app (the Claude
+                              app): the app can then start, message, approve, stop and trash your
+                              sessions. This machine acts for it, so run it on one that stays on
   sf machines revoke <name> [-y]
                               cut a machine off for good, at once. Every other sign-in of yours
                               ends with it: run sf login again on the machines you keep, make new
@@ -373,7 +376,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
   daemon: { '': ['json'], status: ['json'], install: [], uninstall: [], run: [] },
   skills: { '': ['json', 'removed'], show: ['json'], save: ['json', 'base'], rm: ['json'], restore: ['json'] },
   tokens: { '': ['json'], create: ['json', 'project', 'action'], revoke: [] },
-  machines: { '': ['json'], add: ['no-code', 'browser'], rename: [], revoke: ['yes'] },
+  machines: { '': ['json'], add: ['no-code', 'browser', 'app'], rename: [], revoke: ['yes'] },
   remote: { '': ['json'], on: ['no-start'], off: [] },
   permission: {
     '': PERMISSION_LS,
@@ -465,6 +468,7 @@ export const OPTIONS = {
   'no-start': { type: 'boolean' },
   'no-code': { type: 'boolean' },
   browser: { type: 'boolean' },
+  app: { type: 'boolean' },
   web: { type: 'string' },
   code: { type: 'boolean' },
   'no-update': { type: 'boolean' },

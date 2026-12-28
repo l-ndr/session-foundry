@@ -1,0 +1,200 @@
+// The tools that need a machine of the user's: what each is called, takes and is
+// for. sf mcp runs them where it is (cli/src/mcp.ts). An app that connects to
+// sf-api from elsewhere (the Claude app) has the ones in APP_TOOLS, once a
+// machine let it in: sf-api passes each call on, and that machine runs the same
+// command (cli/src/remote/service.ts). Only words and shapes here, with no imports, since
+// the Edge Function and sf both load it.
+
+export interface Input {
+  type: 'string' | 'integer' | 'boolean';
+  description: string;
+  enum?: string[];
+}
+export interface Tool {
+  description: string;
+  /** The command's arguments, in order; every other input is a flag. */
+  args?: string[];
+  input: Record<string, Input>;
+  required?: string[];
+  /** Flags the tool always gives: what a person would be asked, the agent's own permission prompt asks. */
+  always?: string[];
+  /** An input that goes to the command on stdin, and what the command line has for it: an argument, or a flag. */
+  stdin?: { input: string; as: string };
+  /** It changes nothing, so a client may run it without asking. */
+  readOnly?: boolean;
+  manager?: boolean;
+  /** Also for an app that a machine let in (APP_TOOLS). */
+  app?: boolean;
+}
+
+const id: Input = { type: 'string', description: 'The session: its id from any other tool, or a short id from sf ls.' };
+const agent: Input = { type: 'string', description: 'Which agent.', enum: ['claude', 'codex'] };
+const request: Input = { type: 'string', description: 'The request you showed the user: waiting.request in inbox, status or replies. Refused if the session waits on something else by now.' };
+const on: Input = { type: 'string', description: `The machine (default: this one). For another it returns once queued; replies has what came of it.` };
+const REPLY = 'Returns once queued; replies has what came of it.';
+
+/** The commands that need this machine, as tools. */
+export const TOOLS: Record<string, Tool> = {
+  accounts: {
+    app: true,
+    description: "Every machine's Claude Code and Codex accounts, and whether each is signed in, as each machine last reported.",
+    input: {},
+    always: ['--all'],
+    readOnly: true,
+  },
+  accounts_add: {
+    description: `Makes a new agent account on another machine and starts its sign-in there. ${REPLY} The link in it is for the user to open. Only when the user asked for it.`,
+    args: ['agent', 'name'],
+    input: { agent, name: { type: 'string', description: 'The new account name.' }, on: { type: 'string', description: 'The machine.' } },
+    required: ['agent', 'name', 'on'],
+  },
+  accounts_login: {
+    description: `Starts the sign-in of an agent account on another machine. ${REPLY} The link in it is for the user to open. Claude's page then shows them a code: call this again with it to finish.`,
+    args: ['agent', 'name'],
+    input: {
+      agent,
+      name: { type: 'string', description: 'The account (default: the default one).' },
+      on: { type: 'string', description: 'The machine.' },
+      code: { type: 'string', description: 'Only to finish a Claude sign-in that waits: the code the user got from its page.' },
+    },
+    required: ['agent', 'on'],
+    stdin: { input: 'code', as: '--code' },
+  },
+  accounts_rename: {
+    description: 'Changes the name sf calls an agent account by.',
+    args: ['agent', 'from', 'to'],
+    input: { agent, from: { type: 'string', description: 'Its name now.' }, to: { type: 'string', description: 'The new name.' }, on },
+    required: ['agent', 'from', 'to'],
+  },
+  accounts_rm: {
+    description: "Takes an agent account off sf's list: its sessions are no longer listed or uploaded there. Its folder, sign-in and sessions stay. Only when the user asked for it.",
+    args: ['agent', 'name'],
+    input: { agent, name: { type: 'string', description: 'The account.' }, on },
+    required: ['agent', 'name'],
+  },
+  new: {
+    app: true,
+    description: `Starts a session on a machine. ${REPLY} On a busy machine nothing starts: the answer has state "busy" and less busy machines to suggest to the user.`,
+    args: ['agent', 'prompt'],
+    input: {
+      agent,
+      prompt: { type: 'string', description: "What to do. It must stand alone: the session can't see this conversation." },
+      on: { type: 'string', description: 'The machine.' },
+      dir: { type: 'string', description: 'The folder there: a path, or the name of a folder that has sessions there.' },
+      name: { type: 'string', description: 'Its title, after its topic: three to six words, such as "Fix Safari export button".' },
+      account: { type: 'string', description: "One of that machine's accounts (default: the default one)." },
+      yes: { type: 'boolean', description: 'Start it on a busy machine anyway, once the user said so.' },
+    },
+    required: ['agent', 'prompt', 'on', 'dir'],
+  },
+  send: {
+    app: true,
+    description: `Sends a message to a session on any machine; an idle one is resumed, a busy one reads it after its current step. ${REPLY}`,
+    args: ['id', 'text'],
+    input: {
+      id,
+      text: { type: 'string', description: 'The message.' },
+      now: { type: 'boolean', description: 'Interrupt the turn it is in, like Esc; it then carries on with what it was doing.' },
+      request: { type: 'string', description: "Only with the user's own answer to a question: the waiting.request of the one you showed them. Without it, a message answers no question." },
+    },
+    required: ['id', 'text'],
+  },
+  replies: {
+    app: true,
+    description: 'What came of the commands sent from this chat (send, new, approve, upgrade...): replies, approvals they wait on, errors. A finished one stays for an hour; new is true the first time.',
+    input: { wait: { type: 'integer', description: 'Wait up to this many minutes for the next new one (default: answer at once).' } },
+    readOnly: true,
+  },
+  unsend: {
+    app: true,
+    description: "Takes back a command sent from this chat (send, new, approve...) that its machine hasn't picked up: one that is offline, say. An error if it was too late; a note says when it may have started all the same.",
+    args: ['message'],
+    input: { message: { type: 'string', description: 'The message id that send, new or replies gave.' } },
+    required: ['message'],
+  },
+  inbox: {
+    app: true,
+    description:
+      "What is going on, on every machine. needs: the sessions that need the user (approvals, questions, errors, finished turns), with exactly what each wants and its request id. active: the sessions at work, with the steps done of the agent's own plan, or its latest step, since when, and when it last moved. online false: that machine is off, so this is as it left it. One call covers every session: to watch them, call this again and again, not status for each.",
+    input: { wait: { type: 'integer', description: 'Wait up to this many minutes for the next session that needs the user (new: true), or answer at once if one came to since you last looked (default: answer at once). To watch them, wait each time.' } },
+    readOnly: true,
+  },
+  approve: {
+    app: true,
+    description: `Allows what a session is waiting on. Only when the user said so: show them the command it wants to run first. ${REPLY}`,
+    args: ['id'],
+    input: { id, request, always: { type: 'boolean', description: 'Allow it for the rest of the session; only if the user asked for that.' } },
+    required: ['id', 'request'],
+  },
+  deny: {
+    app: true,
+    description: `Refuses what a session is waiting on. ${REPLY}`,
+    args: ['id', 'why'],
+    input: { id, request, why: { type: 'string', description: 'What to tell the agent.' } },
+    required: ['id', 'request'],
+  },
+  stop: { app: true, description: `Interrupts a session's current turn. ${REPLY}`, args: ['id'], input: { id }, required: ['id'] },
+  rm: {
+    app: true,
+    description: 'Trashes a local file for 7 days or hides a cloud session until restored. Only when the user asked for it.',
+    args: ['id'],
+    input: { id },
+    required: ['id'],
+    always: ['--yes'],
+  },
+  restore: {
+    app: true,
+    description: 'Restores a local file or unhides a cloud session using its full id from trash.',
+    args: ['id'],
+    input: { id: { type: 'string', description: 'Its id, as trash gives it.' } },
+    required: ['id'],
+  },
+  trash: { app: true, description: "Local trash and your hidden cloud sessions.", input: {}, readOnly: true },
+  upgrade: {
+    description: `Updates sf on another machine. Only when the user asked for it. ${REPLY}`,
+    input: { on: { type: 'string', description: 'The machine.' } },
+    required: ['on'],
+  },
+  skills_save: {
+    manager: true,
+    description:
+      'Saves a skill in Supabase, where the manager session reads it on any machine (never write skills into a local skill folder): a SKILL.md with frontmatter (name: lowercase-with-hyphens, description: when to use it) and the steps. To change one, read it with skills_show and give its version as base, so a save another session made meanwhile is not lost. Secrets are redacted before it goes up.',
+    input: {
+      text: { type: 'string', description: 'The whole SKILL.md, starting with its --- frontmatter.' },
+      base: { type: 'integer', description: 'The version you read and changed (from skills_show); 0 for a new skill. Leave out to overwrite.' },
+    },
+    required: ['text'],
+    stdin: { input: 'text', as: '-' },
+  },
+  skills_rm: {
+    manager: true,
+    description: 'Removes a saved skill; skills_restore brings it back.',
+    args: ['name'],
+    input: { name: { type: 'string', description: 'The skill name.' } },
+    required: ['name'],
+  },
+  skills_restore: {
+    manager: true,
+    description: 'Brings a removed skill back.',
+    args: ['name'],
+    input: { name: { type: 'string', description: 'The skill name.' } },
+    required: ['name'],
+  },
+};
+
+/**
+ * What an app may ask of the machine that let it in: the user's sessions, not the machines or accounts
+ * themselves. That machine holds it to this list too. None waits for the next event (wait): a request
+ * from the web doesn't last for minutes.
+ */
+export const APP_TOOLS: Record<string, Tool> = Object.fromEntries(
+  Object.entries(TOOLS).filter(([, t]) => t.app).map(([name, t]) => {
+    const { wait, ...input } = t.input;
+    return [name, { ...t, input }];
+  }),
+);
+
+/** How an agent runs the user's sessions, wherever it is. */
+export const RUNNING =
+  "To run the user's sessions from this chat: inbox answers \"what is going on\". Start there, and look again whenever the user comes back with a new message, since not every agent is told by itself. " +
+  'Before approve or deny, show the user the machine and the exact text of what it wants, and pass its request id. A question is theirs to answer too: show it, and send their answer with its request id.';

@@ -9,12 +9,12 @@ import { token } from './sf';
 import { allRows } from './pages';
 import { SUPABASE_KEY, SUPABASE_URL, supabase } from './supabase';
 
-export interface TokenRow { id: string; name: string; created_at: string; last_used_at: string | null; scope: unknown }
+export interface TokenRow { id: string; name: string; created_at: string; last_used_at: string | null; scope: unknown; app: string | null }
 
 export async function listTokens(): Promise<TokenRow[]> {
   if (DEMO) return DEMO_TOKENS;
   const db = await supabase();
-  return allRows<TokenRow>((from, to, options) => db.from('sf_tokens').select('id,name,created_at,last_used_at,scope', options)
+  return allRows<TokenRow>((from, to, options) => db.from('sf_tokens').select('id,name,created_at,last_used_at,scope,app', options)
     .order('created_at', { ascending: false }).order('id').range(from, to));
 }
 

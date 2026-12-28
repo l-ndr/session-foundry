@@ -214,7 +214,16 @@ don't know appears, run `sf machines revoke`.
 
 - **The API only reads**, and saves chats. It can't send, start or approve
   anything, so a leaked token can read your sessions but not act on your
-  machines. It runs with the caller's own access.
+  machines. It runs with the caller's own access. The one exception is an app you let in, next.
+- **An app you let in can act.** The Claude app, connected with a code from `sf machines add --app`, can start,
+  message, approve, stop and trash your sessions through that one machine, which needs `sf remote on`. It can't sign
+  an agent in, add an account, update a machine or change who has access. That machine takes only commands encrypted with the
+  app's own key, runs them as an agent's, never as yours, and removes secrets from what it answers. The key is stored
+  locked with the app's token, of which Supabase has only a hash, so the database alone can't
+  use it. But the app's server and `sf-api` have the token while the app is asking, so you trust the maker of the app, and whoever
+  runs the website and the Supabase project you connected it to, with what the app may do. Anyone who gets the token can do it too.
+  And whatever the chat reads could mislead it into starting something: keep the app asking you before it acts. Without a code, a connected app only
+  reads. Disconnect it in Settings and both its reading and its acting end at once; revoking the machine ends the acting.
 - **A token** is shown once. `sf tokens revoke` stops it at once, and
   `sf machines revoke` stops every one, with every other sign-in. Make it narrower
   with `--project` and `--action`.

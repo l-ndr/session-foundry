@@ -1,6 +1,7 @@
 # sf for agents
 
 - [Run your sessions from one chat](#run-your-sessions-from-one-chat)
+- [From the Claude app](#from-the-claude-app)
 - [An agent on a machine without sf](#an-agent-on-a-machine-without-sf)
 - [The API](#the-api)
 - [Chats and cloud sessions](#chats-and-cloud-sessions)
@@ -57,6 +58,26 @@ In a shell, `sf inbox --wait 10 --json` does the same, and `sf inbox --follow --
 keeps going. An agent that calls `status` for each session in a loop uses up your
 Supabase project's monthly egress instead.
 
+## From the Claude app
+
+An app that takes MCP servers by their address, such as the Claude app on your phone, can do the same if
+your project is on [sessionfoundry.ai](https://sessionfoundry.ai): add `https://sessionfoundry.ai/mcp` there as a connector.
+It asks you to sign in, and then it can read your sessions.
+
+To let it act too, type a one-time code on the page that connects it. Make it on a
+machine that stays on and has `sf remote on`:
+
+```sh
+sf machines add --app
+```
+
+The app can then start sessions, send messages, approve or deny, stop, and move
+sessions to the trash and back, on all your machines. It asks that one machine each time, so when it
+is off, the app only reads. It can't sign an agent in, update a machine or decide who has access. [What that
+trusts](../SECURITY.md#the-api-mcp-and-tokens).
+
+To take it away, disconnect the app in Settings. To let in an app that is connected already, connect it again with a code.
+
 ## An agent on a machine without sf
 
 Give it a token:
@@ -87,7 +108,7 @@ curl -X POST https://<project-ref>.supabase.co/functions/v1/sf-api/search \
 
 It has `ls`, `search`, `status`, `show`, `files`, `machines`, `skills` and
 `skills_show`. Everything else needs a machine's keys, so it works only through
-`sf` or `sf mcp`.
+`sf`, `sf mcp`, or an app that [a machine let in](#from-the-claude-app).
 
 If many people share your project, you can limit how often each may call it. Past
 the limit, calls get a 429 until the next minute. There is no limit by default.

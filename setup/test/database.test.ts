@@ -282,6 +282,41 @@ test('a browser is let in once, by its owner with the code, and only such a brow
   pg.sql(`delete from public.sf_tokens where token_hash = 'hb'`);
 });
 
+test("an app's token sees and sends as that app alone, and takes it along when it goes", { skip }, () => {
+  const ann = id('ann');
+  const [app, other] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000a2'];
+  for (const [i, b] of [app, other].entries()) {
+    pg.as(ann, `select public.sf_pair_create('${named(`a${i}`)}', '${proved('proof')}', 'wrapped', '${machine('ann')}', '${b}', '${SIG}')`);
+    assert.equal(pg.as(ann, `select id from public.app_browser_claim('${named(`a${i}`)}', 'proof', 'Claude')`), b);
+  }
+  const session = '00000000-0000-0000-0000-00000000aaaa';
+  pg.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${ann}');
+    insert into public.sf_tokens (owner_id, name, token_hash, refresh_token, session_id, scope, app, app_key) values
+      ('${ann}', 'app Claude', 'ha', 'r', '${session}', '{"actions": ["sf:ListSessions", "sf:ListMachines"]}', '${app}', 'locked')`);
+  const asApp = (q: string) => {
+    try {
+      return pg.as(ann, q, { session_id: session });
+    } catch (err) {
+      return (err as Error).message;
+    }
+  };
+  const send = (from: string) => asApp(`insert into public.sf_commands (id, target_machine, sender_browser, body, sig) values (gen_random_uuid(), '${machine('ann')}', '${from}', 'x', '')`);
+  assert.equal(asApp('select id from public.sf_browsers'), app);
+  assert.doesNotMatch(send(app), /ERROR|denied|violates/i);
+  assert.match(send(other), /row-level security/);
+  // It reads the answer to what it asked, and takes back what nobody began.
+  const mine = `sender_browser = '${app}'`;
+  assert.equal(asApp(`select status from public.sf_commands where ${mine}`), 'queued');
+  assert.match(asApp(`with gone as (delete from public.sf_commands where ${mine} and status = 'queued' returning 1) select count(*) from gone`), /^1$/m);
+  // The key is nobody's to read, locked as it is; which token is an app's, its owner sees.
+  assert.match(pg.tryAs(ann, 'select app_key from public.sf_tokens').error ?? '', /permission denied/);
+  assert.equal(pg.as(ann, `select app from public.sf_tokens where name = 'app Claude'`), app);
+  assert.match(asApp('select public.sf_token_gone()'), /permission denied|trigger/);
+  pg.as(ann, `delete from public.sf_tokens where name = 'app Claude'`);
+  assert.equal(pg.sql(`select string_agg(right(id::text, 2), ' ') from public.sf_browsers where id in ('${app}', '${other}') and removed_at is null`), 'a2');
+  assert.ok(pg.tryAs(ann, `insert into public.sf_commands (id, target_machine, sender_browser, body, sig) values (gen_random_uuid(), '${machine('ann')}', '${app}', 'x', '')`).error, 'nothing is taken from it any more');
+});
+
 test('a browser goes with the machine that let it in', { skip }, () => {
   const ann = id('ann');
   const letIn = (m: string, n: number) => {

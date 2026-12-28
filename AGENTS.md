@@ -112,7 +112,7 @@ becomes `dist/cli/src/cli.js`.
 
 The three meet only in Supabase. `sf-setup` changes the project and never the machine; `sf` changes the
 machine and never the project. `setup/` may use `cli/`'s prompts, credential store and project file; `cli/`
-uses nothing of `setup/`. `local/` uses both, and `cli/` only starts it and finds the one that runs (`case 'local'` and `case 'mcp'` in `commands.ts`). The project keeps a whole number, `SETUP_VERSION`
+uses nothing of `setup/` but the list of tools it shares with sf-api (`functions/sf-api/tools.ts`). `local/` uses both, and `cli/` only starts it and finds the one that runs (`case 'local'` and `case 'mcp'` in `commands.ts`). The project keeps a whole number, `SETUP_VERSION`
 (`setup/src/provision.ts`). Raise it with a change in `setup/supabase/` that sf or the web app needs, and with it the
 `NEEDS_SETUP` of the one that needs it (`cli/src/sync/supabase.ts`, `web/lib/setup.ts`), which tells people to run `sf-setup`.
 A security fix in `setup/supabase/` raises all three, though sf and the app would work without it: nothing else tells people to run `sf-setup`.
@@ -136,7 +136,7 @@ Each module starts with a comment on what it does and why; this is the map.
 | `cli/src/sync/` | `supabase.ts` (small REST client, no SDK; `isBehind` and `projectBehind` are the "run sf-setup" rules), `crypto.ts` (key wrap, remote-control encryption, readable `p1.`/`c0.` content), `redact.ts` (Node's way to the native redactor), `engine.ts` (`nativePush`; pull, readers, prune), `daemon.ts` (the schedulers; `NATIVE_VERSION`), `check.ts`, `work.ts` (Node's part of the background work: commands and the hourly account report), `signin.ts` (`login`, which makes the key on the first machine / `logout` / pairing), `credstore.ts`, `shellenv.ts` (the login shell's variables, through `sf-check --shell-env`), `http.ts`. |
 | `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `files.rs`), heartbeat, `peek` and the Realtime listener (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
 | `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `realtime.ts`, `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted Realtime channel), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
-| `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf tokens`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
+| `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf tokens`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
 | `setup/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`), or the web app's server for one from Add a machine (`web/lib/machine-code.ts`, `app_pair_create`), which brings no key. |
 | `cli/src/sync/search.ts`, `setup/supabase/functions/sf-embed/` | `sf search`: `sf_hybrid_search` (Postgres full text + pgvector, reciprocal rank fusion) and vectors from Supabase's `gte-small`; full text in `sf_chunks`; `setup/supabase/auto-embed.sql` has pg_cron embed new messages. |
 | `cli/src/sync/files.ts` | `sf files`: documents sessions wrote, uploaded by `files.rs` (document types only, redacted). |
@@ -260,11 +260,10 @@ Each module starts with a comment on what it does and why; this is the map.
 - **One job, one command; one command, one endpoint.** Before adding a command
   or flag, look for the one that does it already, and give no command a second
   name. Renaming one removes the old name from everything: no alias, no hint. An API
-  operation (`OPS` in sf-api) or MCP tool (`TOOLS` in `cli/src/mcp.ts`) has its
+  operation (`OPS` in sf-api) or MCP tool (`TOOLS` in `sf-api/tools.ts`) has its
   command's name (`sf skills show` is `skills_show`) and takes its arguments
   and flags by their names. What only reads the cloud goes in `OPS`; what needs
-  a machine's keys goes in `TOOLS`, which runs the command itself, and in
-  `ON_A_MACHINE`. Commands for a person at a terminal, and those that set up a
+  a machine's keys goes in `TOOLS`, which runs the command itself. Commands for a person at a terminal, and those that set up a
   machine or decide access, have neither. The one endpoint without a command
   is `save` (`app` in `OPS`), since only an app's chat can save itself. `cli/test/commands.test.ts` checks it.
 - **`sf --help` stays on one screen** (`OVERVIEW` in `help.ts`: a line a command);
@@ -385,9 +384,16 @@ private code. Treat them as secret.
   `sf remote on` there, the sign-ins (`login`, `login-code`) too, though they are in `MANAGE`. Its half of
   the format is `web/lib/wire.ts`; change both together. That machine signs the browser's id with its
   device key, and a machine takes a browser's command only while a machine in `trustedMachines()` signed
-  for it (`browserName` in `browser.ts`): the content key and a sign-in must not be enough to let one in.
+  for it (`letInBy` in `browser.ts`): the content key and a sign-in must not be enough to let one in.
   Its row (`sf_browsers`) is never deleted: removing sets `removed_at`, for good (`app_browser_remove`), and
   the read policy shows only rows without it, so whatever lists or trusts browsers finds a removed one gone.
+- An app (the Claude app, over sf-api's MCP) acts only once a machine let it in (`sf machines add --app`), the same
+  way but with a kind of its own: its code, key and signature pass for no browser's, nor a browser's for its. It sends one
+  kind of command, `tool`, only to the machine that let it in, which runs the sf command itself (`askedByApp` in
+  `service.ts`) and only one marked `app` in `tools.ts`. Mark none that signs an agent in, updates a machine or decides
+  access. Its key is on its token's row, locked with the token (`tokenLock` in sf-api), of which
+  there is only a hash: never store or log it any other way. The app goes with its token (`sf_token_gone`). What it sends counts
+  as an agent's, so `approve` and `deny` need `request`.
 - No character of a pairing code is stored or sent. The name of its row, the proof and the wrapping key
   all come from the slow function over the whole code (`pairingSecrets`, `browserPairingSecrets`, and
   `codeRow` in `web/lib/machine-code.ts` and `codeSecrets` in `web/lib/wire.ts`, which must agree), so a code wrong anywhere finds no row.
