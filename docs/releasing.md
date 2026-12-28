@@ -5,7 +5,7 @@ For maintainers. Two things are published, each once per version:
 | What | Tag | When |
 | --- | --- | --- |
 | The npm package `session-foundry` | `v0.2.0` | You push the tag (`release.yml`) |
-| The native program `sf-check` | `native-v2.21.0` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
+| The native program `sf-check` | `native-v2.21.1` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
 
 The npm package brings the native program from its own release, so that one comes first.
 A run of the native builds anywhere but on main has a `package` job. It rehearses the
@@ -64,7 +64,7 @@ The first version, in this order. Each step needs the one before.
    package of its own, but `npx sf-setup` would run whatever has that name, and
    `sf-setup` is given a Supabase access token.
 2. **Make the repository public and set it up** as [Repository settings](#repository-settings)
-   says, all but the ruleset for main. The settings protect only releases made after them. Check that
+   says. The settings protect only releases made after them. Check that
    `package.json` (`repository`, `homepage`, `bugs`) and the documents name this
    repository. `git grep -n github.com/` lists every place. `npm run native` downloads
    from the repository in `package.json`, and npm takes a package from a workflow only
@@ -75,8 +75,7 @@ The first version, in this order. Each step needs the one before.
    who built it, which only a public repository gets. A release made while the
    repository is private has none, and `release.yml` refuses it.
 4. **Rehearse.** Start "CI" and "agents" by hand on main. They test every system and the
-   newest claude and codex, at no cost in a public repository. When "CI" has passed, add
-   the ruleset for main. Then start "release" by hand on main. It builds the package,
+   newest claude and codex, at no cost in a public repository. When both have passed, start "release" by hand on main. It builds the package,
    checks that proof and tries the package. Nothing is published.
 5. **Let npm trust the workflow.** On npmjs.com, in the settings of `session-foundry`,
    add a trusted publisher: GitHub Actions, the organization, the repository, workflow
@@ -108,11 +107,18 @@ under Settings.
   and this environment, and a pushed tag runs the `release.yml` of its own commit. So
   your approval is what stands between a tag and a publish. Leave "Prevent self-review"
   off if you are the only maintainer.
+- **Actions, General.** Allow GitHub's own actions and `Swatinem/rust-cache@*`, and require a full commit
+  id. Give workflows a read-only token, don't let them approve pull requests, and require
+  approval to run workflows for every contributor from outside.
+- **Advanced Security: secret scanning with push protection, and CodeQL's default setup.**
 - **Rules, Rulesets: two for tags.** For `v*`: restrict creations, updates and deletions,
-  and block force pushes, with repository admins on the bypass list. Then only an admin
+  and block force pushes, with organization admins on the bypass list. Then only the owner
   can start a release. For `native-v*`: restrict updates and deletions and block force
   pushes, with nobody on the bypass list. Leave its creations open, since `native.yml`
   makes those tags.
-- **Rules, Rulesets: one for main,** after the first push. Require a pull request and the
-  status check `CI passed`, which can be chosen once it has run. Only in a public
+- **Rules, Rulesets: two for main.** One with nobody on the bypass list: restrict deletions,
+  block force pushes, and require a pull request and the status check `CI passed`. Only in a public
   repository: a private one skips that check, and GitHub counts a skipped check as passed.
+  The other requires one approval, from a code owner (`.github/CODEOWNERS`), again after each
+  push. GitHub doesn't let anyone approve their own pull request, so organization admins
+  are on its bypass list, for pull requests only: the owner merges their own once CI has passed.
