@@ -217,6 +217,8 @@ Windows. If you let `sf-setup` keep your Supabase access token, revoke it
 
 ## More
 
+All of this is on the [documentation site](https://l-ndr.github.io/session-foundry/) too, with every command.
+
 - [How sf works](docs/how-it-works.md): what goes up, what runs in the
   background, search, and working on other machines.
 - [sf for agents](docs/agents.md): the MCP server, the API, and saving chats and
