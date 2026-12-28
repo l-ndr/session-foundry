@@ -15,7 +15,7 @@ import { byPerson, confirm, die, printJson, requireConnection, type Flags } from
 export interface Access {
   id: string;
   name: string;
-  kind: 'machine' | 'browser' | 'app' | 'token';
+  kind: 'machine' | 'browser' | 'app' | 'token' | 'recovery';
   access: 'full' | 'control' | 'read' | 'none';
   /** What narrows it, or why it has none, in words. */
   note?: string;
@@ -38,13 +38,14 @@ type Machine = { id: string; platform: string; last_seen: string; revoked_at: st
 /** Everything that has access. The machines cut off before are apart: they have none, but their name still finds them (remove). */
 export async function access(conn: Connection): Promise<{ list: Access[]; revoked: { id: string; name: string }[] }> {
   const mine = `owner_id=eq.${await conn.sb.userId()}`;
-  const [names, trusted, machines, browsers, tokens] = await Promise.all([
+  const [names, trusted, machines, browsers, tokens, [ring]] = await Promise.all([
     machineNames(conn.sb, conn.keys),
     trustedMachines(conn.sb, conn.keys),
     conn.sb.selectAll<Machine>('sf_machines', `select=id,platform,last_seen,revoked_at&${mine}&order=last_seen.desc,id.asc`),
     conn.sb.selectAll<{ id: string; name: string; machine_id: string; sig: string; created_at: string }>('sf_browsers', `select=id,name,machine_id,sig,created_at&${mine}&removed_at=is.null&order=created_at.desc,id.asc`),
     // The database shows a person their own tokens alone.
     conn.sb.selectAll<{ id: string; name: string; created_at: string; last_used_at: string | null; scope: Scope | null; app: string | null }>('sf_tokens', 'select=id,name,created_at,last_used_at,scope,app&order=created_at.desc,id.asc'),
+    conn.sb.select<{ created_at: string; rotated_at: string | null }>('sf_keyring', `select=created_at,rotated_at&${mine}`),
   ]);
   const nameOf = (id: string) => names.get(id) ?? id.slice(0, 8);
   const list: Access[] = [];
@@ -64,6 +65,8 @@ export async function access(conn: Connection): Promise<{ list: Access[]; revoke
   for (const t of tokens.filter((t) => !t.app || !browsers.some((b) => b.id === t.app))) {
     list.push({ id: t.id, name: safe(t.name), kind: 'token', access: 'read', ...(t.scope && { note: narrowed(t.scope) }), letInBy: null, since: t.created_at, lastUsed: t.last_used_at });
   }
+  // It opens the key your machines share, for whoever is signed in as you.
+  if (ring) list.push({ id: 'recovery', name: 'recovery code', kind: 'recovery', access: 'full', note: 'with a sign-in of yours', letInBy: null, since: ring.rotated_at ?? ring.created_at, lastUsed: null });
   return { list, revoked: machines.filter((m) => m.revoked_at).map((m) => ({ id: m.id, name: m.platform === 'web' ? 'web' : nameOf(m.id) })) };
 }
 
@@ -93,8 +96,8 @@ export async function trustCommand(rest: string[], v: Flags) {
   const [sub, ...args] = rest;
   const name = args.join(' ').trim();
   if (sub === undefined) return show(requireConnection(), v.json);
-  const usage = { machine: '', browser: '', app: '', token: ' <name> [--project <project,...>] [--action <sf:Action,...>]', rm: ' <name>' }[sub];
-  if (usage === undefined) die('usage: sf trust [machine | browser | app | token <name> | rm <name>]');
+  const usage = { machine: '', browser: '', app: '', recovery: '', token: ' <name> [--project <project,...>] [--action <sf:Action,...>]', rm: ' <name>' }[sub];
+  if (usage === undefined) die('usage: sf trust [machine | browser | app | token <name> | recovery | rm <name>]');
   if (Boolean(usage) !== Boolean(name)) die(`usage: sf trust ${sub}${usage}`);
   if (!byPerson()) {
     const flags = [v.project && ` --project ${shellQuote(v.project)}`, v.action && ` --action ${shellQuote(v.action)}`].filter(Boolean).join('');
@@ -114,6 +117,8 @@ export async function trustCommand(rest: string[], v: Flags) {
       return code('Code for the app', await (await import('../remote/browser.js')).createBrowserPairing(conn, true), 'Type it yourself on the page that connects the app.',
         'The app can then start, message, approve, stop and trash your sessions on every machine with sf remote on. This machine acts for it, so keep it on.');
     }
+    case 'recovery':
+      return (await import('../sync/signin.js')).newRecovery(conn);
     case 'token':
       return token(conn, name, v);
     default:
@@ -164,6 +169,7 @@ export async function remove(conn: Connection, name: string, ask = confirm) {
   // A machine cut off before, whose sign-ins could not be ended then: the same command does the rest.
   const again = one ? undefined : revoked.find(is);
   if (!one && !again) die(`Nothing named "${name}" has access. sf trust lists what has.`);
+  if (one?.kind === 'recovery') die('There is always one recovery code. sf trust recovery makes a new one, and the old one stops working.');
   if (one?.kind === 'token') await conn.sb.remove('sf_tokens', `id=eq.${one.id}`);
   else if (one && one.kind !== 'machine') {
     // An app's token goes with it: without it, the app can't even read.

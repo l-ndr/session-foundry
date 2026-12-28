@@ -26,15 +26,15 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
   if (instead) return instead;
   const prompt = setupPrompt(first, loginCommand);
   const secret = first
-    ? 'Then you choose a passphrase. It protects remote control and never comes here, so keep it somewhere safe.'
-    : 'Then your passphrase, once.';
+    ? 'Then it shows a recovery code. Save it: it lets a new machine in when you have none at hand, and it never comes here.'
+    : 'Then your recovery code, once.';
 
   return (
     <>
       {above}
       <PageHead title={first ? 'Connect your first machine' : 'Add a machine'} sub="A few minutes, once per computer. Your sessions show up here a minute later." />
       {!first && (
-        <p>At a connected machine? Run <code>sf trust machine</code> there instead: its code needs no passphrase, and it shows what to run on the new one.</p>
+        <p>At a connected machine? Run <code>sf trust machine</code> there instead: its code needs no recovery code, and it shows what to run on the new one.</p>
       )}
       <nav className="tabs" aria-label="How">
         <Link href="?how=agent" aria-current={!byHand ? 'page' : undefined}>Let an agent do it</Link>

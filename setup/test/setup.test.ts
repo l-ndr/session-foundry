@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,17 +14,17 @@ process.env.SF_CREDSTORE = 'file';
 const home = (process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home'));
 delete process.env.SUPABASE_ACCESS_TOKEN;
 
-const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, printedSql, provision, publicKey, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
+const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, printedSql, provision, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
 const { projectUrl, setUp } = await import('../src/setup.js');
 const { getSecret, setSecret } = await import('../../cli/src/sync/credstore.js');
 const { NEEDS_SETUP, saveProject } = await import('../../cli/src/sync/supabase.js');
+const { pairingSecrets } = await import('../../cli/src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../../cli/src/util.js');
 
 const TOKEN = ['sbp', 'test', 'token'].join('_');
-const SECRET = ['sb', 'secret', 'x'].join('_');
 
 /** Supabase's Management API for one project, with `users` accounts, set up at `version`. */
-function management(o: { users?: number; installed?: boolean; occupied?: boolean; version?: string; status?: number; freePlan?: boolean; keys?: unknown[] } = {}) {
+function management(o: { users?: number; installed?: boolean; occupied?: boolean; version?: string; status?: number; freePlan?: boolean; machines?: boolean } = {}) {
   const calls: { route: string; auth: string; body: any }[] = [];
   const impl = (async (url: string, init: any) => {
     const route = `${init.method} ${url.replace('https://api.supabase.com/v1/projects', '')}`;
@@ -32,10 +33,10 @@ function management(o: { users?: number; installed?: boolean; occupied?: boolean
     const say = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
     if (o.status) return say({ message: 'no' }, o.status);
     if (route === 'GET ') return say([{ id: 'abcref', name: 'one', region: 'eu-west-2' }, { ref: 'defref', name: 'two', region: 'us-east-1' }]);
-    if (route.endsWith('/api-keys')) return say(o.keys ?? [{ name: 'service_role', type: 'legacy', api_key: SECRET }, { name: 'default', type: 'publishable', api_key: 'sb_publishable_fake' }]);
     if (route.endsWith('/config/auth') && o.freePlan && Object.keys(body).some((k) => k.startsWith('mailer_templates_'))) {
       return say({ message: 'Email template modification is not available', error: { code: 'entitlement_required' } }, 400);
     }
+    if (/insert into public\.sf_pairings \(id, auth_hash, email/.test(body?.query) && !/create table/.test(body.query)) return say(o.machines ? [] : [{ id: 'x' }], 201);
     if (/from auth\.users/.test(body?.query)) return say([{ users: o.users ?? 0, known: Boolean(o.version), installed: o.installed, occupied: o.occupied }], 201);
     if (/^select public\.sf_setup_version/.test(body?.query)) return say([{ version: o.version }], 201);
     return say([], 201);
@@ -86,7 +87,6 @@ test('a new project: the database, each function, the version last, then the com
     'POST /abcref/database/query',
     'PATCH /abcref/config/auth',
     'PATCH /abcref/config/auth',
-    'GET /abcref/api-keys',
   ]);
   // The emailed code: as long as Supabase takes and good for 10 minutes, set apart from the templates a plan may refuse.
   assert.deepEqual(calls[6].body, { mailer_otp_length: 10, mailer_otp_exp: 600 });
@@ -104,8 +104,9 @@ test('a new project: the database, each function, the version last, then the com
     assert.deepEqual(files.map((f) => f.name), slug === 'sf-api' ? ['index.ts', 'tools.ts', 'redact.wasm.js'] : ['index.ts']);
   }
   assert.ok(calls[5].body.query.includes(`select '${SETUP_VERSION}'`));
-  assert.match(said, /sf login --url https:\/\/abcref\.supabase\.co --anon-key sb_publishable_fake --email Dev@Example\.com/);
-  assert.ok(!said.includes(SECRET) && !said.includes(TOKEN));
+  assert.match(said, /sf login abcref\.supabase\.co --email Dev@Example\.com/, 'to a program: no code');
+  assert.doesNotMatch(said, /The code/);
+  assert.ok(!said.includes(TOKEN));
 });
 
 test('setup retries a rolled-back schema only for deadlocks, at most twice', async () => {
@@ -162,7 +163,7 @@ test('a project with users of something else: asks for the email that may sign i
     setTimeout(() => typed.write('myref\n'), 20);
     await withToken(() => assert.rejects(printed(() => setUp({ project: 'myref', email: 'nobody' }, other.impl)), /Not an email/));
     const said = await withToken(() => printed(() => setUp({ project: 'myref', email: 'dev@example.com' }, other.impl)));
-    assert.match(said, /sf login --url https:\/\/myref\.supabase\.co .*--email dev@example\.com/);
+    assert.match(said, /sf login myref\.supabase\.co --email dev@example\.com/);
   } finally {
     Object.defineProperty(process, 'stdin', real);
   }
@@ -176,7 +177,7 @@ test('a project in use: everything again, but its emails and who may sign up sta
     const { calls, impl } = management({ users: 2, version, installed: true });
     assert.match(await withToken(() => printed(() => setUp({}, impl))), /up to date/);
     assert.ok(calls.every((c) => c.route.includes('/myref/')), "this machine's own project");
-    assert.ok(!calls.some((c) => /config\/auth|api-keys/.test(c.route)));
+    assert.ok(!calls.some((c) => /config\/auth/.test(c.route)));
     assert.ok(calls.some((c) => c.body?.query === databaseSql('https://myref.supabase.co')));
   }
 });
@@ -189,7 +190,7 @@ test('an older sf never takes a project back', async () => {
 
 test('a plan without email templates still works, and its code is made long all the same', async () => {
   const { calls, impl } = management({ freePlan: true });
-  assert.match(await withToken(() => printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, impl))), /a link instead of a code[^]*sf login --url/);
+  assert.match(await withToken(() => printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, impl))), /a link instead of a code[^]*sf login abcref/);
   // The link in the email is made from the code, so the code's length is what protects it too.
   assert.deepEqual(calls.filter((c) => c.route.endsWith('/config/auth')).map((c) => c.body.mailer_otp_length), [10, undefined]);
 });
@@ -201,7 +202,7 @@ test('a refused change to the emailed code says where to set it, and the setup s
   // Whatever Supabase's reason, a plan or a limit sf does not know of: a project that can't be set up at all is no safer.
   for (const [status, body] of [[402, JSON.stringify({ message: 'no', error: { code: 'entitlement_required' } })], [400, '{"message":"mailer_otp_length must not be greater than 8"}']] as const) {
     const said = await withToken(() => printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, answering(status, body))));
-    assert.match(said, /did not take the change to the emailed sign-in code[^]*dashboard\/project\/abcref\/auth\/providers[^]*sf login --url/);
+    assert.match(said, /did not take the change to the emailed sign-in code[^]*dashboard\/project\/abcref\/auth\/providers[^]*sf login abcref/);
   }
   // A server that fails, or a token that stopped working, is still an error: nothing was decided, and the next run asks again.
   await withToken(() => assert.rejects(printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, answering(503, 'upstream'))), /config\/auth: 503/));
@@ -217,12 +218,20 @@ test('a refused access token says what to do, and is forgotten only if it is the
   assert.ok(!getSecret('supabase-access-token'));
 });
 
-test('only a public key is ever taken, never a masked or a secret one', async () => {
-  const jwt = ['eyJh', 'eyJy', 'c2ln'].join('.');
-  const key = (keys: unknown[]) => publicKey('abcref', TOKEN, management({ keys }).impl);
-  assert.equal(await key([{ name: 'anon', type: 'legacy', api_key: jwt }]), jwt);
-  assert.equal(await key([{ name: 'default', type: 'publishable', api_key: 'sb_publishable_ab···' }]), undefined);
-  assert.equal(await key([{ name: 'service_role', type: 'legacy', api_key: jwt }, { name: 'default', type: 'secret', api_key: SECRET }]), undefined);
+test('a person gets a one-time code for the first machine, of which the project gets no part', async () => {
+  const { calls, impl } = management();
+  const said = await withToken(() => printed(() => setUp({ project: 'abcref', email: "O'Neil@Example.com" }, impl, true)));
+  const code = /The code: \S*?((?:[0-9A-Z]{4}-){2}[0-9A-Z]{4})/.exec(said)![1];
+  assert.match(said, /sf login abcref\.supabase\.co\S*$/m, 'and no email, which would skip the code');
+  const { query } = calls.at(-1)!.body;
+  const { id, auth } = pairingSecrets(code);
+  assert.ok(query.includes(`'${id}', '${createHash('sha256').update(auth).digest('hex')}', 'o''neil@example.com'`), query);
+  assert.ok(!query.includes(auth) && !query.includes(code) && !code.split('-').some((part) => query.includes(part)));
+  // Someone whose machines are in makes a code there.
+  const other = management({ users: 1, version: String(SETUP_VERSION), machines: true });
+  const again = await withToken(() => printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, other.impl, true)));
+  assert.match(again, /sf login abcref\.supabase\.co --email dev@example\.com/);
+  assert.doesNotMatch(again, /The code/);
 });
 
 test('the printed SQL is for one project, names who may sign up, and records the version last', () => {

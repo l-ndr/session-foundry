@@ -1,6 +1,6 @@
 // A one-time code for adding a machine, which sf login takes there in place of an emailed one. Here is what
 // the server makes of it; app/app/machines/add/actions.ts gives the database that, never the code. The code
-// brings no key: this app never has the one your machines share, so the new machine asks for the passphrase.
+// brings no key: this app never has the one your machines share, so the new machine asks for the recovery code.
 // sf's side is newPairingCode and pairingSecrets in cli/src/sync/crypto.ts, and cli/test/pair.test.ts runs
 // the two against each other.
 

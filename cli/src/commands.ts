@@ -325,7 +325,7 @@ async function main(argv: string[]) {
       const { login, webLink } = await import('./sync/signin.js');
       if (v.web !== undefined) return void process.stdout.write(`${await webLink(v.web)}\n`);
       if (rest.length > 1) die('usage: sf login [<website>]');
-      return login({ site: rest[0], url: v.url, anonKey: v['anon-key'], email: v.email, recovery: v.recovery });
+      return login({ address: rest[0], email: v.email });
     }
 
     case 'logout':

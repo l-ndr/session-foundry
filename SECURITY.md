@@ -35,7 +35,7 @@ In your Supabase project:
 | Session history, plans, documents, whole transcripts if you turn them on, saved skills | Secrets removed, then stored readable. Row-level security limits them to you and to teams you share with |
 | Session ids, dates, account names, sizes, how busy each machine is | Readable, with the same row-level security |
 | Commands, live replies, which accounts are signed in | Encrypted, and signed by the machine that wrote them |
-| The content key, which encrypts all that | Locked with your passphrase (scrypt) and with your recovery code |
+| The content key, which encrypts all that | Locked with your recovery code (scrypt) |
 | API tokens (`sf trust`) | Only a hash of the token. The Supabase session behind it is readable by the API function alone |
 
 On each machine:
@@ -52,7 +52,7 @@ On each machine:
 **Supabase, or someone who reads its database or backups.** They can read your
 session history, with secrets removed. They can't read or forge commands.
 
-**Someone with your Supabase login but not your passphrase.** They can read,
+**Someone with your Supabase login but not your recovery code.** They can read,
 change and delete session history. They can't add a trusted machine, send
 commands, or switch the encryption of commands off. They can't rename a machine
 or pass one off as another either: each machine signs its own name, and where a
@@ -209,8 +209,9 @@ first, within 10 minutes, gets that access. Type it yourself, and don't paste it
 into a chat, where a transcript would keep it.
 
 A code from the web app's **Add a machine** page is the same, except that it doesn't bring the key
-for remote control: once your first machine has set a passphrase, whoever has only such a code can read
-and change your saved sessions, but not command your machines. It ends with the sign-in that made it. `sf login <website>` trusts that website to name the
+for remote control: once you have a machine, whoever has only such a code can read
+and change your saved sessions, but not command your machines. It ends with the sign-in that made it. A code from `sf-setup` is of this
+kind too. `sf login <website>` trusts that website to name the
 project your sessions go to, so check its address, and the account that sf shows.
 
 No part of the code reaches Supabase, and it works once. If a machine you
@@ -269,9 +270,9 @@ don't know appears, run `sf trust rm`.
 
 ## Details for reviewers
 
-- The passphrase key uses scrypt with N=2^17 and r=8, because Node includes
-  scrypt and not Argon2id. The settings are stored with each key, so they can be
-  raised later. The recovery code holds about 147 bits.
+- The recovery code is random and holds about 147 bits, so it can't be guessed. The key made
+  from it uses scrypt with N=2^17 and r=8. An sf before 0.4 locked the content key with a
+  passphrase you chose too, which could be guessed at: `sf trust recovery` removes that.
 - Device keys are Ed25519. Teammates' commands and events are sealed to the other
   machine's X25519 key. sf reads a session's events only from where the session
   is: yours from machines that hold your key, a teammate's from the one machine

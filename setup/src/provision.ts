@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { askSecret, confirm } from '../../cli/src/prompt.js';
 import { NATIVE_VERSION } from '../../cli/src/sync/daemon.js';
 import { deleteSecret, getSecret, setSecret } from '../../cli/src/sync/credstore.js';
+import { newPairingCode, pairingSecrets } from '../../cli/src/sync/crypto.js';
 import type { Fetch } from '../../cli/src/sync/supabase.js';
 import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
 
@@ -27,7 +29,7 @@ import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
  * three, though sf and the app would work without it: only then is anyone told to
  * run sf-setup.
  */
-export const SETUP_VERSION = 20;
+export const SETUP_VERSION = 21;
 
 /** The Edge Functions sf deploys. Each checks callers themselves, so Supabase's JWT check is off. */
 export const FUNCTIONS = ['sf-embed', 'sf-pair', 'sf-api'] as const;
@@ -96,21 +98,28 @@ export async function managementQuery<T = any>(ref: string, token: string, query
   return (await call(token, 'POST', `/${ref}/database/query`, { json: { query } }, fetchImpl)).json() as Promise<T[]>;
 }
 
+/**
+ * A one-time code for `sf login`, for an email that has no machine here yet; undefined for one that
+ * has, whose machines make codes themselves. As with every code, the project gets only what is
+ * made from it (pairingSecrets).
+ */
+export async function firstCode(ref: string, token: string, email: string, fetchImpl: Fetch = fetch): Promise<string | undefined> {
+  const code = newPairingCode();
+  const { id, auth } = pairingSecrets(code);
+  const who = `'${email.toLowerCase().replace(/'/g, "''")}'`;
+  const made = await managementQuery(ref, token, `
+    insert into public.sf_pairings (id, auth_hash, email, expires_at)
+    select '${id}', '${createHash('sha256').update(auth).digest('hex')}', ${who}, now() + interval '10 minutes'
+    where not exists (select from public.sf_machines m join auth.users u on u.id = m.owner_id
+      where lower(u.email) = ${who} and m.platform <> 'web' and m.revoked_at is null)
+    returning id`, fetchImpl);
+  return made.length ? code : undefined;
+}
+
 /** The projects this token can reach. */
 export async function listProjects(token: string, fetchImpl: Fetch = fetch): Promise<{ ref: string; name: string; region: string }[]> {
   const rows = (await (await call(token, 'GET', '', {}, fetchImpl)).json()) as { ref?: string; id: string; name: string; region: string }[];
   return rows.map((p) => ({ ref: p.ref ?? p.id, name: p.name, region: p.region }));
-}
-
-/**
- * The key sf signs in with, which is public by design: the publishable one, or
- * the older anon key. The answer lists the secret keys too, so only these two are ever
- * looked at, and one that comes back masked counts as none.
- */
-export async function publicKey(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<string | undefined> {
-  const keys = (await (await call(token, 'GET', `/${ref}/api-keys`, {}, fetchImpl)).json()) as { name: string; type?: string | null; api_key?: string | null }[];
-  const key = (keys.find((k) => k.type === 'publishable') ?? keys.find((k) => k.name === 'anon'))?.api_key ?? '';
-  return /^(sb_publishable_[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)$/.test(key) ? key : undefined;
 }
 
 /** A change to the project's sign-in settings, or false where Supabase refuses it in the words of `refusal`. */
@@ -124,7 +133,7 @@ async function authConfig(ref: string, token: string, json: Record<string, unkno
   }
 }
 
-/** The emailed sign-in code: the most digits Supabase takes, and as long as a pairing code lasts. */
+/** The emailed sign-in code: the most digits Supabase takes, and as long as a one-time code lasts. */
 const CODE_DIGITS = 10;
 const CODE_SECONDS = 600;
 

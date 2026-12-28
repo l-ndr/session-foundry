@@ -1,7 +1,8 @@
+import { byPerson } from '../../cli/src/cli/common.js';
 import { ask } from '../../cli/src/prompt.js';
 import { bold, dim } from '../../cli/src/render.js';
 import { loadProject, projectRef, type Fetch } from '../../cli/src/sync/supabase.js';
-import { accessToken, databaseSql, emailCodes, forgetToken, listProjects, managementQuery, printedSql, provision, publicKey, SETUP_VERSION, signInCode } from './provision.js';
+import { accessToken, databaseSql, emailCodes, firstCode, forgetToken, listProjects, managementQuery, printedSql, provision, SETUP_VERSION, signInCode } from './provision.js';
 
 /**
  * sf-setup: makes a Supabase project ready for sf, and brings one up to date
@@ -44,7 +45,7 @@ function checkEmail(email: string): string {
   return email;
 }
 
-export async function setUp(o: Options, fetchImpl: Fetch = fetch): Promise<void> {
+export async function setUp(o: Options, fetchImpl: Fetch = fetch, person = byPerson()): Promise<void> {
   const project = o.project ?? loadProject()?.url;
   const given = project === undefined ? undefined : projectUrl(project);
   if (o.email !== undefined) checkEmail(o.email);
@@ -91,12 +92,14 @@ export async function setUp(o: Options, fetchImpl: Fetch = fetch): Promise<void>
     }
 
     out('');
-    if (!first) return void out('Your Supabase project is up to date.');
-    const key = (await publicKey(ref, token, fetchImpl)) ?? '<publishable key>';
-    out('Your Supabase project is ready. Now sign this machine in:');
-    out('');
-    out(bold(`  sf login --url ${url} --anon-key ${key} --email ${email}`));
-    if (key.startsWith('<')) out(dim(`\nThe publishable key is at https://supabase.com/dashboard/project/${ref}/settings/api-keys.`));
+    if (!email) return void out('Your Supabase project is up to date.');
+    out(first ? 'Your Supabase project is ready. Now sign this machine in, in this terminal:' : `Your Supabase project is up to date, and ${email} may sign in. On their machine:`);
+    const login = `  sf login ${new URL(url).host}`;
+    // As with sf trust, a code shows only to a person: in an agent's chat it would be saved and uploaded.
+    const code = person ? await firstCode(ref, token, email, fetchImpl) : undefined;
+    out(`\n${bold(code ? login : `${login} --email ${email}`)}\n`);
+    if (code) out(`The code: ${bold(code)}\n${dim(`It works once, for 10 minutes. For a new one, run sf-setup --email ${email}.`)}`);
+    else out(dim(`It asks for the code that Supabase sends to ${email}.`));
   } catch (err) {
     if (/refused the access token/.test((err as Error).message)) forgetToken(token);
     throw err;
