@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
@@ -32,7 +32,7 @@ Every day:
   sf local                your sessions as a web page, on this computer only: no account, no setup
 
 Set up:
-  sf login                sync this machine through your Supabase project (sf logout leaves).
+  sf login                sync this machine, through a website or your Supabase project (sf logout leaves).
                           No project yet? Run sf-setup first
   sf remote on|off        let your other machines use the sessions here, or not
   sf accounts             Claude Code and Codex accounts, on any machine
@@ -216,14 +216,20 @@ This machine:
        [--no-start]           on, but only for sessions that exist here
 
 Sync across machines (Supabase):
+  sf login <website>          sign this machine in through a website, such as sessionfoundry.ai: type
+                              the one-time code from its Add a machine page, or from sf machines
+                              add. No email. Then it syncs in the background. The first machine
+                              chooses a passphrase, which protects remote control; the others type
+                              it once, unless the code is from sf machines add
   sf login [--url <project url>] [--anon-key <publishable key>] [--email <you>]
-                              sign this machine in to your Supabase project (an agent's own sign-in
-                              is sf accounts login); then it syncs in the background. sf-setup
-                              makes the project ready and prints this command filled in.
+                              the same with your own Supabase project (an agent's own sign-in is
+                              sf accounts login). sf-setup makes the project ready and prints this
+                              command filled in.
                               Your existing login stays in use until registration succeeds.
                               First machine: an emailed code, then you choose a passphrase, which
                               protects remote control (sessions are stored readable). The others:
-                              the pairing code from sf machines add; without one, press Enter or
+                              the pairing code from sf machines add, or a code from Add a machine
+                              in the web app and your passphrase; without one, press Enter or
                               give --email, for an emailed code and your passphrase
        [--recovery]           forgot the passphrase: use the recovery code and set a new one
        [--web <address>]      instead, on a machine that is signed in: print a link that signs you in

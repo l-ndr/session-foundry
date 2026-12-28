@@ -93,6 +93,11 @@ For a folder elsewhere: `sf accounts add claude me --dir <folder>`.
 
 ## Sync your machines
 
+**Through [sessionfoundry.ai](https://sessionfoundry.ai)**, by invitation for now, there is no project to set up:
+[install](#install) sf, press **Get a code** on the site's **Add a machine** page, run
+`sf login sessionfoundry.ai` and type the code. The rest of this section is for a
+project of your own.
+
 **First machine.** Create a dedicated [Supabase](https://supabase.com/dashboard) project
 (the free plan is fine). The sign-up allowlist applies to the entire project. Run
 
@@ -122,7 +127,8 @@ members of your Supabase organization, so use the address you signed up with.
    sf login --url https://<project-ref>.supabase.co --anon-key <publishable key>
    ```
 
-   Without a code, press Enter: it asks for your email, the emailed code and
+   A code from **Add a machine** in the [web app](docs/web-app.md) works too, with your
+   passphrase. Without a code, press Enter: it asks for your email, the emailed code and
    your passphrase (`sf login --recovery` if you forgot it).
 
 It then starts syncing, and asks whether your other machines may use the

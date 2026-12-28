@@ -15,7 +15,7 @@ const { inviteText } = await import('../src/invite.js');
 const { allOk } = await import('../src/doctor.js');
 const { syncStatus } = await import('../src/sync/status.js');
 const { installSkills, skillsInstalled, uninstallSkills } = await import('../src/skills.js');
-const { NEEDS_SETUP, projectBehind, saveProject, Supabase } = await import('../src/sync/supabase.js');
+const { loadProject, NEEDS_SETUP, projectBehind, saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { isSecretKey, isSignUpRefused, projectKey } = await import('../src/sync/signin.js');
 const { deriveKeys, newContentKey, wrapKey } = await import('../src/sync/crypto.js');
 const { nameTag } = await import('../src/remote/device.js');
@@ -164,6 +164,13 @@ test('the text for another machine has what it needs and nothing secret', () => 
   assert.match(text, /sf-setup\/SKILL\.md/);
   assert.ok(!text.includes('fake-refresh'));
   assert.ok(!/https?:\/\/[^/\s]*@/.test(text), 'no login in the repo address');
+  // Joined through a website, the other machine does too: nothing of the project is in the command.
+  const joined = loadProject()!;
+  saveProject({ ...joined, site: 'example.com' });
+  const short = inviteText();
+  saveProject(joined);
+  assert.match(short, /^sf login example\.com$/m);
+  assert.doesNotMatch(short, /anon-key|supabase\.co|email/);
   // Installed from npm, inside a folder that is some other git repository, as with Homebrew's Node.
   const packaged = inviteText(path.join(tmp, 'lib', 'node_modules', 'session-foundry'));
   assert.match(packaged, /npm install -g session-foundry/);

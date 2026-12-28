@@ -14,19 +14,53 @@ import { connect, loadKeys, type Connection } from './connect.js';
 import { ensureDeviceKey, MACHINE_NAME, nameTag, safeMachineName, trustedMachines } from '../remote/device.js';
 import { remoteOff, remoteOn } from '../remote/switch.js';
 import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus } from './daemon.js';
-import { loadProject, saveProject, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
+import { lightFetch } from './http.js';
+import { loadProject, saveProject, secureUrl, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
 
 const out = (s: string) => process.stdout.write(s + '\n');
 
-async function projectSettings(opts: { url?: string; anonKey?: string }): Promise<ProjectConfig> {
+/**
+ * sf login <website>: which project that website is for. The site says its
+ * address and its publishable key, so neither has to be in a command. Whoever
+ * names a site trusts it with their sessions, as with --url: https only, and
+ * no redirect is followed to another one.
+ */
+export async function siteProject(site: string, fetchImpl: Fetch = lightFetch): Promise<Pick<ProjectConfig, 'site' | 'url' | 'anonKey'>> {
+  const full = /^https?:\/\//i.test(site) ? site : `https://${site}`;
+  const at = URL.canParse(full) ? new URL(full) : undefined;
+  // A code given here would end up in the shell's history, and is no address.
+  if (!at || (!at.hostname.includes('.') && at.hostname !== 'localhost') || at.pathname !== '/' || at.search || at.hash) {
+    throw new Error(`"${site}" is not a website, such as sessionfoundry.ai. A code goes in when sf login asks for it.`);
+  }
+  secureUrl(at.href);
+  const res = await fetchImpl(new URL('/.well-known/session-foundry.json', at).href).catch((err: Error) => {
+    throw new Error(`Could not reach ${at.host}: ${err.message}`);
+  });
+  const said = res.ok ? await res.json().catch(() => undefined) : undefined;
+  const { url, anon_key: anonKey } = said ?? {};
+  if (typeof url !== 'string' || typeof anonKey !== 'string' || !/^[\w.-]+$/.test(anonKey)) throw new Error(`${at.host} is not a Session Foundry website, or one that sf can't join. Check the address.`);
+  return { site: at.protocol === 'https:' ? at.host : at.origin, url: new URL(secureUrl(url)).origin, anonKey };
+}
+
+async function projectSettings(opts: { site?: string; url?: string; anonKey?: string }): Promise<ProjectConfig> {
   const saved = loadProject();
+  if (opts.site && (opts.url || opts.anonKey)) throw new Error('Give a website, or --url and --anon-key, not both.');
+  // Signing in again goes back to the same website, unless another project is named.
+  const site = opts.site ?? (opts.url || opts.anonKey ? undefined : saved?.site);
+  if (site) {
+    const project = await siteProject(site);
+    if (isSecretKey(project.anonKey)) throw new Error(SECRET_KEY);
+    return { ...saved, ...project };
+  }
   if (!(opts.url ?? saved?.url)) out(dim('sf machines add, on a machine that is set up, prints this command filled in. No project yet? Press Ctrl-C and run sf-setup.'));
   const url = opts.url ?? saved?.url ?? (await ask('Supabase project URL (https://<ref>.supabase.co):'));
   const anonKey = opts.anonKey ?? saved?.anonKey ?? (await ask("Project's publishable (anon) key:"));
   if (!/^https:\/\//.test(url)) throw new Error('The project URL should start with https://');
-  if (isSecretKey(anonKey)) throw new Error('That is a secret key, which bypasses row-level security. sf needs the publishable (anon) key.');
-  return { ...saved, url: url.replace(/\/$/, ''), anonKey };
+  if (isSecretKey(anonKey)) throw new Error(SECRET_KEY);
+  return { ...saved, site: undefined, url: url.replace(/\/$/, ''), anonKey };
 }
+
+const SECRET_KEY = 'That is a secret key, which bypasses row-level security. sf needs the publishable (anon) key.';
 
 /** A key that must never be stored on a machine, whoever passes it. */
 export function isSecretKey(key: string): boolean {
@@ -192,7 +226,8 @@ async function openPairing(conn: Connection, key: Buffer): Promise<{ code: strin
 /**
  * Signs in with a pairing code. Returns the owner's email and the content key,
  * once it is checked against the machine that made the code: that machine's
- * published key carries a tag only the real content key makes.
+ * published key carries a tag only the real content key makes. A code from the
+ * web app brings no key.
  */
 export async function pairIn(sb: Supabase, code: string): Promise<{ email: string; key?: Buffer }> {
   const { id, auth, wrap } = pairingSecrets(code);
@@ -203,6 +238,7 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
     throw new Error(((err as Error).message ?? '').replace(/^Supabase POST \/functions\/v1\/sf-pair: /, '') || 'Pairing failed.');
   }
   await sb.verifyTokenHash(claim.token_hash, claim.type);
+  if (!claim.wrapped_key || !claim.machine_id) return { email: claim.email };
   const key = openFromPairing(claim.wrapped_key, wrap);
   if (!(await trustedMachines(sb, deriveKeys(key))).has(claim.machine_id)) {
     out(dim('Could not check the key from the other machine, so it was not used.'));
@@ -212,23 +248,29 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
 }
 
 /**
- * sf login: sign in with a pairing code from sf machines add, or with an
- * emailed code, then unlock the remote-control key with the passphrase (a
- * pairing code brings the key along, so no passphrase). The first machine
- * makes that key.
+ * sf login: sign in with a one-time code from the web app or sf machines add,
+ * or with an emailed code, then unlock the remote-control key with the
+ * passphrase (a code from sf machines add brings the key along, so no
+ * passphrase). The first machine makes that key. Through a website it is
+ * always a code, never an email: whoever has the website can make one.
  */
-export async function login(opts: { url?: string; anonKey?: string; email?: string; recovery?: boolean }) {
+export async function login(opts: { site?: string; url?: string; anonKey?: string; email?: string; recovery?: boolean }) {
   const before = loadProject();
   let cfg = await projectSettings(opts);
   const sb = new Supabase(cfg);
   let email: string;
   let paired: Buffer | undefined;
-  // An email or the recovery code given means the email way; otherwise a pairing code first.
-  const code = opts.email || opts.recovery ? '' : (await ask('Pairing code from "sf machines add" on a machine that is set up (or press Enter to sign in by email):')).trim();
-  if (code) {
+  if (cfg.site && opts.email) throw new Error(`Through ${cfg.site} you sign in with a code from its Add a machine page, not by email. Run: sf login ${cfg.site}`);
+  // Without a website, an email or the recovery code given means the email way; otherwise a pairing code first.
+  const code = cfg.site
+    ? await ask(`Code from Add a machine on ${cfg.site}, or from "sf machines add" on a machine that is set up:`)
+    : opts.email || opts.recovery ? '' : (await ask('Code from "sf machines add" on a machine that is set up, or from Add a machine in your web app (or press Enter to sign in by email):')).trim();
+  if (code || cfg.site) {
     const r = await pairIn(sb, code);
     email = r.email;
-    paired = r.key;
+    // With --recovery the passphrase is what is being replaced, so the key is opened by the recovery code all the same.
+    paired = opts.recovery ? undefined : r.key;
+    out(`That code is for ${email}. If this is not your account, press Ctrl-C.`);
   } else {
     email = opts.email ?? cfg.email ?? (await ask('Email:'));
     await signIn(sb, email);

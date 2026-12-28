@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { DOCS, loginCommand, PROJECT_URL } from '@/lib/join';
+import { DOCS, PROJECT_URL, projectLogin } from '@/lib/join';
 
 /**
  * Everything that is different between this app and sessionfoundry.ai, which is
@@ -20,6 +20,9 @@ export const mayStartTeam = async () => true;
 /** Next to a team's name. */
 export const TeamTag = (): ReactNode => null;
 
+/** What to run on a new machine. This address is only on this computer, so the command names the project itself. */
+export const loginCommand = projectLogin;
+
 /** Add a machine: something to show instead of the page, or above it. */
 export const addMachine = async (_: { welcome?: string }): Promise<{ instead?: ReactNode; above?: ReactNode }> => ({});
 
@@ -28,7 +31,7 @@ export const JOIN_NOTE = '';
 
 /** What to send someone invited to a team. This address is only on this computer, so they join from a terminal. */
 export function invitation(team: string, email: string, _site: string) {
-  const text = `Install sf (${DOCS}/#install), then run these in your terminal:\n\n${loginCommand(email)}\nsf permission join ${team}`;
+  const text = `Install sf (${DOCS}/#install), then run these in your terminal:\n\n${projectLogin} --email ${email}\nsf permission join ${team}`;
   return { copy: { label: 'Copy the steps', text }, mail: text };
 }
 

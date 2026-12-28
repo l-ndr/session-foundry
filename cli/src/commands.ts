@@ -307,7 +307,8 @@ async function main(argv: string[]) {
     case 'login': {
       const { login, webLink } = await import('./sync/signin.js');
       if (v.web !== undefined) return void process.stdout.write(`${await webLink(v.web)}\n`);
-      return login({ url: v.url, anonKey: v['anon-key'], email: v.email, recovery: v.recovery });
+      if (rest.length > 1) die('usage: sf login [<website>]');
+      return login({ site: rest[0], url: v.url, anonKey: v['anon-key'], email: v.email, recovery: v.recovery });
     }
 
     case 'logout':
@@ -476,7 +477,7 @@ async function main(argv: string[]) {
           process.stdout.write(`\nPairing code for the new machine: ${bold(code)}\n`);
           process.stdout.write(dim(`Type it there yourself when sf login asks. It works once, until ${until}; keep it out of chats.\n`));
         } catch (err) {
-          process.stdout.write(yellow(`\nNo pairing code: ${(err as Error).message}\n`) + 'The new machine can sign in with an emailed code instead.\n');
+          process.stdout.write(yellow(`\nNo pairing code: ${(err as Error).message}\n`) + 'The new machine can use a code from your web app instead (Add a machine), or an emailed one if you set the project up yourself.\n');
         }
         return;
       }

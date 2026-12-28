@@ -1,6 +1,6 @@
 {
   "name": "session-foundry",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "List, search, continue and control every coding agent session (Claude Code, Codex) across your accounts and machines.",
   "license": "MIT",
   "author": "Session Foundry <support@sessionfoundry.ai>",

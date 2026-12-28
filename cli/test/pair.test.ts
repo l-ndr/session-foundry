@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-pair-'));
 process.env.SF_STATE_DIR = path.join(tmp, 'state');
@@ -11,7 +12,8 @@ process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
 const { browserPairingSecrets, deriveKeys, newPairingCode, normalizePairingCode, openFromPairing, pairingSecrets, sealForPairing } = await import('../src/sync/crypto.js');
-const { createPairing, webLink, pairIn, registerMachine, signedInAs } = await import('../src/sync/signin.js');
+const { PACKAGE_ROOT } = await import('../src/util.js');
+const { createPairing, webLink, pairIn, registerMachine, signedInAs, siteProject } = await import('../src/sync/signin.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { keyTag } = await import('../src/remote/device.js');
@@ -112,6 +114,35 @@ test('a code from one machine signs another in, with the content key, once', asy
   assert.equal(getSecret('refresh-token'), 'rt-new', 'it has a session of its own');
 
   await assert.rejects(pairIn(sb, code), /wrong, used/, 'a code works once');
+});
+
+test("the web app's code signs a machine in, without a key", async () => {
+  // The web app's own file, as it runs there.
+  const { codeRow, newCode } = await import(pathToFileURL(path.join(PACKAGE_ROOT, 'web', 'lib', 'machine-code.ts')).href);
+  const code = newCode();
+  const fake = fakePairing([]);
+  const row = await codeRow(code);
+  fake.rows.set(row.p_id, { ...row, p_wrapped_key: null, p_machine: null });
+  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'sb_publishable_fake' }, fake.fetchImpl);
+  assert.deepEqual(await pairIn(sb, ` ${code.toLowerCase()} `), { email: 'dev@example.com' });
+  await assert.rejects(pairIn(sb, code), /wrong, used/, 'once');
+});
+
+test('a website says which project it is for, and only a website is asked', async () => {
+  const asked: string[] = [];
+  const site = (answer: unknown, status = 200) => (async (u: any) => (asked.push(String(u)), new Response(typeof answer === 'string' ? answer : JSON.stringify(answer), { status }))) as typeof fetch;
+  const good = { url: 'https://api.example.com/', anon_key: 'sb_publishable_fake' };
+  const project = { site: 'example.com', url: 'https://api.example.com', anonKey: 'sb_publishable_fake' };
+  for (const typed of ['example.com', 'https://Example.com/']) assert.deepEqual(await siteProject(typed, site(good)), project);
+  assert.deepEqual(asked, Array(2).fill('https://example.com/.well-known/session-foundry.json'));
+  asked.length = 0;
+  // A code typed in the wrong place is not looked up as an address, and nothing is asked over plain http.
+  for (const no of ['ABCD-EFGH-JKMN', 'https://example.com/app', 'https://example.com?x=1', '']) await assert.rejects(siteProject(no, site(good)), /not a website/, no);
+  await assert.rejects(siteProject('http://example.com', site(good)), /https/);
+  assert.deepEqual(asked, []);
+  for (const bad of [{}, null, '<html>', { ...good, anon_key: 'x; rm -rf ~' }, { ...good, url: 7 }]) await assert.rejects(siteProject('example.com', site(bad)), /not a Session Foundry website/);
+  await assert.rejects(siteProject('example.com', site(good, 301)), /not a Session Foundry website/, 'a redirect is not followed');
+  await assert.rejects(siteProject('example.com', site({ ...good, url: 'http://api.example.com' })), /https/);
 });
 
 test('sf login --web signs in the web app on this computer, and leaves no code or key behind', async () => {

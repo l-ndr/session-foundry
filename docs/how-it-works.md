@@ -322,6 +322,16 @@ code (`sf machines add --browser`) works the same way, but brings that browser a
 of its own, never the one your machines share, and the signature of the machine that made the
 code. Your machines check that signature before they take anything from the browser.
 
+The web app makes codes too, on its **Add a machine** page, for whoever is signed in there. Such a
+code signs a machine in, but brings no key, because the web app never has it: the new
+machine asks for your passphrase, or has you choose one if it is the first. The app's server makes the
+code and shows it to you; Supabase gets the same name and hash as above. A new code ends the
+one before, and signing out ends it as well.
+
+With `sf login <website>`, sf asks that website which project it is for
+(`/.well-known/session-foundry.json`: the project's address and its public key).
+It always takes a code there, never an email.
+
 ## Security
 
 - **Session history** is stored readable in your Supabase project, with secrets

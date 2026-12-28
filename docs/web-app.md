@@ -64,6 +64,9 @@ sign-in come from `sf`. Next time, http://127.0.0.1:3000 is enough. Ctrl-C stops
 The link works once, within the hour. For a new one, start the app again, or run
 `sf login --web http://127.0.0.1:3000`. You can also sign in with a code by email.
 
+To add another computer to your project, open **Machines**, **Add a machine**, and press **Get a code**.
+The page has the command that asks for it.
+
 Only this computer can open it, and your data stays in your own Supabase project.
 On another computer, start it there the same way.
 

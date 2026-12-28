@@ -63,6 +63,7 @@ Then ask the user, in one message, whatever they haven't told you already:
 1. Is another machine already set up? If so, this one **joins** it (they can run
    `sf machines add` there, which prints a message to paste here with all you
    need, and a pairing code that they keep to type themselves). If not, this is the **first** machine.
+   If they use a website such as sessionfoundry.ai, there is no project to set up, first machine or not: skip step 3.
 2. May their other machines start sessions here, message them and approve what
    they ask (remote control)? This includes sessions open in a terminal, and adds sf's hooks
    to Claude Code's and Codex's settings.
@@ -177,7 +178,11 @@ sf login --url https://<ref>.supabase.co --anon-key <publishable key>
 Give it with the real values from the pasted message, never made-up ones. It
 first asks for the pairing code that `sf machines add` showed them on the
 other machine (one use, 10 minutes; they type it, it never goes in the chat).
-With it, the machine is signed in and has the remote-control key: no email, no
+If the message has `sf login <website>` instead, they run that: it takes a code from the website's
+Add a machine page or from `sf machines add`, and never an email. A code from a website, or from
+Add a machine in their own web app, brings no key, so sf then asks for
+their passphrase, or has them choose one on the first machine.
+With a code from `sf machines add`, the machine is signed in and has the remote-control key: no email, no
 passphrase. If the code is used up or too old, they run `sf machines add`
 there again. If they have no code, they press Enter and it asks for
 their email, the emailed code (if the email has a link, they copy it without

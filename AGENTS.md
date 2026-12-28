@@ -89,7 +89,8 @@ only (`<project-ref>`, `<publishable key>`, `<your email>`), never a real
 project, key, email or machine name. All three say: install with npm, or from a
 clone with `npm link`, which puts `sf` on the PATH; then the user runs
 `sf login --url ... --anon-key ...` in their own terminal and types the pairing code
-there, or presses Enter for their email, an emailed code and the passphrase. README and
+there, or presses Enter for their email, an emailed code and the passphrase. (A machine that joined through a
+website says `sf login <website>` instead, which takes only a code.) README and
 the skill, which the invite points to, also say: a new terminal after `npm link`, or `sf` is
 "command not found"; on macOS, Full Disk Access for `sf-check`; `/hooks` in Codex once
 per account after `sf remote on`.
@@ -136,7 +137,7 @@ Each module starts with a comment on what it does and why; this is the map.
 | `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `files.rs`), heartbeat, `peek` and the Realtime listener (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
 | `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `realtime.ts`, `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted Realtime channel), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
 | `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf tokens`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
-| `setup/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`). |
+| `setup/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`), or the web app's server for one from Add a machine (`web/lib/machine-code.ts`, `app_pair_create`), which brings no key. |
 | `cli/src/sync/search.ts`, `setup/supabase/functions/sf-embed/` | `sf search`: `sf_hybrid_search` (Postgres full text + pgvector, reciprocal rank fusion) and vectors from Supabase's `gte-small`; full text in `sf_chunks`; `setup/supabase/auto-embed.sql` has pg_cron embed new messages. |
 | `cli/src/sync/files.ts` | `sf files`: documents sessions wrote, uploaded by `files.rs` (document types only, redacted). |
 | `cli/src/permission.ts` | `sf permission` (teams, IAM-style). A front end only: every check and change is a database function in `setup/supabase/schema.sql` (`sf_authorize_for`, `sf_compile`, `sf_team_command`, `sf_audit`). Tested in Postgres by `cli/test/teams.test.ts` (`cli/test/pg.ts`; skipped without Postgres + pgvector, or as root). The one thing it does itself: `put machine` and `rm machine` carry the machine's own yes to teammates' commands to that machine (`remote.json` here, or a signed `team` command to another of the person's machines). |
@@ -389,7 +390,7 @@ private code. Treat them as secret.
   the read policy shows only rows without it, so whatever lists or trusts browsers finds a removed one gone.
 - No character of a pairing code is stored or sent. The name of its row, the proof and the wrapping key
   all come from the slow function over the whole code (`pairingSecrets`, `browserPairingSecrets`, and
-  `codeSecrets` in `web/lib/wire.ts`, which must agree), so a code wrong anywhere finds no row.
+  `codeRow` in `web/lib/machine-code.ts` and `codeSecrets` in `web/lib/wire.ts`, which must agree), so a code wrong anywhere finds no row.
 - Remote commands: every row in `sf_commands` and `sf_live` is encrypted with
   the content key and signed with the sender's device key (a browser's: with its own key). The receiver
   checks the signature against `trustedMachines()` (tag from the content
@@ -436,7 +437,7 @@ Codex session open in a terminal (Codex hooks can't), cutting short a command
 already running in a terminal session (`--now` stops it before the next step
 only), desktop notifications, git state
 travelling with a session, `sf key rotate`, browser OAuth login (login is an
-emailed code, or a pairing code from a machine that is set up), a Gemini adapter.
+emailed code, or a one-time code from the web app or a machine that is set up), a Gemini adapter.
 
 `sf machines revoke` ends every other sign-in too (Supabase can't end one
 machine's session): the other machines, every API token and the web app, so
