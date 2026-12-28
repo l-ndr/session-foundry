@@ -216,7 +216,7 @@ async function look(client: RemoteClient, w: Watch): Promise<Reply> {
     if (Date.now() - Date.parse(rec.at) > FORGET_MS) return { rec, state: 'rejected', text: `${rec.machineName} never picked it up, and it has expired`, events: [] };
     const seen = client.lastSeen(rec.target);
     const text = seen && !isOnline(seen) ? `${rec.machineName} looks offline (last seen ${relativeTime(seen)}); it gets it when it is back` : `${rec.machineName} hasn't picked it up yet`;
-    return { rec, state: 'queued', text: `${text} (to take it back: sf unsend ${rec.command})`, events: [] };
+    return { rec, state: 'queued', text: `${text} (to take it back: sf stop ${rec.command})`, events: [] };
   }
   if (r.status !== 'done') return { rec, state: 'rejected', text: `${rec.machineName} ${r.status === 'expired' ? 'got it too late' : 'refused'}: ${r.message}`, events: [] };
   if (rec.kind === 'login') return lookLogin(client, w, r.message);

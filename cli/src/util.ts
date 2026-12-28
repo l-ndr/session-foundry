@@ -364,7 +364,7 @@ export function expandHome(p: string): string {
 
 /** What to do about a Node older than sf needs. The service keeps the Node it was installed with, so it needs installing again. */
 export const oldNode = (version = process.versions.node) =>
-  Number(version.split('.')[0]) >= 22 ? undefined : `sf runs on Node ${version} and needs 22 or newer: install it on that machine, then run sf daemon install in a new terminal`;
+  Number(version.split('.')[0]) >= 22 ? undefined : `sf runs on Node ${version} and needs 22 or newer: install it on that machine, then run sf sync on in a new terminal`;
 
 /**
  * This Node, by a path that lasts, for what starts it later (the service, the

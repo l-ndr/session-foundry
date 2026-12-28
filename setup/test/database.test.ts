@@ -428,7 +428,7 @@ test('a code from the web app signs one machine in, brings no key, and ends with
   assert.equal(make(ann, 'w5'), '');
   pg.sql(`update public.sf_pairings set expires_at = now() - interval '1 second'`);
   assert.equal(claim('w5'), '');
-  // Once its sign-in is ended (sf machines revoke ends every one), whoever has the code gets nothing, nor makes another.
+  // Once its sign-in is ended (sf trust rm ends every one), whoever has the code gets nothing, nor makes another.
   const session = '00000000-0000-0000-0000-00000000cccc';
   pg.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${ann}')`);
   assert.equal(make(ann, 'w6', { session_id: session }), '');
@@ -514,7 +514,7 @@ test('a sign-in that was ended reads and writes nothing, at once', { skip }, () 
   assert.equal(as('select count(*) from storage.objects'), '1');
   for (const t of topics) assert.ok(hears(t, jwt), t);
 
-  // sf machines revoke, on another machine of hers: Auth deletes every other session. This one's access token is good for an hour more.
+  // sf trust rm, on another machine of hers: Auth deletes every other session. This one's access token is good for an hour more.
   pg.sql(`delete from auth.sessions where id = '${other}'`);
   assert.deepEqual(counts(jwt), nothing);
   assert.equal(as('select count(*) from storage.objects'), '0');

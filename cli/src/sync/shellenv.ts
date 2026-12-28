@@ -14,7 +14,7 @@ let loaded = false;
 
 /** Adds your shell's variables to this process, once. Returns false when the shell gave none; the next call tries again. */
 export function loadShellEnv(): boolean {
-  // SF_SERVICE is set by sf daemon install; in a terminal the environment is already right. SF_SHELL_ENV says
+  // SF_SERVICE is set by sf sync on; in a terminal the environment is already right. SF_SHELL_ENV says
   // that the program that started this one has asked (shellenv.rs), and the same to those started from here.
   if (loaded || process.env.SF_SHELL_ENV || !process.env.SF_SERVICE || process.platform === 'win32') return true;
   const bin = nativeCheck();

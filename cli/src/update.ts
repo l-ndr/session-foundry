@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { refreshHooks } from './remote/switch.js';
+import { refreshAgents } from './remote/switch.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck, runnerFile } from './sync/daemon.js';
 import { projectBehind } from './sync/supabase.js';
@@ -47,9 +47,9 @@ export function updateSelf(log: (s: string) => void, dir = PACKAGE_ROOT): Update
 /** A git checkout (README's install from source): pull main and rebuild. */
 export function updateCheckout(log: (s: string) => void, dir = PACKAGE_ROOT): Updated | undefined {
   const branch = run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir);
-  if (branch !== BRANCH) throw new Error(`sf's checkout (${dir}) is on ${branch}, not ${BRANCH}. Run git switch ${BRANCH} there, or sf upgrade --no-update.`);
+  if (branch !== BRANCH) throw new Error(`sf's checkout (${dir}) is on ${branch}, not ${BRANCH}. Run git switch ${BRANCH} there, then this again.`);
   if (run('git', ['status', '--porcelain', '--untracked-files=no'], dir)) {
-    throw new Error(`sf's checkout (${dir}) has local changes. Commit or stash them, or run sf upgrade --no-update.`);
+    throw new Error(`sf's checkout (${dir}) has local changes. Commit or stash them, then run this again.`);
   }
   // Kept until the build is done: one that failed after the pull is made again by the next
   // sf upgrade, which would otherwise find nothing new and call the old build up to date.
@@ -91,7 +91,7 @@ export function updatePackage(log: (s: string) => void, dir = PACKAGE_ROOT, npm 
     }
   })();
   if (!pkg.name || !pkg.version || !root || path.relative(root, realpathSync(dir)) !== pkg.name) {
-    throw new Error(`sf in ${dir} is neither a git checkout nor installed with npm install -g, so it can't update itself. Update it the way you installed it, then run ${daemonInstalled() ? 'sf daemon install, and ' : ''}sf upgrade --no-update.`);
+    throw new Error(`sf in ${dir} is neither a git checkout nor installed with npm install -g, so it can't update itself. Update it the way you installed it, then run ${daemonInstalled() ? 'sf sync on and ' : ''}sf remote on again.`);
   }
   const latest = npm('npm', ['view', pkg.name, 'version'], dir);
   // The package carries the native program for the systems it was built for; others download
@@ -149,7 +149,12 @@ function moveRunning(dir: string, npmDir: string): () => void {
 }
 
 /**
- * The build that is there now, new or not, puts the hooks right and
+ * HANDOVER: an update runs the build it has just installed twice, with the lines "upgrade
+ * --no-update" (finish) and "daemon install" (SF_INSTALL_IF_CHANGED set). The older version
+ * is what types them, so they stay as every released version has them. They are no commands
+ * for people (commands.ts), who have sf upgrade.
+ *
+ * The build that is there now, new or not, puts the hooks and the skill right and
  * looks whether the Supabase project is behind. With capture, what it printed
  * comes back too, to report to the machine that asked.
  */
@@ -160,15 +165,19 @@ export function finishUpgrade(o: { capture?: boolean } = {}): { code: number; ou
   return { code: r.status ?? 1, output };
 }
 
-export async function upgrade(o: { noUpdate?: boolean } = {}): Promise<void> {
-  const out = (s: string) => process.stdout.write(s + '\n');
-  if (!o.noUpdate) {
-    updateSelf(out);
-    const { code } = finishUpgrade();
-    return void (process.exitCode = reinstallDaemon() || code);
-  }
+const out = (s: string) => process.stdout.write(s + '\n');
+
+/** sf upgrade. Up to date or not, it then puts right what sf set up here, so it is the repair too. */
+export async function upgrade(): Promise<void> {
+  updateSelf(out);
+  const { code } = finishUpgrade();
+  process.exitCode = reinstallDaemon() || code;
+}
+
+/** The new build's part (HANDOVER). */
+export async function finish(): Promise<void> {
   // What it prints goes back to the machine that asked, where one did; it runs on the service's Node then.
-  for (const todo of [refreshHooks(), oldNode()]) if (todo) out(todo);
+  for (const todo of [refreshAgents(), oldNode()]) if (todo) out(todo);
   const conn = connect();
   if (!conn) return;
   try {
@@ -187,7 +196,7 @@ export function checkDaemon(): void {
 
 /**
  * Sets the daemon up again where its service differs from what this build
- * writes, whether or not sf was updated just now: one that failed the last
+ * writes or doesn't run, whether or not sf was updated just now: one that failed the last
  * time is put right by the next sf upgrade. Only there, because reloading it
  * ends the run in progress, and with it any session hosted here. Last, because
  * when sf updates itself for another machine this run is one of them.

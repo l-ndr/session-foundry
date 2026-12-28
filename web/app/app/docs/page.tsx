@@ -20,7 +20,7 @@ const COMMANDS = [
   ['See what needs you and what is running', 'sf inbox'],
   ['Find a session by what was said', 'sf search "upload limit"'],
   ['Open one live, on any machine', 'sf attach <id>'],
-  ['Let a browser attach, from a session\'s page', 'sf machines add --browser'],
+  ['Let a browser attach, from a session\'s page', 'sf trust browser'],
   ['Send it a message', 'sf send <id> "Run the tests"'],
   ['Allow what it is asking', 'sf approve <id>'],
   ['Carry it on in a copy, in the other agent', 'sf fork <id> --agent codex'],

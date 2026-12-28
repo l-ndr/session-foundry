@@ -73,12 +73,13 @@ export interface Ops {
   files: [{ id?: string; n?: number }, { files: FileRow[] }];
   /** files with a path: the text of that document, a part at a time. */
   read: [{ id: string; path: string; offset?: number }, { path: string; size: number; text: string; next_offset: number | null }];
-  skills: [{ removed?: boolean }, { skills: Skill[] }];
+  skills: [Record<string, never>, { skills: Skill[] }];
   /** current_version comes only with an older version. */
   skills_show: [{ name: string; version?: number }, Skill & { body: string; versions: number[]; current_version?: number }];
   skills_save: [{ text: string; name?: string; base: number }, { name: string; version: number; redacted: boolean }];
   skills_rm: [{ name: string }, { name: string }];
-  skills_restore: [{ name: string }, { name: string }];
+  /** Without a name: the removed ones. */
+  skills_restore: [{ name?: string }, { skills?: Skill[] }];
   /** Links to a document in Storage, by the name sf_files gives it; good for a minute. */
   storage_links: [{ id: string; file: string }, { links: string[] }];
 }

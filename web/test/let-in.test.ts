@@ -1,4 +1,4 @@
-// Letting this browser in: what the page makes of the code from sf machines add --browser (lib/wire.ts),
+// Letting this browser in: what the page makes of the code from sf trust browser (lib/wire.ts),
 // held to the construction itself. cli/test/browser.test.ts runs the same code against the machine's side.
 
 import assert from 'node:assert/strict';

@@ -1,6 +1,6 @@
 [package]
 name = "sf-check"
-version = "2.21.1"
+version = "2.21.2"
 edition = "2021"
 publish = false
 description = "Session Foundry's native program: the scheduled check, the hooks, and the background upload."

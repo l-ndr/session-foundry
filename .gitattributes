@@ -1,4 +1,4 @@
 # Text files have LF line endings on every system, Windows too. sf and its tests read some of
-# these files as they are (sf teach knows its skill by a line in it), and the scripts need LF to run.
+# these files as they are (sf remote on knows its skill by a line in it), and the scripts need LF to run.
 * text=auto eol=lf
 *.woff2 binary

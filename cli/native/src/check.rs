@@ -8,7 +8,7 @@
 //!                                        print yes or no (--due: or beat): is that due then? (tests)
 //!   sf-check --hook <state folder> <node> <hook-main.js> <claude|codex> <event>
 //!                                        sf's hooks on every tool call; see hook() below
-//!   sf-check --loop <state folder>       the check every minute, for sf daemon run
+//!   sf-check --loop <state folder>       the check every minute, for sf sync on where there is no scheduler
 //!   sf-check --wait <state folder> <node> <hook-main.js>
 //!                                        Claude Code's waiting hook (sf remote on); see wait() below
 
@@ -178,7 +178,7 @@ fn peek_is_due(state: &Path, now: f64) -> bool {
     read_schedule(state).is_some_and(|s| s.peek > 0.0 && (now >= s.peek || s.peek > now + 2.0 * PEEK_EVERY_MS))
 }
 
-/// Starts the work as `sf daemon install` wrote it in the runner file: the program, then
+/// Starts the work as `sf sync on` wrote it in the runner file: the program, then
 /// its arguments, one a line. On Windows its output goes to a log.
 /// With `beat` it asks for the heartbeat alone (SF_BEAT=1), which reads no transcripts,
 /// with `progress` for how far active sessions are (SF_PROGRESS=1),
@@ -212,7 +212,7 @@ fn start_work(state: &Path, beat: bool, progress: bool, look: bool, peek: bool) 
 fn private(p: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if fs::metadata(p)?.permissions().mode() & 0o022 != 0 {
-        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is writable by others; run sf daemon install again", p.display())));
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is writable by others; run sf sync on", p.display())));
     }
     Ok(())
 }
@@ -486,7 +486,7 @@ pub fn main(args: Vec<std::ffi::OsString>) -> ExitCode {
         let s = |i: usize| args[i].to_string_lossy().into_owned();
         return hook(Path::new(&args[1]), &s(2), &s(3), &s(4), &s(5));
     }
-    // sf daemon run: the same checks from a process that stays, where there is no scheduler sf can use.
+    // sf sync on, where there is no scheduler sf can use: the same checks from a process that stays.
     if args.len() == 2 && args[0] == "--loop" {
         let me = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("sf-check"));
         loop {
@@ -506,7 +506,7 @@ pub fn main(args: Vec<std::ffi::OsString>) -> ExitCode {
     }
     let [state] = &args[..] else { return usage() };
     let state = Path::new(state);
-    // Its date is how sf daemon status knows that checks run.
+    // Its date is how sf doctor knows that checks run.
     // Not empty: Windows leaves the date alone when an empty file stays empty.
     let now = ms(SystemTime::now());
     let _ = fs::write(state.join("checked"), format!("{now:.0}"));

@@ -14,7 +14,8 @@
  *
  * Commands with no tool: the ones for a person at a terminal (sf, fork,
  * attach), and the ones that set up this machine or decide who has access
- * (login, sync, daemon, remote, tokens, permission...).
+ * (login, sync, remote, team...). sf trust is a tool for its list alone: letting
+ * something in is a person's.
  *
  * `sf mcp --manager` is for the manager session alone: it talks to
  * sf-api/mcp/manager, which adds the skill tools and the saved skills' names
@@ -39,7 +40,7 @@ import { cliFile } from './util.js';
 
 /** The tools under sf local (sf mcp --local), where there is one machine: none for looking after others, and new starts here. */
 export function localTools(machine: string): Record<string, Tool> {
-  const { accounts, accounts_add, accounts_login, accounts_rename, accounts_rm, upgrade, ...tools } = TOOLS;
+  const { accounts, accounts_add, accounts_login, accounts_rename, accounts_rm, trust, upgrade, ...tools } = TOOLS;
   const { on, ...input } = tools.new.input;
   tools.new = { ...tools.new, input, required: tools.new.required!.filter((k) => k !== 'on'), always: [`--on=${machine}`] };
   return tools;

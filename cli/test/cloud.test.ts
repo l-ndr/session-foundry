@@ -410,16 +410,16 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
     assert.deepEqual(fake.tables.sf_commands.map((c) => c.target_machine), Array(9).fill(MINI), 'each was queued all the same');
     // One its machine never picked up can be taken back, once, and only by its id; one it has is there to stay.
     const { message } = await json('send', THERE, 'never mind');
-    assert.match((await json('replies')).find((r: any) => r.message === message).text, new RegExp(`sf unsend ${message}`));
-    assert.deepEqual(await json('unsend', message), { message, machine: 'mini', state: 'unsent' });
+    assert.match((await json('replies')).find((r: any) => r.message === message).text, new RegExp(`sf stop ${message}`));
+    assert.deepEqual(await json('stop', message), { message, machine: 'mini', state: 'taken back' });
     assert.ok(!fake.tables.sf_commands.some((c) => c.id === message));
-    assert.match((await sf('unsend', message)).err, /Nothing with the id/);
+    assert.match((await sf('stop', message)).err, /No session/);
     const taken = await json('send', THERE, 'on its way');
     fake.tables.sf_commands.find((c) => c.id === taken.message)!.status = 'running';
-    assert.match((await sf('unsend', taken.message)).err, /Too late: mini has it already/);
+    assert.match((await sf('stop', taken.message)).err, /Too late: mini has it already/);
     assert.ok(fake.tables.sf_commands.some((c) => c.id === taken.message));
     mini.last_seen = ago(0);
-    assert.match((await json('unsend', (await json('send', THERE, 'too quick')).message)).note, /^mini is on, so it may have started/);
+    assert.match((await json('stop', (await json('send', THERE, 'too quick')).message)).note, /^mini is on, so it may have started/);
     // This machine is the one asking, so it is on, whenever it last checked in.
     laptop.last_seen = ago(60);
     assert.deepEqual((await json('stop', CLAUDE_ID)).expect, { pickupSeconds: 60, text: 'This machine should answer within seconds (about a minute if Realtime doesn\'t reach it).' });

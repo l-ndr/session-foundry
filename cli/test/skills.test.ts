@@ -140,7 +140,7 @@ test('sf-api: the web app saves, removes and restores; a token does not', async 
 
   assert.equal((await post('skills_rm', { name: 'from-web' })).removed, true);
   assert.equal((await post('skills_rm', { name: 'from-web' })).status, 400);
-  assert.ok((await post('skills', { removed: true })).skills.some((s: any) => s.name === 'from-web'));
+  assert.ok((await post('skills_restore', {})).skills.some((s: any) => s.name === 'from-web'));
   assert.ok(!(await post('skills', {})).skills.some((s: any) => s.name === 'from-web'));
   assert.equal((await post('skills_restore', { name: 'from-web' })).restored, true);
   await post('skills_rm', { name: 'from-web' });

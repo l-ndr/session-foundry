@@ -1,6 +1,6 @@
 // What a machine needs to join this site's Supabase project: its address and
 // the publishable key (public by design), and the commands and agent prompts
-// built from them. sf machines add prints the same in a terminal.
+// built from them. sf trust machine prints the same in a terminal.
 
 import { SUPABASE_KEY, SUPABASE_URL } from './supabase';
 
@@ -20,6 +20,4 @@ export const setupPrompt = (first: boolean, login: string) => `${START} ${first 
 
 When you get to signing in, give me this command to run in my own terminal. It asks for the code I got on the website${first ? ', then I choose my passphrase' : ' and my passphrase'}. I type them there, never in this chat:
 
-${login}${first ? `
-
-Then add the sf MCP server to my agent CLIs.` : ''}`;
+${login}`;

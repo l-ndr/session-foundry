@@ -33,7 +33,7 @@ export default kept(async function Skills({ searchParams }: { searchParams: Prom
       </>
     );
   }
-  const [{ skills }, { skills: removed }] = await Promise.all([sf('skills', {}), sf('skills', { removed: true })]);
+  const [{ skills }, { skills: removed = [] }] = await Promise.all([sf('skills', {}), sf('skills_restore', {})]);
   const write = <Link href="/app/skills?new" className="button primary sm">New skill <Icon name="arrow" /></Link>;
   return (
     <>

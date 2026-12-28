@@ -506,16 +506,34 @@ test('the service takes PATH and variables from the login shell, once', { skip: 
   else process.env.SHELL = shell;
 });
 
+test('sf sync on keeps running in the terminal where there is no scheduler, and stops with it', { skip: process.platform !== 'linux' || !nativeCheck() }, async () => {
+  const state = mkdtempSync(path.join(tmp, 'loop-'));
+  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js');
+  const child = spawn(process.execPath, [cli, 'sync', 'on'], { env: { ...process.env, PATH: '', XDG_CONFIG_HOME: path.join(state, 'config'), SF_STATE_DIR: state }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const closed = new Promise((ok) => child.on('close', ok));
+  let said = '';
+  child.stdout.on('data', (d) => (said += d));
+  try {
+    for (let i = 0; i < 100 && !existsSync(path.join(state, 'checked')); i++) await new Promise((ok) => setTimeout(ok, 100));
+    assert.ok(existsSync(path.join(state, 'checked')), said);
+    assert.match(said, /no scheduler sf can use, so sync keeps running here/);
+    assert.equal(child.exitCode, null);
+  } finally {
+    child.kill('SIGTERM');
+    await closed;
+  }
+});
+
 test('without systemd for the user, installing says so and leaves nothing behind', { skip: process.platform !== 'linux' || !nativeCheck() }, () => {
   const { PATH, XDG_CONFIG_HOME } = process.env;
   const config = (process.env.XDG_CONFIG_HOME = path.join(tmp, 'config'));
   const unit = path.join(config, 'systemd', 'user', 'session-foundry.service');
   process.env.PATH = '';
   try {
-    assert.throws(() => installService(), /sf daemon run/);
+    assert.throws(() => installService(), /sf sync on/);
     assert.equal(existsSync(unit), false);
     writeFileSync(unit, 'set up earlier');
-    assert.throws(() => installService(), /sf daemon run/);
+    assert.throws(() => installService(), /can't be reached from here/);
     assert.ok(existsSync(unit), 'one from before stays: this shell may only not reach it');
   } finally {
     process.env.PATH = PATH;

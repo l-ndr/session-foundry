@@ -21,4 +21,4 @@ export async function act(command: string, given: Record<string, unknown>): Prom
 export interface Deleted { id: string; title?: string; trashedAt: string }
 
 /** What was deleted in the last week. */
-export const deleted = async (): Promise<Deleted[]> => here('trash', {});
+export const deleted = async (): Promise<Deleted[]> => here('restore', {});

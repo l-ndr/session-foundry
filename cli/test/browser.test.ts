@@ -204,7 +204,7 @@ test('a machine takes a browser only while a machine it trusts vouches for it', 
     const now = fake.tables.sf_commands.find((r) => r.id === row.id);
     return `${now.status}: ${await wire.openResult(from, now)}`;
   };
-  const why = 'no machine of yours vouches for that browser now: remove it in Settings, then let it in again (sf machines add --browser)';
+  const why = 'no machine of yours vouches for that browser now: remove it in Settings, then let it in again (sf trust browser)';
   const NO = `rejected: ${why}`;
   assert.equal(await run(await wire.sealCommand(me, target, leave)), 'done: left');
   await (svc as any).stillAllowed({ sender_browser: me.id });

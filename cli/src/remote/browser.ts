@@ -7,7 +7,7 @@ import { checkTimes, Rejected, type Command, type CommandEnvelope, type CommandR
 
 /**
  * Sessions opened from the web app. A browser never gets the content key.
- * `sf machines add --browser` gives it a key of its own instead, made from the
+ * `sf trust browser` gives it a key of its own instead, made from the
  * content key and the browser's id, so every machine of yours can make it
  * again and none has to store it. The key travels once, wrapped with a code
  * that you carry from the terminal to the page (as for a new machine,
@@ -25,7 +25,7 @@ import { checkTimes, Rejected, type Command, type CommandEnvelope, type CommandR
  * web/lib/wire.ts is the browser's side of the same formats.
  *
  * An app the user connects to sf-api (the Claude app) is let in the same way, by
- * `sf machines add --app`, as a row and a key of its own. What it asks is one of the
+ * `sf trust app`, as a row and a key of its own. What it asks is one of the
  * user's sessions' tools (APP_TOOLS), and only the machine that made its code takes
  * that: it runs the command itself, as sf mcp there would. Its code, its key and the
  * signature for it are of another kind than a browser's, so neither passes for the
@@ -88,6 +88,12 @@ export function sealBrowserEvent(keys: Keys, browser: string, machine: string, s
  */
 const NAME = /^[A-Za-z]{1,20}( on [A-Za-z]{1,20})?$/;
 
+/** What a machine in `trusted` let in under this id, if one did: its signature is for a browser or for an app, never both. */
+export function vouchedFor(trusted: Map<string, TrustedMachine>, id: string, machine: string, sig: string): 'browser' | 'app' | undefined {
+  const by = trusted.get(machine);
+  return by && (['browser', 'app'] as const).find((kind) => verifyWith(by.publicKey, letInSigned(by.id, id, kind === 'app'), sig));
+}
+
 /**
  * Who a browser or an app that is let in is: not removed, and vouched for by a machine in `trusted`
  * (trustedMachines). An app has `app`, the machine that let it in, the only one it may ask.
@@ -95,16 +101,16 @@ const NAME = /^[A-Za-z]{1,20}( on [A-Za-z]{1,20})?$/;
 export async function letInBy(sb: Supabase, trusted: Map<string, TrustedMachine>, id: string): Promise<{ name: string; app?: string }> {
   const [row] = await sb.select<{ name: string; machine_id: string; sig: string }>('sf_browsers', `select=name,machine_id,sig&id=eq.${id}&removed_at=is.null`);
   if (!row) throw new Rejected('that browser was removed');
-  const by = trusted.get(row.machine_id);
   const named = NAME.test(row.name) ? row.name : undefined;
-  if (by && verifyWith(by.publicKey, letInSigned(by.id, id, true), row.sig)) return { name: named ?? 'an app', app: by.id };
-  if (!by || !verifyWith(by.publicKey, letInSigned(by.id, id), row.sig)) {
-    throw new Rejected('no machine of yours vouches for that browser now: remove it in Settings, then let it in again (sf machines add --browser)');
+  const kind = vouchedFor(trusted, id, row.machine_id, row.sig);
+  if (kind === 'app') return { name: named ?? 'an app', app: row.machine_id };
+  if (!kind) {
+    throw new Rejected('no machine of yours vouches for that browser now: remove it in Settings, then let it in again (sf trust browser)');
   }
   return { name: named ?? 'a browser' };
 }
 
-/** sf machines add --browser (or --app): a one-time code for the web app (or for the page that connects an app), good for 10 minutes. */
+/** sf trust browser (`app`: sf trust app): a one-time code for the web app (or for the page that connects an app), good for 10 minutes. */
 export async function createBrowserPairing(conn: Pick<Connection, 'sb' | 'keys' | 'cfg'>, app = false): Promise<{ code: string; expiresAt: string }> {
   const dk = await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
   const browser = randomUUID();

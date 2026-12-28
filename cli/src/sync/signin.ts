@@ -1,7 +1,7 @@
 /**
  * Signing machines in and out of the Supabase project: sf login (the first machine
  * makes the key, the others unlock it or are paired), the pairing codes of
- * sf machines add, sf logout. The project itself is sf-setup's (setup/).
+ * sf trust machine, sf logout. The project itself is sf-setup's (setup/).
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { listSessions } from '../catalog.js';
@@ -13,7 +13,6 @@ import { machineName } from './engine.js';
 import { connect, loadKeys, type Connection } from './connect.js';
 import { ensureDeviceKey, MACHINE_NAME, nameTag, safeMachineName, trustedMachines } from '../remote/device.js';
 import { remoteOff, remoteOn } from '../remote/switch.js';
-import { uninstallSkills } from '../skills.js';
 import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus, uninstallService } from './daemon.js';
 import { lightFetch } from './http.js';
 import { loadProject, saveProject, secureUrl, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
@@ -53,7 +52,7 @@ async function projectSettings(opts: { site?: string; url?: string; anonKey?: st
     if (isSecretKey(project.anonKey)) throw new Error(SECRET_KEY);
     return { ...saved, ...project };
   }
-  if (!(opts.url ?? saved?.url)) out(dim('sf machines add, on a machine that is set up, prints this command filled in. No project yet? Press Ctrl-C and run sf-setup.'));
+  if (!(opts.url ?? saved?.url)) out(dim('sf trust machine, on a machine that is set up, prints this command filled in. No project yet? Press Ctrl-C and run sf-setup.'));
   const url = opts.url ?? saved?.url ?? (await ask('Supabase project URL (https://<ref>.supabase.co):'));
   const anonKey = opts.anonKey ?? saved?.anonKey ?? (await ask("Project's publishable (anon) key:"));
   if (!/^https:\/\//.test(url)) throw new Error('The project URL should start with https://');
@@ -181,7 +180,7 @@ async function createKey(sb: Supabase): Promise<Buffer> {
 }
 
 /**
- * sf machines add: a one-time code for a new machine, good for 10 minutes.
+ * sf trust machine: a one-time code for a new machine, good for 10 minutes.
  * The code itself stays on this machine and on the screen; Supabase gets the
  * values made from it (pairingSecrets), and the content key sealed for it.
  */
@@ -249,9 +248,9 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
 }
 
 /**
- * sf login: sign in with a one-time code from the web app or sf machines add,
+ * sf login: sign in with a one-time code from the web app or sf trust machine,
  * or with an emailed code, then unlock the remote-control key with the
- * passphrase (a code from sf machines add brings the key along, so no
+ * passphrase (a code from sf trust machine brings the key along, so no
  * passphrase). The first machine makes that key. Through a website it is
  * always a code, never an email: whoever has the website can make one.
  */
@@ -268,8 +267,8 @@ export async function login(opts: { site?: string; url?: string; anonKey?: strin
   if (cfg.site && opts.email) throw new Error(`Through ${cfg.site} you sign in with a code from its Add a machine page, not by email. Run: sf login ${cfg.site}`);
   // Without a website, an email or the recovery code given means the email way; otherwise a pairing code first.
   const code = cfg.site
-    ? await ask(`Code from Add a machine on ${cfg.site}, or from "sf machines add" on a machine that is set up:`)
-    : opts.email || opts.recovery ? '' : (await ask('Code from "sf machines add" on a machine that is set up, or from Add a machine in your web app (or press Enter to sign in by email):')).trim();
+    ? await ask(`Code from Add a machine on ${cfg.site}, or from "sf trust machine" on a machine that is set up:`)
+    : opts.email || opts.recovery ? '' : (await ask('Code from "sf trust machine" on a machine that is set up, or from Add a machine in your web app (or press Enter to sign in by email):')).trim();
   if (code || cfg.site) {
     const r = await pairIn(sb, code);
     email = r.email;
@@ -286,8 +285,9 @@ export async function login(opts: { site?: string; url?: string; anonKey?: strin
   setSecret('content-key', key.toString('base64'));
   saveProject({ ...cfg, loginAt: cfg.loginAt ?? new Date().toISOString() });
   out(`Signed in as ${email}. This machine is "${cfg.machineName}".`);
-  await offerRemote(sb, { machineId: cfg.machineId!, machineName: cfg.machineName });
-  await afterLogin(moved(before, cfg));
+  const left = [await offerRemote(sb, { machineId: cfg.machineId!, machineName: cfg.machineName }), afterLogin(moved(before, cfg))].filter(Boolean);
+  if (left.length) out(`\nLeft for you:\n${left.map((l) => `  - ${l}`).join('\n')}`);
+  out(dim('\nsf doctor checks this machine at any time.'));
 }
 
 /** Whether what runs in the background still waits for the commands of a project, or of a machine there, that this no longer is. */
@@ -318,40 +318,43 @@ async function unlock(ring: Keyring, recovery = false): Promise<Buffer> {
   }
 }
 
-/** Asks once whether this machine takes remote commands, and publishes its signing key and its name either way. */
-async function offerRemote(sb: Supabase, me: { machineId: string; machineName?: string }) {
+/** The one question: may the person's other machines and agents use sf here. The signing key and the name go up either way. Returns what is left for the person. */
+async function offerRemote(sb: Supabase, me: { machineId: string; machineName?: string }): Promise<string | undefined> {
   const keys = loadKeys()!;
   // Every machine gets a key so it can send; accepting commands is a separate choice.
   await ensureDeviceKey(sb, keys, me);
   out('');
-  const yes = await confirm('Let your other machines start agent sessions here, and send messages and approvals to them, also to those you have open in a terminal (this adds sf\'s hooks to Claude Code and Codex)? (sf remote off undoes it; updates and agent sign-ins from your machines come either way)', true);
+  const yes = await confirm('May your other machines and your agents use sf here? They can then start sessions, and message and approve those here, also ones open in a terminal. It adds sf\'s skill and hooks to Claude Code and Codex; sf remote off undoes it. (Updates and agent sign-ins from your machines come either way.)', true);
   try {
-    out(yes ? remoteOn() : await remoteOff());
+    if (!yes) return void out(await remoteOff());
+    const { said, left } = remoteOn();
+    out(said);
+    return left;
   } catch (err) {
-    out(`Remote control is not on yet: ${(err as Error).message}`);
+    return `Remote control is not on yet: ${(err as Error).message}. Then run sf remote on.`;
   }
 }
 
 /**
- * Signing in is what syncing needs, so it starts here; what stops it is said, never fatal.
+ * Signing in is what syncing needs, so it starts here; what stops it is never fatal. Returns what is left for the person.
  * One that runs reads the project only when it starts (listen.rs), so after a move it is taken
  * out first, which ends it. Otherwise it is left alone: a session it hosts would end with it.
  */
-export function startSync(afterMove: boolean) {
+export function startSync(afterMove: boolean): string | undefined {
   if (afterMove) uninstallService();
   else if (serviceStatus().running) return;
-  if (!nativeCheck()) return out(`Not syncing yet: ${NEEDS_NATIVE}`);
+  if (!nativeCheck()) return `Not syncing yet: ${NEEDS_NATIVE}`;
   try {
     out(installService());
-    out('This machine now syncs in the background (sf logout ends it).');
-    if (process.platform === 'darwin') out(dim(`Sessions in Documents, Desktop, Downloads or iCloud wait until you allow ${nativeCheck()} in System Settings > Privacy & Security > Full Disk Access.`));
+    out('This machine now syncs in the background (sf sync off ends it).');
+    if (process.platform === 'darwin') return `If you keep code in Documents, Desktop, Downloads or iCloud: allow ${nativeCheck()} in System Settings > Privacy & Security > Full Disk Access. Sessions there wait until then.`;
   } catch (err) {
-    out(`Not syncing yet: ${(err as Error).message}`);
+    return `Not syncing yet: ${(err as Error).message}`;
   }
 }
 
 /** Shows what is already on this machine, and starts syncing it. */
-async function afterLogin(afterMove: boolean) {
+function afterLogin(afterMove: boolean): string | undefined {
   const entries = listSessions();
   const byAcct = new Map<string, number>();
   for (const e of entries) byAcct.set(`${e.agent}/${e.account}`, (byAcct.get(`${e.agent}/${e.account}`) ?? 0) + 1);
@@ -365,7 +368,7 @@ async function afterLogin(afterMove: boolean) {
     out(dim(`  newest ${entries[0].updatedAt.slice(0, 10)}, oldest ${oldest}. They upload newest first, redacted.`));
   }
   out('');
-  startSync(afterMove);
+  return startSync(afterMove);
 }
 
 /**
@@ -385,7 +388,6 @@ export async function logout() {
     const said = (await remoteOff()).split('\n').slice(1); // its first line says that it is off
     if (said.length) throw new Error(said.join(' '));
   });
-  await undo('The sf-control skill', uninstallSkills);
   const cfg = loadProject();
   if (cfg) {
     try {
@@ -399,7 +401,7 @@ export async function logout() {
   deleteSecret('content-key');
   deleteSecret('device-key');
   deleteSecret('seal-key');
-  if (cfg) saveProject(cfg); // an sf daemon run looks again when this file changes
+  if (cfg) saveProject(cfg); // an sf sync on that stays open looks again when this file changes
   // Last: run in a session that the service hosts, this ends with it.
   await undo('Background sync', uninstallService);
   out("Signed out on this machine and removed its keys. Background sync and remote control are off, and sf's hooks and skill are out of Claude Code and Codex. Your history stays in Supabase.");

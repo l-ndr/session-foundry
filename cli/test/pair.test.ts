@@ -18,7 +18,6 @@ const { PACKAGE_ROOT } = await import('../src/util.js');
 const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, siteProject, startSync } = await import('../src/sync/signin.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
-const { installSkills } = await import('../src/skills.js');
 const { remoteOn } = await import('../src/remote/switch.js');
 const { loadPolicy } = await import('../src/remote/policy.js');
 const { keyTag } = await import('../src/remote/device.js');
@@ -318,7 +317,6 @@ test('sf logout undoes what sf set up here, keys, hooks and skill', async () => 
   const settings = path.join(home, '.claude', 'settings.json');
   writeFileSync(settings, JSON.stringify({ model: 'opus' }));
   const skill = path.join(home, '.claude', 'skills', 'sf-control');
-  installSkills();
   remoteOn();
   assert.ok(existsSync(skill) && /hooks/.test(readFileSync(settings, 'utf8')) && loadPolicy().enabled);
   saveProject({ url: 'http://127.0.0.1:9', anonKey: 'anon', machineId: 'm-1', machineName: 'here' }); // offline: it signs out here all the same
@@ -346,15 +344,10 @@ test('codes are for a person at a terminal: an agent gets the line to pass on, a
   setSecret('content-key', randomBytes(32).toString('base64'));
   // No network is asked: abc.supabase.co would answer nothing, and nothing here waits for it.
   const sf = (...args: string[]) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, 'dist', 'cli', 'src', 'cli.js'), ...args], { encoding: 'utf8', input: '' });
-  const add = sf('machines', 'add');
-  assert.equal(add.status, 0);
-  assert.match(add.stdout, /^Set up Session Foundry/);
-  assert.match(add.stderr, /only for the user to see.*own terminal: sf machines add/s);
-  for (const kind of ['--browser', '--app']) {
-    const r = sf('machines', 'add', kind);
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, new RegExp(`own terminal: sf machines add ${kind}`));
-    assert.equal(r.stdout, '');
+  for (const args of [['machine'], ['browser'], ['app'], ['token', 'ci bot', '--action', 'sf:SaveSession'], ['rm', 'mini']]) {
+    const r = sf('trust', ...args);
+    assert.deepEqual([r.status, r.stdout], [1, ''], args.join(' '));
+    assert.ok(r.stderr.includes(`own terminal: sf trust ${args.map((a) => (/ /.test(a) ? `'${a}'` : a)).join(' ')}`), r.stderr);
   }
   assert.match(sf('login', 'example.com').stderr, /own terminal: sf login example\.com/);
 });

@@ -18,9 +18,9 @@ const { installSkills, skillsInstalled, uninstallSkills } = await import('../src
 const { loadProject, NEEDS_SETUP, projectBehind, saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { isSecretKey, isSignUpRefused, projectKey } = await import('../src/sync/signin.js');
 const { deriveKeys, newContentKey, wrapKey } = await import('../src/sync/crypto.js');
-const { nameTag } = await import('../src/remote/device.js');
+const { ensureDeviceKey, nameTag, signWith } = await import('../src/remote/device.js');
 const { setSecret } = await import('../src/sync/credstore.js');
-const { revokeMachine } = await import('../src/cli/machine.js');
+const { access, remove } = await import('../src/cli/trust.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { savePolicy } = await import('../src/remote/policy.js');
 
@@ -169,12 +169,9 @@ test('the text for another machine has what it needs and nothing secret', () => 
   saveProject({ ...joined, site: 'example.com' });
   const short = inviteText();
   saveProject(joined);
-  assert.match(short, /^sf login example\.com$/m);
+  assert.match(short, /^  sf login example\.com$/m);
   assert.doesNotMatch(short, /anon-key|supabase\.co|email/);
-  // Installed from npm, inside a folder that is some other git repository, as with Homebrew's Node.
-  const packaged = inviteText(path.join(tmp, 'lib', 'node_modules', 'session-foundry'));
-  assert.match(packaged, /npm install -g session-foundry/);
-  assert.doesNotMatch(packaged, /Clone/);
+  assert.match(text, /^  npm install -g session-foundry$/m);
 });
 
 test('skills go to each Claude account and once for Codex, and never replace somebody else\'s', () => {
@@ -366,23 +363,45 @@ test('sf upgrade ends by saying whether the Supabase project is behind', async (
   }
 });
 
-test('sf machines revoke: never one revoked before, and never a guess between two of one name', async (t) => {
+test('sf trust lists every way in, and rm ends one: never by a guess, and a machine with every other sign-in', async (t) => {
   setSecret('refresh-token', 'fake-refresh');
   const fake = fakeSupabase(1);
   const at = new Date().toISOString();
   const keys = deriveKeys(newContentKey());
-  const named = (id: string, name: string, more: object = {}) => ({ id, name, name_tag: nameTag(keys, id, name), revoked_at: null, ...more });
-  // The last one's name was changed in Supabase by someone without the key, to that of a machine to keep.
-  const LOST = 'cccccccc-0000-4000-8000-00000000000c';
-  fake.tables.sf_machines.push(named('old', 'mini', { revoked_at: '2026-01-01T00:00:00Z' }), named('new', 'mini'), named('a', 'twin'), named('b', 'twin'), named('keep', 'studio'), { ...named(LOST, 'lost'), name: 'studio' },
-    { id: 'chats', name: 'web', platform: 'web', revoked_at: null });
+  const id = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+  const [ME, OLD, NEW, TWIN, TWIN2, KEEP, LOST, WEB] = [1, 2, 3, 4, 5, 6, 7, 8].map(id);
+  const named = (id: string, name: string, more: object = {}) => ({ id, name, name_tag: nameTag(keys, id, name), last_seen: at, platform: 'test', revoked_at: null, ...more });
+  fake.tables.sf_machines.push(named(ME, 'here'), named(OLD, 'mini', { revoked_at: '2026-01-01T00:00:00Z' }), named(NEW, 'mini'), named(TWIN, 'twin'), named(TWIN2, 'twin'), named(KEEP, 'studio'),
+    // This one's name was changed in Supabase by someone without the key, to that of a machine to keep.
+    { ...named(LOST, 'lost'), name: 'studio' }, { ...named(WEB, 'web'), platform: 'web' });
+  const [BROWSER, FORGED, APP, TOKEN, APPTOKEN] = ['a', 'b', 'c', 'd', 'e'].map((x) => `${x.repeat(8)}-0000-4000-8000-000000000000`);
   let down = true;
+  const removed: string[] = [];
   const impl = (async (url: any, init: any) => {
+    if (String(url).includes('/rpc/app_browser_remove')) {
+      removed.push(JSON.parse(init.body).p_id);
+      return new Response('null');
+    }
     if (!String(url).includes('/logout')) return fake.impl(url, init);
     if (down) throw new TypeError('fetch failed');
     return new Response('');
   }) as typeof fetch;
-  const conn = { sb: new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl), keys, cfg: { machineId: 'me' } } as any;
+  const conn = { sb: new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl), keys, cfg: { machineId: ME } } as any;
+  // This machine lets a browser and an app in, as their codes do.
+  const dk = await ensureDeviceKey(conn.sb, keys, { machineId: ME, machineName: 'here' });
+  const letIn = (x: string, name: string, app = '') => ({ id: x, name, machine_id: ME, sig: signWith(dk, `sf-letin-${app}v1|${ME}|${x}`), created_at: at, removed_at: null });
+  fake.tables.sf_browsers.push(letIn(BROWSER, 'Chrome on macOS'), { ...letIn(FORGED, 'Safari'), sig: 'AAAA' }, letIn(APP, 'Claude', 'app-'));
+  fake.tables.sf_tokens.push({ id: TOKEN, name: 'ci', created_at: at, last_used_at: null, scope: { projects: ['payments'], actions: ['sf:ReadSession'] }, app: null }, { id: APPTOKEN, name: 'app Claude', created_at: at, last_used_at: at, scope: null, app: APP });
+
+  const { list } = await access(conn);
+  const of = (x: string) => list.find((a) => a.id === x)!;
+  assert.deepEqual([of(ME).access, of(ME).thisMachine, of(NEW).access, of(OLD), of(WEB).access], ['full', true, 'full', undefined, 'none']);
+  assert.deepEqual([of(BROWSER).kind, of(BROWSER).access, of(BROWSER).letInBy], ['browser', 'control', 'here']);
+  assert.deepEqual([of(FORGED).access, of(FORGED).letInBy], ['none', null], 'a row that no machine signed lets nothing in');
+  assert.deepEqual([of(APP).kind, of(APP).name, of(APP).access, of(APP).lastUsed, of(APPTOKEN)], ['app', 'app Claude', 'control', at, undefined], 'an app and its token are one');
+  assert.deepEqual([of(TOKEN).kind, of(TOKEN).access, of(TOKEN).note], ['token', 'read', 'only projects payments; sf:ReadSession']);
+  assert.equal(of(LOST).name, LOST.slice(0, 8));
+
   const said: string[] = [];
   const told: string[] = [];
   t.mock.method(process, 'exit', () => {
@@ -390,30 +409,43 @@ test('sf machines revoke: never one revoked before, and never a guess between tw
   });
   t.mock.method(process.stderr, 'write', (s: string) => said.push(s) > 0);
   t.mock.method(process.stdout, 'write', (s: string) => told.push(s) > 0);
-  // The others could not be signed out: the machine is cut off all the same, and running it again does the rest.
-  const when = (id: string) => fake.tables.sf_machines.find((m) => m.id === id).revoked_at;
-  await assert.rejects(revokeMachine(conn, 'mini', true), /exit/);
-  assert.match(said.join(''), /"mini" is revoked, but .* Run this again/);
-  assert.ok(when('new') >= at);
+  const asked: string[] = [];
+  const yes = async (q: string) => asked.push(q) > 0;
+  const rm = (name: string, ask: (q: string) => Promise<boolean> = yes) => remove(conn, name, ask);
+  const when = (x: string) => fake.tables.sf_machines.find((m) => m.id === x).revoked_at;
+
+  await rm('Chrome on macOS');
+  await rm('ci');
+  await rm('app Claude');
+  assert.deepEqual([removed, fake.tables.sf_tokens.length, asked.length], [[BROWSER, APP], 0, 0]);
+
+  // A machine takes a yes; the others could not be signed out: it is cut off all the same, and running it again does the rest.
+  await assert.rejects(rm('mini', async () => false), /exit/);
+  assert.equal(when(NEW), null);
+  await assert.rejects(rm('mini'), /exit/);
+  assert.match(said.join(''), /"mini" is removed, but .* Run this again/);
+  assert.ok(when(NEW) >= at);
   down = false;
-  await revokeMachine(conn, 'mini', true);
-  assert.equal(when('old'), '2026-01-01T00:00:00Z');
-  assert.ok(when('new') >= at);
-  // It says what ended with it: every other sign-in, the tokens' too, and what revoking can't do.
-  assert.match(told.join(''), /Revoked "mini" and ended every other sign-in of yours: your other machines, every API token \(sf tokens\) and the web app\.\nRun sf login on the machines you keep, and make new tokens/);
+  await rm('mini');
+  assert.equal(when(OLD), '2026-01-01T00:00:00Z');
+  // It says what ended with it, and what removing can't do.
+  assert.match(told.join(''), /Removed "mini" and ended every other sign-in of yours: your other machines, every API token.*\nRun sf login on the machines you keep, and make new tokens/);
   assert.match(told.join(''), /still holds .* your content key\. .* sf can't change the key yet/);
-  await assert.rejects(revokeMachine(conn, 'twin', true), /exit/);
-  assert.match(said.join(''), /2 machines are named "twin"\. Run sf machines rename/);
-  assert.deepEqual([when('a'), when('b')], [null, null]);
-  // By the name sf machines shows: a name its machine didn't sign is not one, and the start of its id is.
-  await revokeMachine(conn, 'studio', true);
-  assert.ok(when('keep') >= at);
-  assert.equal(when(LOST), null);
-  await assert.rejects(revokeMachine(conn, 'lost', true), /exit/);
-  assert.match(said.join(''), /No machine named "lost"/);
-  await revokeMachine(conn, 'cccccccc', true);
+  await assert.rejects(rm('twin'), /exit/);
+  assert.match(said.join(''), /2 have the name "twin"\. Say which by its id: 44444444 \(machine\), 55555555 \(machine\)/);
+  assert.deepEqual([when(TWIN), when(TWIN2)], [null, null]);
+  await rm('55555555');
+  assert.deepEqual([when(TWIN), when(TWIN2) >= at], [null, true]);
+  // By the name sf trust shows: a name its machine didn't sign is not one, and the start of its id is.
+  await rm('studio');
+  assert.deepEqual([when(KEEP) >= at, when(LOST)], [true, null]);
+  await assert.rejects(rm('lost'), /exit/);
+  assert.match(said.join(''), /Nothing named "lost" has access/);
+  await rm('77777777');
   assert.ok(when(LOST) >= at);
+  await assert.rejects(rm('here'), /exit/);
+  assert.match(said.join(''), /this machine; use sf logout/);
   // Where the database keeps saved chats has no key to sign with, and is "web" by what it is.
-  await revokeMachine(conn, 'web', true);
-  assert.ok(when('chats') >= at);
+  await rm('web');
+  assert.ok(when(WEB) >= at);
 });

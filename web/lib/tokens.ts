@@ -1,4 +1,4 @@
-// Long-lived tokens for the API and MCP: the same ones `sf tokens` makes. Each
+// Long-lived tokens for the API and MCP: the same ones `sf trust` makes. Each
 // is a sign-in of its own kept in sf_tokens; a person sees only its name and
 // dates there, and deleting the row revokes it (setup/supabase/schema.sql). New ones
 // come from sf-api, which shows the token once and keeps only its hash.

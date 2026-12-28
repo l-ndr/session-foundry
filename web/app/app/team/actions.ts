@@ -105,7 +105,7 @@ export async function removeProject(form: FormData) {
 
 /**
  * Shares one of the person's own machines with the team, or changes what it offers teammates. An offer is all
- * this can make: the machine takes their commands once sf permission put machine was run with the person's keys,
+ * this can make: the machine takes their commands once sf team put machine was run with the person's keys,
  * which no browser has. A change here is a new offer, so the machine's yes to the one before ends with it.
  */
 export async function shareMachine(form: FormData) {

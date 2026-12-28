@@ -456,7 +456,7 @@ fn held_note(n: usize) -> String {
 /// sessions open in a terminal.
 pub fn node_work(h: &Handoff, look: bool) -> Option<std::process::Command> {
     let (Some(node), Some(script)) = (&h.node, &h.script) else {
-        log("this check doesn't know where Node is; run sf daemon install again");
+        log("this check doesn't know where Node is; run sf sync on");
         return None;
     };
     let mut cmd = crate::check::command(node);

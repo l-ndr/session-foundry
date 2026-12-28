@@ -37,7 +37,7 @@ function rpcError(p: Who, fn: string, args: Record<string, unknown> = {}) {
   }
   assert.fail(`${fn} should have failed for ${p}`);
 }
-/** A session id no sign-in has any more: Supabase Auth deleted its row when it ended (sf machines revoke, sf logout). */
+/** A session id no sign-in has any more: Supabase Auth deleted its row when it ended (sf trust rm, sf logout). */
 const ENDED = '00000000-0000-0000-0000-0000000000ed';
 /** What a person sees: ids from a query run as them. */
 const sees = (p: Who, query: string) => pg.as(id(p), query).split('\n').filter(Boolean);
@@ -529,7 +529,7 @@ test('grants that end by themselves (--until)', { skip }, () => {
 
 test('team machines: their sessions are the team\'s, and the offer is the owner\'s', { skip }, () => {
   const put = (p: Who, args: Record<string, unknown>) => rpc(p, 'sf_permission_machine', { team_name: 'acme', ...args });
-  assert.throws(() => pg.as(id('carol'), `update public.sf_machines set team_commands = true where id = '${machine('carol')}';`), /sf permission put machine/);
+  assert.throws(() => pg.as(id('carol'), `update public.sf_machines set team_commands = true where id = '${machine('carol')}';`), /sf team put machine/);
   // Which machines are the team's is for those who hold sf:ManageMachine (Owner, Admin, or a role of the team's own), and a no is logged.
   const denied = () => pg.sql(`select count(*) from public.sf_audit where action = 'sf:ManageMachine' and decision = 'DENY'`);
   const before = Number(denied());
@@ -615,7 +615,7 @@ test('a machine\'s offer is a new one with every change, and nothing but that ch
   pg.as(id('carol'), `insert into public.sf_machines (id, name, platform, team_offer) values ('${dup}', 'spare', 'test', '${first}')`);
   assert.equal(pg.sql(`select coalesce(team_offer::text, 'none') from public.sf_machines where id = '${dup}'`), 'none');
   const acme = pg.sql(`select id from public.sf_teams where name = 'acme'`);
-  assert.throws(() => pg.as(id('carol'), `insert into public.sf_machines (id, name, platform, team_id, team_commands) values ('00000000-0000-0000-0000-000000009997', 'spare2', 'test', '${acme}', true)`), /sf permission put machine/);
+  assert.throws(() => pg.as(id('carol'), `insert into public.sf_machines (id, name, platform, team_id, team_commands) values ('00000000-0000-0000-0000-000000009997', 'spare2', 'test', '${acme}', true)`), /sf team put machine/);
   pg.sql(`delete from public.sf_machines where id = '${dup}'`);
   // Who lost the action can still take their machine out, and nothing else.
   rpc('alice', 'sf_permission_grant', { team_name: 'acme', who: email('carol'), role_name: 'host', on_scope: 'team', undo: true });
@@ -870,7 +870,7 @@ test('a token with a scope reads no more than it, own sessions included', { skip
   // The scope is looked up once for the statement. Named in a condition, it is asked for again at every session.
   assert.match(plan, /CTE Scan on t\b/, plan);
   assert.doesNotMatch(plan, /sf_token_scope\(\)/, plan);
-  // sf machines revoke ends every other sign-in, a token's too: it reads nothing from then on, with an hour left on its access token.
+  // sf trust rm ends every other sign-in, a token's too: it reads nothing from then on, with an hour left on its access token.
   pg.sql(`delete from auth.sessions where id = '${session}'`);
   assert.deepEqual(asToken('select id from public.sf_sessions'), []);
   assert.deepEqual(asToken('select session_id from public.sf_messages'), []);

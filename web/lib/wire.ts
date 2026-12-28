@@ -31,7 +31,7 @@ const open = async (key: CryptoKey, sealed: Bytes, aad: string): Promise<Bytes> 
 
 // ---- Letting this browser in ----
 
-/** The code from sf machines add --browser (or --app) as XXXXXXXXXXXX, however it was typed; undefined if it can't be one. */
+/** The code from sf trust browser (or sf trust app) as XXXXXXXXXXXX, however it was typed; undefined if it can't be one. */
 export function cleanCode(code: string): string | undefined {
   const c = code.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
   return /^[0-9A-HJKMNP-TV-Z]{12}$/.test(c) ? c : undefined;
@@ -41,7 +41,7 @@ export function cleanCode(code: string): string | undefined {
  * What the code turns into: the name of its row, proof of the code for the database, and the key to what the
  * machine left there. All three are cut from what PBKDF2 makes of the whole code, so no part of the code is sent
  * (as browserPairingSecrets does in cli/src/sync/crypto.ts, where codeParts says why HKDF comes between).
- * `app`: the code is from sf machines add --app, for an app being connected.
+ * `app`: the code is from sf trust app, for an app being connected.
  */
 export async function codeSecrets(c: string, app = false): Promise<{ id: string; auth: string; wrap: CryptoKey }> {
   const base = await crypto.subtle.importKey('raw', text.encode(c), 'PBKDF2', false, ['deriveBits']);
