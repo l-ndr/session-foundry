@@ -18,6 +18,7 @@ const { Supabase } = await import('../src/sync/supabase.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const sk = await import('../src/sync/skills.js');
 const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
+const { checkSkill, parseSkill } = await import('../../setup/supabase/functions/sf-api/tools.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
 
@@ -39,15 +40,15 @@ test('skill history remains complete on projects with a one-row limit', async ()
 });
 
 test('frontmatter: one-line, quoted and folded descriptions; names Claude Code accepts', () => {
-  assert.deepEqual(sk.parseSkill(skill('deploy', 'Run it.')), { name: 'deploy', description: 'Deploy the shop to staging.' });
-  assert.deepEqual(sk.parseSkill('---\nname: "a-b"\ndescription: >\n  Two\n  lines.\nother: x\n---\nbody'), { name: 'a-b', description: 'Two lines.' });
-  assert.deepEqual(sk.parseSkill('no frontmatter'), {});
-  assert.throws(() => sk.checkSkill('just text'), /frontmatter/);
-  assert.throws(() => sk.checkSkill(skill('Deploy It', 'x')), /can't be a skill name/);
-  assert.throws(() => sk.checkSkill(skill('sf-control', 'x')), /sf's own/);
-  assert.throws(() => sk.checkSkill('---\nname: a\n---\nx'), /description/);
-  assert.throws(() => sk.checkSkill(skill('a', 'x'.repeat(sk.MAX_BYTES))), /larger/);
-  assert.equal(sk.checkSkill('---\ndescription: d\n---\n', 'from-folder').name, 'from-folder');
+  assert.deepEqual(parseSkill(skill('deploy', 'Run it.')), { name: 'deploy', description: 'Deploy the shop to staging.' });
+  assert.deepEqual(parseSkill('---\nname: "a-b"\ndescription: >\n  Two\n  lines.\nother: x\n---\nbody'), { name: 'a-b', description: 'Two lines.' });
+  assert.deepEqual(parseSkill('no frontmatter'), {});
+  assert.throws(() => checkSkill('just text'), /frontmatter/);
+  assert.throws(() => checkSkill(skill('Deploy It', 'x')), /can't be a skill name/);
+  assert.throws(() => checkSkill(skill('sf-control', 'x')), /sf's own/);
+  assert.throws(() => checkSkill('---\nname: a\n---\nx'), /description/);
+  assert.throws(() => checkSkill(skill('a', 'x'.repeat(256 * 1024))), /larger/);
+  assert.equal(checkSkill('---\ndescription: d\n---\n', 'from-folder').name, 'from-folder');
 });
 
 test('save: redacted, versioned, unchanged text keeps its version, a stale base is refused', async () => {
@@ -96,6 +97,49 @@ test('sf-api: skills and skills_show, current and older versions', async () => {
   assert.deepEqual([old.version, old.current_version], [1, 2]);
   assert.equal((await call('/skills_show', { name: 'deploy' })).status, 400, 'a removed skill is not served');
   assert.equal((await call('/skills_show', { name: '../x' })).status, 400);
+});
+
+test('sf-api: the web app saves, removes and restores; a token does not', async () => {
+  globalThis.fetch = fake.impl;
+  const env = { url: 'http://sb.test', anonKey: 'anon', serviceKey: 'service', redact: async (v: unknown) => JSON.parse(redactor(JSON.stringify(v))) };
+  const post = async (route: string, body: unknown, auth = 'at', e: object = env) => {
+    const res = await handle(new Request(`http://fn.test/sf-api/${route}`, { method: 'POST', headers: { authorization: `Bearer ${auth}` }, body: JSON.stringify(body) }), e as typeof env);
+    return { status: res.status, ...((await res.json()) as any) };
+  };
+  const row = (name: string) => fake.tables.sf_skills.find((s) => s.name === name);
+
+  const first = await post('skills_save', { text: skill('from-web', `Push with ${secret}. ${'x'.repeat(5000)}`), base: 0 });
+  assert.deepEqual([first.name, first.version, first.redacted], ['from-web', 1, true]);
+  assert.ok(!row('from-web').body.includes(secret));
+  assert.equal(row('from-web').machine_id, null);
+  assert.equal((await post('skills_save', { text: skill('from-web', 'Two.'), name: 'from-web', base: 1 })).version, 2);
+  assert.deepEqual((await post('skills_show', { name: 'from-web' })).versions, [1]);
+
+  const refused = async (body: object, why: RegExp) => {
+    const out = await post('skills_save', body);
+    assert.equal(out.status, 400);
+    assert.match(out.error, why);
+  };
+  await refused({ text: skill('from-web', 'Stale.'), base: 1 }, /changed meanwhile/);
+  await refused({ text: skill('from-web', 'Another.'), base: 0 }, /already a skill called from-web/);
+  await refused({ text: skill('renamed', 'x'), name: 'from-web', base: 2 }, /says name: renamed, not from-web/);
+  await refused({ text: 'no frontmatter', base: 0 }, /frontmatter/);
+  await refused({ text: 'x'.repeat(262_145), base: 0 }, /too long/);
+  assert.equal((await post('skills_save', { text: skill('bare', 'x'), base: 0 }, 'at', { ...env, redact: undefined })).status, 500);
+  assert.equal(row('bare'), undefined, 'no redactor, nothing saved');
+
+  const { token } = await post('tokens', { name: 'reader' });
+  for (const [route, body] of [['skills_save', { text: skill('by-token', 'x') }], ['skills_rm', { name: 'from-web' }], ['skills_restore', { name: 'deploy' }]] as const) {
+    assert.equal((await post(route, body, token)).status, 403, route);
+  }
+  assert.equal(row('by-token'), undefined);
+
+  assert.equal((await post('skills_rm', { name: 'from-web' })).removed, true);
+  assert.equal((await post('skills_rm', { name: 'from-web' })).status, 400);
+  assert.ok((await post('skills', { removed: true })).skills.some((s: any) => s.name === 'from-web'));
+  assert.ok(!(await post('skills', {})).skills.some((s: any) => s.name === 'from-web'));
+  assert.equal((await post('skills_restore', { name: 'from-web' })).restored, true);
+  await post('skills_rm', { name: 'from-web' });
 });
 
 test('save uses the native redactor when none is given', { skip: !nativeCheck() && 'not built; npm run native' }, async () => {

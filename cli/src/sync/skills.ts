@@ -5,13 +5,15 @@
  * with the whole SKILL.md; every save keeps the version it replaces
  * (sf_skill_versions).
  *
- * Writes happen only here, on a machine: the text goes through the redactor
- * first, like everything else sf uploads, because it is stored readable.
+ * What a machine saves goes through its own redactor here, like everything else
+ * sf uploads, because it is stored readable. What a person writes in the web app
+ * goes through the same one in sf-api (skills_save there).
  * sf-api reads them for the manager only (sf-api/mcp/manager): their names
  * and descriptions in its instructions when it connects, the text with
  * skills_show. Nothing is copied into the agents' skill folders, so other
  * sessions never see them.
  */
+import { checkSkill, SKILL_NAME } from '../../../setup/supabase/functions/sf-api/tools.js';
 import { redactText } from './redact.js';
 import { type Supabase } from './supabase.js';
 
@@ -27,49 +29,7 @@ export interface Skill {
   deleted_at?: string | null;
 }
 
-/** Claude Code's rule for skill names: lowercase letters, digits and hyphens, at most 64. */
-export const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-export const MAX_BYTES = 256 * 1024;
-/** sf's own skills come with sf; a saved one of the same name would hide or replace them. */
-const RESERVED = new Set(['sf-control', 'sf-setup', 'sf-peers']);
-
 const COLUMNS = 'select=name,description,version,updated_at,machine_id,session_id';
-
-/** The frontmatter fields sf needs, from a SKILL.md: name and description (one line, or a folded/literal block). */
-export function parseSkill(text: string): { name?: string; description?: string } {
-  const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?(\n|$)/.exec(text);
-  if (!m) return {};
-  const out: Record<string, string> = {};
-  const lines = m[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^(name|description):\s*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    let value = kv[2].trim();
-    if (/^[>|][-+]?$/.test(value)) {
-      const block: string[] = [];
-      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
-      value = block.join(value.startsWith('>') ? ' ' : '\n').trim();
-    } else if (/^(['"]).*\1$/.test(value)) {
-      value = value.slice(1, -1);
-    }
-    out[kv[1]] = value;
-  }
-  return out;
-}
-
-/** Checks a SKILL.md and returns its name and description, or throws saying what to fix. */
-export function checkSkill(text: string, name?: string): { name: string; description: string } {
-  const fm = parseSkill(text);
-  const n = name ?? fm.name;
-  if (!n) throw new Error('A skill starts with frontmatter that names it:\n---\nname: my-skill\ndescription: When to use it.\n---');
-  if (fm.name && name && fm.name !== name) throw new Error(`The frontmatter says name: ${fm.name}, not ${name}.`);
-  if (!NAME.test(n)) throw new Error(`"${n}" can't be a skill name: use lowercase letters, digits and hyphens, at most 64.`);
-  if (RESERVED.has(n)) throw new Error(`${n} is one of sf's own skills; pick another name.`);
-  if (!fm.description) throw new Error('Give the skill a description in its frontmatter (description: when to use it); agents pick skills by it.');
-  if (fm.description.length > 1024) throw new Error('The description is longer than 1,024 characters.');
-  if (Buffer.byteLength(text) > MAX_BYTES) throw new Error(`The skill is larger than ${MAX_BYTES / 1024} KB.`);
-  return { name: n, description: fm.description };
-}
 
 export async function listSkills(sb: Supabase, o: { deleted?: boolean } = {}): Promise<Skill[]> {
   return sb.selectAll<Skill>('sf_skills', `${COLUMNS},deleted_at&${o.deleted ? 'deleted_at=not.is.null' : 'deleted_at=is.null'}&order=name.asc`);
@@ -77,7 +37,7 @@ export async function listSkills(sb: Supabase, o: { deleted?: boolean } = {}): P
 
 /** One skill with its text: the current version, or an older one by number. */
 export async function getSkill(sb: Supabase, name: string, version?: number): Promise<Skill> {
-  if (!NAME.test(name)) throw new Error(`No skill "${name}". sf skills lists them.`);
+  if (!SKILL_NAME.test(name)) throw new Error(`No skill "${name}". sf skills lists them.`);
   const [cur] = await sb.select<Skill>('sf_skills', `${COLUMNS},body,deleted_at&name=eq.${name}`);
   if (!cur || (cur.deleted_at && version === undefined)) throw new Error(`No skill "${name}". sf skills lists them.`);
   if (version === undefined || version === cur.version) return cur;

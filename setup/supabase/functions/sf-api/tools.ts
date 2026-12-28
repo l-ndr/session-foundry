@@ -2,7 +2,7 @@
 // for. sf mcp runs them where it is (cli/src/mcp.ts). An app that connects to
 // sf-api from elsewhere (the Claude app) has the ones in APP_TOOLS, once a
 // machine let it in: sf-api passes each call on, and that machine runs the same
-// command (cli/src/remote/service.ts). Only words and shapes here, with no imports, since
+// command (cli/src/remote/service.ts). Only what both have here, with no imports, since
 // the Edge Function and sf both load it.
 
 export interface Input {
@@ -208,3 +208,47 @@ export const toolFailure = (err: unknown) => toolResult((err as Error).message, 
 export const RUNNING =
   "To run the user's sessions from this chat: inbox answers \"what is going on\". Start there, and look again whenever the user comes back with a new message, since not every agent is told by itself. " +
   'Before approve or deny, show the user the machine and the exact text of what it wants, and pass its request id. A question is theirs to answer too: show it, and send their answer with its request id.';
+
+// ---- What a SKILL.md must be, for sf skills save and sf-api alike ----
+
+/** Claude Code's rule for skill names: lowercase letters, digits and hyphens, at most 64. */
+export const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_SKILL = 256 * 1024;
+/** sf's own skills come with sf; a saved one of the same name would hide or replace them. */
+const RESERVED = new Set(['sf-control', 'sf-setup', 'sf-peers']);
+
+/** The frontmatter fields sf needs, from a SKILL.md: name and description (one line, or a folded/literal block). */
+export function parseSkill(text: string): { name?: string; description?: string } {
+  const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?(\n|$)/.exec(text);
+  if (!m) return {};
+  const out: Record<string, string> = {};
+  const lines = m[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^(name|description):\s*(.*)$/.exec(lines[i]);
+    if (!kv) continue;
+    let value = kv[2].trim();
+    if (/^[>|][-+]?$/.test(value)) {
+      const block: string[] = [];
+      while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || !lines[i + 1].trim())) block.push(lines[++i].trim());
+      value = block.join(value.startsWith('>') ? ' ' : '\n').trim();
+    } else if (/^(['"]).*\1$/.test(value)) {
+      value = value.slice(1, -1);
+    }
+    out[kv[1]] = value;
+  }
+  return out;
+}
+
+/** Checks a SKILL.md and returns its name and description, or throws saying what to fix. */
+export function checkSkill(text: string, name?: string): { name: string; description: string } {
+  const fm = parseSkill(text);
+  const n = name ?? fm.name;
+  if (!n) throw new Error('A skill starts with frontmatter that names it:\n---\nname: my-skill\ndescription: When to use it.\n---');
+  if (fm.name && name && fm.name !== name) throw new Error(`The frontmatter says name: ${fm.name}, not ${name}.`);
+  if (!SKILL_NAME.test(n)) throw new Error(`"${n}" can't be a skill name: use lowercase letters, digits and hyphens, at most 64.`);
+  if (RESERVED.has(n)) throw new Error(`${n} is one of sf's own skills; pick another name.`);
+  if (!fm.description) throw new Error('Give the skill a description in its frontmatter (description: when to use it); agents pick skills by it.');
+  if (fm.description.length > 1024) throw new Error('The description is longer than 1,024 characters.');
+  if (new TextEncoder().encode(text).length > MAX_SKILL) throw new Error(`The skill is larger than ${MAX_SKILL / 1024} KB.`);
+  return { name: n, description: fm.description };
+}

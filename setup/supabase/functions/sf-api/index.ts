@@ -17,7 +17,7 @@
 // Every call carries the caller's own access token, and every read goes
 // through Supabase's REST and Storage APIs with it, so row-level security
 // decides what each caller sees, exactly as for sf itself. The operations
-// only read, but for save. Other writes stay with the machines (the uploader,
+// only read, but for save and what the web app does with skills. Other writes stay with the machines (the uploader,
 // and remote commands signed by a machine's key, which a token alone can't
 // make): those commands are tools of sf mcp (cli/src/mcp.ts, tools.ts), and here they are
 // refused with where to run them, but for an app that a machine let in.
@@ -62,18 +62,20 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
-import { APP_TOOLS, RUNNING, toolFailure, toolResult, TOOLS } from './tools.ts';
+import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from './tools.ts';
 
 type Json = Record<string, any>;
-type Field = { type: 'string' | 'integer' | 'array'; description: string; enum?: string[]; default?: unknown; items?: Json };
+type Field = { type: 'string' | 'integer' | 'boolean' | 'array'; description: string; /** The longest a text may be, where MAX_INPUT is too short. */ max?: number; enum?: string[]; default?: unknown; items?: Json };
 interface Op {
   description: string;
   input: Record<string, Field>;
   required?: string[];
   /** Only for the manager session (POST /sf-api/mcp/manager): the user's saved skills. */
   manager?: boolean;
-  /** For sf itself, through REST: not a command's, so not listed. */
+  /** For sf itself or the web app, through REST, and not listed: agents have the command's own tool (TOOLS), if there is one. */
   rest?: boolean;
+  /** Only for someone signed in: a long-lived token may be where others can read it. */
+  signedIn?: boolean;
   /** For an app without sf, by its token; on a machine the session is uploaded anyway. No command: a terminal has no chat to save. */
   app?: boolean;
   /** It adds something; the others only read. */
@@ -128,6 +130,10 @@ class Caller {
 
   async insert(table: string, row: Json): Promise<void> {
     await this.call(`/rest/v1/${table}`, row);
+  }
+
+  async update(table: string, query: string, row: Json): Promise<void> {
+    await this.call(`/rest/v1/${table}?${query}`, row, undefined, 'PATCH');
   }
 
   async remove(table: string, query: string): Promise<void> {
@@ -579,29 +585,83 @@ export const OPS: Record<string, Op> = {
     manager: true,
     description:
       "The user's saved skills (procedures their agents wrote down to use again): name, description, version. Look here before working out how to do something from scratch; skills_show reads one.",
-    input: {},
-    async run(c) {
-      const rows = await c.all('sf_skills', 'select=name,description,version,updated_at&deleted_at=is.null&order=name.asc');
+    input: { removed: { type: 'boolean', description: 'The removed ones instead; skills_restore brings one back.' } },
+    async run(c, a) {
+      const rows = await c.all('sf_skills', `select=name,description,version,updated_at&deleted_at=${a.removed ? 'not.is.null' : 'is.null'}&order=name.asc`);
       return { skills: rows };
     },
   },
 
   skills_show: {
     manager: true,
-    description: 'One saved skill: its whole SKILL.md (frontmatter and instructions). version reads an older one; save on top of the version you read.',
+    description: 'One saved skill: its whole SKILL.md (frontmatter and instructions), and the older versions kept of it. version reads an older one; save on top of the version you read.',
     input: {
       name: { type: 'string', description: 'The skill name, as skills gives it.' },
       version: { type: 'integer', description: 'An older version (the last 20 are kept); default the current one.' },
     },
     required: ['name'],
     async run(c, a) {
-      if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(a.name)) throw new Refused(`No skill "${a.name}". skills names them.`);
-      const [cur] = await c.get('sf_skills', `select=name,description,version,updated_at,body&name=eq.${a.name}&deleted_at=is.null`);
-      if (!cur) throw new Refused(`No skill "${a.name}". skills names them.`);
-      if (a.version === undefined || a.version === cur.version) return cur;
+      const cur = await findSkill(c, a.name);
+      const versions = (await c.all('sf_skill_versions', `select=version&name=eq.${a.name}&order=version.desc`)).map((v) => v.version);
+      if (a.version === undefined || a.version === cur.version) return { ...cur, versions };
       const [old] = await c.get('sf_skill_versions', `select=name,description,version,updated_at,body&name=eq.${a.name}&version=eq.${a.version}`);
       if (!old) throw new Refused(`${a.name} has no version ${a.version}; it is at ${cur.version}, and the last 20 are kept.`);
-      return { ...old, current_version: cur.version };
+      return { ...old, current_version: cur.version, versions };
+    },
+  },
+
+  // What sf skills does on a machine, for the web app, which has none: no machine is named, and the redactor here takes out secrets.
+  skills_save: {
+    rest: true,
+    signedIn: true,
+    writes: true,
+    description: 'Saves a SKILL.md, redacted.',
+    input: {
+      text: { type: 'string', description: 'The whole SKILL.md, starting with its --- frontmatter.', max: 262_144 },
+      name: { type: 'string', description: 'The skill it is a change of: refused if the text names another.' },
+      base: { type: 'integer', description: 'The version it was changed from; 0 for a new skill. Refused if the skill has moved on.' },
+    },
+    required: ['text'],
+    async run(c, a) {
+      if (!c.env.redact) throw new Error(NO_REDACTOR);
+      skillOf(a.text, a.name);
+      const { text } = storable(await c.env.redact(storable({ text: a.text })));
+      const { name, description } = skillOf(text, a.name);
+      try {
+        const version = await c.rpc('sf_skill_save', { skill_name: name, skill_description: description, skill_body: text, machine: null, base: a.base ?? null });
+        return { name, version, redacted: text !== a.text };
+      } catch (err) {
+        if (!(err as Error).message.includes('sf_skill_conflict')) throw err;
+        throw new Refused(a.base ? `${name} was changed meanwhile, so this was not saved. Copy your text, open the skill again and save on top of that.` : `There is already a skill called ${name}, or a removed one. Give this one another name, or change that one.`);
+      }
+    },
+  },
+
+  skills_rm: {
+    rest: true,
+    signedIn: true,
+    writes: true,
+    description: 'Removes a saved skill; skills_restore brings it back.',
+    input: { name: { type: 'string', description: 'The skill name.' } },
+    required: ['name'],
+    async run(c, a) {
+      await findSkill(c, a.name);
+      await c.update('sf_skills', `name=eq.${a.name}`, { deleted_at: new Date().toISOString(), machine_id: null });
+      return { name: a.name, removed: true };
+    },
+  },
+
+  skills_restore: {
+    rest: true,
+    signedIn: true,
+    writes: true,
+    description: 'Brings a removed skill back.',
+    input: { name: { type: 'string', description: 'The skill name.' } },
+    required: ['name'],
+    async run(c, a) {
+      await findSkill(c, a.name, true);
+      await c.update('sf_skills', `name=eq.${a.name}`, { deleted_at: null, machine_id: null });
+      return { name: a.name, restored: true };
     },
   },
 
@@ -637,6 +697,22 @@ export const OPS: Record<string, Op> = {
       return save(c, { source: 'chat', session: a.id && safeId(a.id), agent: a.agent, title: a.title, events });
     },
   },
+};
+
+/** One of the caller's skills, or one they removed. */
+async function findSkill(c: Caller, name: string, removed = false): Promise<Json> {
+  const [s] = SKILL_NAME.test(name) ? await c.get('sf_skills', `select=name,description,version,updated_at,body&name=eq.${name}&deleted_at=${removed ? 'not.is.null' : 'is.null'}`) : [];
+  if (!s) throw new Refused(removed ? `No removed skill "${name}".` : `No skill "${name}". skills names them.`);
+  return s;
+}
+
+/** checkSkill, whose complaints are the caller's to fix. */
+const skillOf = (text: string, name?: string) => {
+  try {
+    return checkSkill(text, name);
+  } catch (err) {
+    throw new Refused((err as Error).message);
+  }
 };
 
 /** The text of a document a session wrote, a part at a time. */
@@ -740,10 +816,14 @@ function args(op: Op, given: Json): Json {
       // A number, or its digits as an address gives them, within what Postgres calls an integer.
       v = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d{1,10}$/.test(v) ? Number(v) : NaN;
       if (!Number.isInteger(v) || Math.abs(v) > MAX_INTEGER) throw new Refused(`${k} must be a whole number, ${MAX_INTEGER} at most.`);
+    } else if (f.type === 'boolean') {
+      // Or the word, as an address gives it.
+      if (typeof v !== 'boolean' && v !== 'true' && v !== 'false') throw new Refused(`${k} must be true or false.`);
+      v = v === true || v === 'true';
     } else if (f.type === 'array') {
       if (!Array.isArray(v)) throw new Refused(`${k} must be a list.`);
     } else if (typeof v !== 'string') throw new Refused(`${k} must be text.`);
-    else if (v.length > MAX_INPUT) throw new Refused(`${k} is too long: ${MAX_INPUT} characters at most.`);
+    else if (v.length > (f.max ?? MAX_INPUT)) throw new Refused(`${k} is too long: ${f.max ?? MAX_INPUT} characters at most.`);
     if (f.enum && !f.enum.includes(v)) throw new Refused(`${k} must be one of: ${f.enum.join(', ')}.`);
     out[k] = v;
   }
@@ -772,9 +852,11 @@ const cut = (s: string, max: number) => {
 /** Without what JSON can say but neither Rust nor Postgres takes in a text: NUL, and half of a character pair (a cut makes one). */
 const storable = (v: Json) => JSON.parse(JSON.stringify(v, (_, x) => (typeof x === 'string' ? (x.replaceAll('\0', '') as any).toWellFormed() : x)));
 
+const NO_REDACTOR = 'This function has no redactor, so nothing was saved. Run sf-setup to deploy it whole.';
+
 /** Redacts everything the caller sent, then has the database add it (sf_save). Nothing is stored if the redactor can't run. */
 async function save(c: Caller, given: Json): Promise<Json> {
-  if (!c.env.redact) throw new Error('This function has no redactor, so nothing was saved. Run sf-setup to deploy it whole.');
+  if (!c.env.redact) throw new Error(NO_REDACTOR);
   const clean = await c.env.redact(storable(given));
   // Cut after redacting, so a cut can't leave half a secret that no rule knows.
   const events = storable(clean.events.map((e: Json) => (typeof e.text === 'string' ? { ...e, text: cut(e.text, MAX_MESSAGE) } : e)));
@@ -1304,6 +1386,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     }
     if (route === 'telemetry') return await telemetry(c, req);
     const op = Object.hasOwn(OPS, route) ? OPS[route] : undefined;
+    if (op?.signedIn && given.startsWith(TOKEN_PREFIX)) return answer({ error: needsMachine(route) }, 403);
     if (!op && Object.hasOwn(TOOLS, route)) return answer({ error: needsMachine(route) }, 400);
     if (!op) return answer({ error: `No operation "${route}". GET /functions/v1/sf-api lists them.` }, 404);
     const input = req.method === 'POST' ? await req.json().catch(() => ({})) : Object.fromEntries(url.searchParams);

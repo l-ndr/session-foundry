@@ -455,6 +455,16 @@ test('export can page through its own token metadata without access to owner_id 
   assert.deepEqual(rows.map((r) => r.split('|')[0]), ['first']);
 });
 
+test('a skill is written from a machine that is not revoked, or from the web app, which names none', { skip }, () => {
+  const save = (body: string, from: string) => `select public.sf_skill_save('from-web', 'd', '${body}', ${from})`;
+  assert.equal(pg.as(id('ann'), save('one', 'null')), '1');
+  assert.equal(pg.as(id('ann'), save('two', 'null')), '2');
+  assert.equal(pg.as(id('ann'), `update public.sf_skills set deleted_at = now(), machine_id = null where name = 'from-web' returning version`), '2');
+  assert.match(pg.tryAs(id('ann'), save('three', `'${machine('cat')}'`)).error ?? '', /row-level security/, "someone else's machine");
+  assert.equal(pg.as(id('cat'), 'select count(*) from public.sf_skills'), '0');
+  pg.sql('delete from public.sf_skills');
+});
+
 /** Every table of sf's that the API reaches: those with a policy. */
 const reached = () => pg.sql(`select distinct tablename from pg_policies where schemaname = 'public' and tablename like 'sf\\_%' order by 1`).split('\n');
 
