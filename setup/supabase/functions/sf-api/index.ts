@@ -19,8 +19,15 @@
 // decides what each caller sees, exactly as for sf itself. The operations
 // only read, but for save. Other writes stay with the machines (the uploader,
 // and remote commands signed by a machine's key, which a token alone can't
-// make): those commands are tools of sf mcp (cli/src/mcp.ts), and here they are
-// refused with where to run them.
+// make): those commands are tools of sf mcp (cli/src/mcp.ts, tools.ts), and here they are
+// refused with where to run them, but for an app that a machine let in.
+//
+// Such an app (sf machines add --app, then the page that connects it) has a key
+// of its own, which its machine takes commands with (cli/src/remote/browser.ts). It is
+// kept on the app's token (sf_tokens.app_key), locked with the token itself, of which
+// there is only a hash here: so neither the database nor this function can
+// use it but while the app is asking. Then over MCP it has the tools in APP_TOOLS:
+// each call goes to that machine as an encrypted command, which runs it and answers.
 //
 // Sessions with no machine of the user's to upload them come in here: a chat in
 // the Claude or ChatGPT app saves itself with the save tool, and Claude Code's
@@ -55,6 +62,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
+import { APP_TOOLS, RUNNING, TOOLS } from './tools.ts';
 
 type Json = Record<string, any>;
 type Field = { type: 'string' | 'integer' | 'array'; description: string; enum?: string[]; default?: unknown; items?: Json };
@@ -83,6 +91,8 @@ interface Env {
   redact?: (value: unknown) => Promise<any>;
   /** The most calls one person may make in a minute, tokens included; no limit without it. */
   perMinute?: number;
+  /** For tests: how long an app's machine has to answer. */
+  waitMs?: number;
 }
 
 /** The headers that act as a key. Only a legacy key is a JWT; Supabase refuses a new one as a Bearer token. */
@@ -93,7 +103,8 @@ class Refused extends Error {}
 
 /** One request's way to Supabase, as the caller. */
 class Caller {
-  constructor(readonly env: Env, private auth: string, readonly user: string) {}
+  /** `app`: an app that a machine let in, and its key. */
+  constructor(readonly env: Env, private auth: string, readonly user: string, readonly app?: App) {}
 
   async get(table: string, query: string): Promise<any[]> {
     return this.call(`/rest/v1/${table}?${query}`);
@@ -113,6 +124,15 @@ class Caller {
       out.push(...rows);
     }
     return out;
+  }
+
+  async insert(table: string, row: Json): Promise<void> {
+    await this.call(`/rest/v1/${table}`, row);
+  }
+
+  /** The rows that were there to delete. */
+  async remove(table: string, query: string): Promise<any[]> {
+    return this.call(`/rest/v1/${table}?${query}`, undefined, undefined, 'DELETE');
   }
 
   async rpc(fn: string, args: Json): Promise<any> {
@@ -160,9 +180,9 @@ class Caller {
     return { apikey: this.env.anonKey, authorization: this.auth, 'content-type': 'application/json' };
   }
 
-  private async call(path: string, body?: Json, onCount?: (total: number) => void): Promise<any> {
-    const headers = { ...this.headers(), ...(onCount ? { prefer: 'count=exact' } : {}) };
-    const res = await fetch(this.env.url + path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
+  private async call(path: string, body?: Json, onCount?: (total: number) => void, method = body ? 'POST' : 'GET'): Promise<any> {
+    const headers = { ...this.headers(), ...(onCount ? { prefer: 'count=exact' } : method === 'DELETE' ? { prefer: 'return=representation' } : {}) };
+    const res = await fetch(this.env.url + path, { method, headers, body: body && JSON.stringify(body) });
     const text = await res.text();
     if (!res.ok) throw new Error(`${path.split('?')[0]}: ${res.status} ${text}`);
     if (onCount) {
@@ -370,14 +390,7 @@ function machineIds(names: Names, name: string): string[] {
   return ids;
 }
 
-/**
- * The commands that need a machine's keys, so they are tools of sf mcp and
- * not operations here (cli/test/commands.test.ts checks the list against it).
- */
-export const ON_A_MACHINE = [
-  'accounts', 'accounts_add', 'accounts_login', 'accounts_rename', 'accounts_rm', 'new', 'send', 'replies', 'unsend', 'inbox', 'approve', 'deny', 'stop', 'rm', 'restore', 'trash', 'upgrade',
-  'skills_save', 'skills_rm', 'skills_restore',
-];
+/** The commands that need a machine's keys, so they are not operations here (tools.ts). */
 const needsMachine = (name: string) => `${name} needs a machine's keys, which a token doesn't have: run sf ${name.replace('_', ' ')} on a machine signed in to sf, or use the ${name} tool of its MCP server (sf mcp).`;
 
 export const OPS: Record<string, Op> = {
@@ -903,6 +916,75 @@ async function telemetry(c: Caller, req: Request): Promise<Response> {
   return answer({});
 }
 
+// ---- What an app asks of the machine that let it in ----
+
+/** An app's row in sf_browsers, and its key there. */
+interface App { id: string; key: Uint8Array<ArrayBuffer> }
+
+const utf8 = new TextEncoder();
+const b64 = (b: Uint8Array) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join(''));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
+
+/** AES-256-GCM as sf's machines do it (seal and open in cli/src/sync/crypto.ts): iv, ciphertext, tag. */
+async function seal(raw: Uint8Array<ArrayBuffer>, plain: Uint8Array<ArrayBuffer>, aad: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const body = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(aad) }, key, plain));
+  return b64(Uint8Array.from([...iv, ...body]));
+}
+
+async function open(raw: Uint8Array<ArrayBuffer>, sealed: string, aad: string): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const all = unb64(sealed);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.subarray(0, 12), additionalData: utf8.encode(aad) }, key, all.subarray(12)));
+}
+
+/** What locks an app's key on its token's row: made from the token, which only the app has. A token is 32 random bytes, so no slow function. */
+async function tokenLock(token: string): Promise<Uint8Array<ArrayBuffer>> {
+  const base = await crypto.subtle.importKey('raw', utf8.encode(token), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: utf8.encode('sf-app-key-v1') }, base, 256));
+}
+
+/** How long the machine has: a second or two if it listens, a minute if it only looks once a minute. */
+const WAIT_MS = 75_000;
+/** How long it may still start on it: EXPIRY_MS in cli/src/remote/protocol.ts. */
+const TOOL_TTL_MS = 60_000;
+const AGAIN = 'the user disconnects this app in the web app (Settings) and connects it again, with a new code from sf machines add --app.';
+
+/** The machine that let this app in. It alone acts for the app. */
+async function appMachine(c: Caller, app: App): Promise<{ id: string; name: string; last_seen: string }> {
+  // Its row is out of sight once it was removed, or its machine revoked.
+  const [row] = await c.get('sf_browsers', `select=machine_id&id=eq.${app.id}`);
+  const [m] = row ? await c.get('sf_machines', `select=id,name,last_seen&id=eq.${row.machine_id}&revoked_at=is.null`) : [];
+  if (!m) throw new Refused(`The machine that let this app in is gone, so it can only read now. To change that, ${AGAIN}`);
+  return m;
+}
+
+/** Has the app's machine run one of APP_TOOLS, and waits for what it printed. */
+async function onMachine(c: Caller, app: App, name: string, input: Json): Promise<unknown> {
+  const m = await appMachine(c, app);
+  if (Date.now() - Date.parse(m.last_seen) > ONLINE_MS) throw new Refused(`${m.name} is off or asleep (last seen ${m.last_seen}), and it is the machine that acts for this app. Nothing was done. Wake it and try again.`);
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const env = { command: { kind: 'tool', name, input }, issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + TOOL_TTL_MS).toISOString() };
+  const body = await seal(app.key, utf8.encode(JSON.stringify(env)), `sf-bcmd-v1:${id}:${app.id}:${m.id}`);
+  await c.insert('sf_commands', { id, target_machine: m.id, sender_browser: app.id, body, sig: '' });
+  for (const until = now + (c.env.waitMs ?? WAIT_MS); Date.now() < until; ) {
+    await new Promise((ok) => setTimeout(ok, Date.now() - now < 10_000 ? 500 : 2000));
+    // One failed look is no answer: the command is on its way, and saying it failed would have it sent twice.
+    const [row] = await c.get('sf_commands', `select=status,result&id=eq.${id}`).catch(() => [{ status: 'queued' }]);
+    if (!row) break;
+    if (row.status === 'queued') continue;
+    const said = await open(app.key, row.result ?? '', `sf-bresult-v1:${id}:${m.id}:${row.status}`).then((b) => new TextDecoder().decode(b), () => undefined);
+    if (said === undefined) throw new Error(`${m.name} answered in a way that can't be read. Run sf upgrade there.`);
+    if (row.status !== 'done') throw new Refused(said);
+    return JSON.parse(said);
+  }
+  // It must not start on it for nobody.
+  await c.remove('sf_commands', `id=eq.${id}&status=eq.queued`);
+  throw new Error(`${m.name} didn't answer in time. If it had begun, it may still have done it: look (inbox, replies) before you try again.`);
+}
+
 // ---- Door 1: MCP (JSON-RPC over POST, one JSON answer per request, no stream) ----
 
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -911,6 +993,11 @@ const INSTRUCTIONS =
   "Session Foundry (sf): the user's Claude Code and Codex sessions on all their machines. Each tool is the sf command of the same name and takes the same inputs. Find a session with ls or search, see where it stands with status, read it with show.";
 
 const SAVING = 'When the user asks to save or keep this chat in sf, call save with every message of it, and keep the id it returns: later messages of the same chat go in with that id.';
+
+const ACTING =
+  `${RUNNING} One of the user's machines acts for this app, so that one must be on. ` +
+  'send, new, approve, deny and stop return once the command is on its way to the session; replies has what came of it, a few seconds later at the earliest. ' +
+  'on takes a machine\'s name, as machines gives it.';
 
 /** How much of the skill list goes into the manager's instructions; skills has the rest. */
 const INDEX_SKILLS = 100;
@@ -962,18 +1049,33 @@ async function mcp(c: Caller, msg: Json, manager = false, app = false): Promise<
         protocolVersion: PROTOCOLS.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : PROTOCOLS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'session-foundry', version: '1' },
-        instructions: [INSTRUCTIONS, ...(app ? [SAVING] : []), ...(manager ? [await skillIndex(c)] : [])].join('\n\n'),
+        instructions: [INSTRUCTIONS, ...(app ? [SAVING] : []), ...(c.app ? [ACTING] : []), ...(manager ? [await skillIndex(c)] : [])].join('\n\n'),
       });
     case 'ping':
       return reply({});
     case 'tools/list':
-      return reply({ tools: ops.map(([name, op]) => ({ name, description: op.description, inputSchema: schema(op), annotations: op.writes ? { readOnlyHint: false, destructiveHint: false } : { readOnlyHint: true } })) });
+      return reply({
+        tools: [
+          ...ops.map(([name, op]) => ({ name, description: op.description, inputSchema: schema(op), annotations: op.writes ? { readOnlyHint: false, destructiveHint: false } : { readOnlyHint: true } })),
+          ...(c.app ? Object.entries(APP_TOOLS) : []).map(([name, t]) => ({
+            name,
+            description: t.description,
+            inputSchema: { type: 'object', properties: t.input, required: t.required ?? [] },
+            // What isn't read-only can end in a command on the user's machine, so the app should ask first.
+            annotations: { readOnlyHint: Boolean(t.readOnly), destructiveHint: !t.readOnly },
+          })),
+        ],
+      });
     case 'tools/call': {
       const op = ops.find(([name]) => name === msg.params?.name)?.[1];
-      if (!op) return fail(-32602, ON_A_MACHINE.includes(msg.params?.name) ? needsMachine(msg.params.name) : `Unknown tool: ${named(msg.params?.name)}`);
+      const isIn = (tools: Json) => typeof msg.params?.name === 'string' && Object.hasOwn(tools, msg.params.name);
+      const acts = isIn(APP_TOOLS) ? c.app : undefined;
+      if (!op && !acts) return fail(-32602, isIn(TOOLS) ? needsMachine(msg.params.name) : `Unknown tool: ${named(msg.params?.name)}`);
       try {
-        const out = await op.run(c, args(op, msg.params.arguments ?? {}));
-        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], structuredContent: out });
+        const given = msg.params.arguments ?? {};
+        const out: any = acts ? await onMachine(c, acts, msg.params.name, given) : await op!.run(c, args(op!, given));
+        // MCP takes only an object as structured content; a list goes as text.
+        return reply({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }], ...(out && typeof out === 'object' && !Array.isArray(out) && { structuredContent: out }) });
       } catch (err) {
         // A tool's failure goes back to the agent as a result it can read and act on.
         return reply({ content: [{ type: 'text', text: (err as Error).message }], isError: true });
@@ -991,6 +1093,8 @@ interface Who {
   email?: string;
   /** The Authorization header that reads as them. */
   auth: string;
+  /** With the token of an app that a machine let in. */
+  app?: App;
 }
 
 const TOKEN_PREFIX = 'sft_';
@@ -1024,17 +1128,18 @@ const TOKEN_IDLE_MS = 90 * 86_400_000;
 async function fromToken(env: Env, token: string): Promise<Who | undefined> {
   if (!env.serviceKey) return undefined;
   const service = { key: env.serviceKey };
-  const rows = await auth(env, `/rest/v1/sf_tokens?select=id,owner_id,refresh_token,access_token,expires_at,created_at,last_used_at&token_hash=eq.${sha256(token)}`, service);
+  const rows = await auth(env, `/rest/v1/sf_tokens?select=id,owner_id,refresh_token,access_token,expires_at,created_at,last_used_at,app,app_key&token_hash=eq.${sha256(token)}`, service);
   const row = rows?.[0];
   if (!row) return undefined;
   // A token nobody used for 90 days stops working; sf tokens create makes a new one.
   if (Date.now() - Date.parse(row.last_used_at ?? row.created_at ?? new Date().toISOString()) > TOKEN_IDLE_MS) return undefined;
+  const app = row.app ? { id: row.app, key: await open(await tokenLock(token), row.app_key, `sf-app-key:${row.app}`) } : undefined;
   if (row.access_token && Date.parse(row.expires_at) - Date.now() > 60_000) {
     // sf tokens shows when each was last used, to the minute; a write per request would be more than that needs.
     if (!row.last_used_at || Date.now() - Date.parse(row.last_used_at) > 60_000) {
       await auth(env, `/rest/v1/sf_tokens?id=eq.${row.id}`, { ...service, method: 'PATCH', body: { last_used_at: new Date().toISOString() } });
     }
-    return { id: row.owner_id, auth: `Bearer ${row.access_token}` };
+    return { id: row.owner_id, auth: `Bearer ${row.access_token}`, app };
   }
   // Auth answers 400 once the token's sign-in was ended, as sf machines revoke ends every one, and never
   // takes that refresh token again: the row goes, so sf tokens lists no token that can't work. Any other
@@ -1045,7 +1150,7 @@ async function fromToken(env: Env, token: string): Promise<Who | undefined> {
   });
   if (!s?.access_token) return undefined;
   await auth(env, `/rest/v1/sf_tokens?id=eq.${row.id}`, { ...service, method: 'PATCH', body: keep(s, { last_used_at: new Date().toISOString() }) });
-  return { id: row.owner_id, auth: `Bearer ${s.access_token}` };
+  return { id: row.owner_id, auth: `Bearer ${s.access_token}`, app };
 }
 
 const keep = (s: Json, extra: Json = {}) => ({
@@ -1126,12 +1231,20 @@ const MAX_TOKENS = 50;
  * A new long-lived token: a session of its own for the caller, made as sf-pair
  * makes one (an Auth admin magic link, spent here, no email sent). Only its
  * hash is kept; the token is shown this once. With a scope, everything it
- * reads is narrowed to it (sf_token_scope in the schema).
+ * reads is narrowed to it (sf_token_scope in the schema). With `letIn`, the id
+ * and key of an app that one of the caller's machines let in, it can also act.
  */
-async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown): Promise<Json> {
+async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown, letIn?: Json): Promise<Json> {
   if (!env.serviceKey) throw new Error('This function has no service role key.');
   if (typeof name !== 'string' || !/^[\w .@-]{1,60}$/.test(name)) throw new Refused('Give the token a name (letters, digits, spaces, . @ - _).');
   const narrowed = await tokenScope(env, who, scope);
+  let app: App | undefined;
+  if (letIn != null) {
+    if (!/^[0-9a-f-]{36}$/.test(String(letIn.id)) || !/^[A-Za-z0-9+/]{43}=$/.test(String(letIn.key))) throw new Refused('That is not an app a machine let in.');
+    app = { id: letIn.id, key: unb64(letIn.key) };
+    // The row is the caller's own, or it isn't seen.
+    if (!(await auth(env, `/rest/v1/sf_browsers?select=id&id=eq.${app.id}`, { authz: who.auth })).length) throw new Refused('That app was not let in, or was removed since.');
+  }
   if (!who.email) throw new Refused('Your account has no email to make a session with.');
   // Each token is a session in Supabase Auth and a row here, so a person has only so many.
   const has = await auth(env, `/rest/v1/sf_tokens?select=id&limit=${MAX_TOKENS}`, { authz: who.auth });
@@ -1144,7 +1257,8 @@ async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown): Pr
   const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
   const session_id = sessionOf(s.access_token);
   if (narrowed && !session_id) throw new Error('the new session has no id to scope it by');
-  await auth(env, '/rest/v1/sf_tokens', { ...service, body: { owner_id: who.id, name, token_hash: sha256(token), ...keep(s), session_id, scope: narrowed } });
+  const acts = app && { app: app.id, app_key: await seal(await tokenLock(token), app.key, `sf-app-key:${app.id}`) };
+  await auth(env, '/rest/v1/sf_tokens', { ...service, body: { owner_id: who.id, name, token_hash: sha256(token), ...keep(s), session_id, scope: narrowed, ...acts } });
   return { name, token, ...(narrowed && { scope: narrowed }) };
 }
 
@@ -1167,7 +1281,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   // Supabase hands the function /sf-api/...; the rest of the path picks the door.
   const route = url.pathname.split('/').filter(Boolean).slice(1).join('/');
   if (!route && req.method === 'GET') {
-    return answer({ operations: Object.entries(OPS).filter(([, op]) => !op.rest).map(([name, op]) => ({ name, description: op.description, input: schema(op) })), on_a_machine: ON_A_MACHINE });
+    return answer({ operations: Object.entries(OPS).filter(([, op]) => !op.rest).map(([name, op]) => ({ name, description: op.description, input: schema(op) })), on_a_machine: Object.keys(TOOLS) });
   }
   const door = route === 'mcp' || route === 'mcp/manager';
   if (door && req.method !== 'POST') return answer({ error: 'MCP here is POST only (no event stream).' }, 405);
@@ -1189,16 +1303,16 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     if (route === 'tokens') {
       if (given.startsWith(TOKEN_PREFIX) || req.method !== 'POST') return answer({ error: 'Make tokens with sf tokens create, on a machine signed in to sf.' }, 403);
       const body = await req.json().catch(() => ({}));
-      return answer(await makeToken(env, who, body?.name, body?.scope));
+      return answer(await makeToken(env, who, body?.name, body?.scope, body?.app));
     }
-    const c = new Caller(env, who.auth, who.id);
+    const c = new Caller(env, who.auth, who.id, who.app);
     if (door) {
       const out = await mcp(c, await req.json().catch(() => null), route === 'mcp/manager', given.startsWith(TOKEN_PREFIX));
       return out ? answer(out) : new Response(null, { status: 202 });
     }
     if (route === 'telemetry') return await telemetry(c, req);
     const op = Object.hasOwn(OPS, route) ? OPS[route] : undefined;
-    if (!op && ON_A_MACHINE.includes(route)) return answer({ error: needsMachine(route) }, 400);
+    if (!op && Object.hasOwn(TOOLS, route)) return answer({ error: needsMachine(route) }, 400);
     if (!op) return answer({ error: `No operation "${route}". GET /functions/v1/sf-api lists them.` }, 404);
     const input = req.method === 'POST' ? await req.json().catch(() => ({})) : Object.fromEntries(url.searchParams);
     return answer(await op.run(c, args(op, input ?? {})));

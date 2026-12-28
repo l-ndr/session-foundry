@@ -15,7 +15,7 @@ Object.assign(process.env, { SF_STATE_DIR: path.join(tmp, 'state'), SF_HOME_OVER
 delete process.env.SF_SUPABASE_URL;
 delete process.env.SF_SUPABASE_ANON_KEY;
 
-const { browserName, createBrowserPairing, openBrowserCommand } = await import('../../cli/src/remote/browser.js');
+const { letInBy, createBrowserPairing, openBrowserCommand } = await import('../../cli/src/remote/browser.js');
 const { ensureDeviceKey, newDeviceKey, trustedMachines } = await import('../../cli/src/remote/device.js');
 const { SeenIds } = await import('../../cli/src/remote/protocol.js');
 const { connect } = await import('../../cli/src/sync/connect.js');
@@ -81,7 +81,7 @@ test('a browser is let in with what sf and the page each make of a code, and the
 
   // The machine finds the browser, with the signature that it left for it, and opens what the browser sent.
   const trusted = await trustedMachines(conn.sb, conn.keys);
-  assert.equal(await browserName(conn.sb, trusted, me.id), 'Safari on Mac');
+  assert.deepEqual(await letInBy(conn.sb, trusted, me.id), { name: 'Safari on Mac' });
   const [row] = await conn.sb.select('sf_commands', `select=*&id=eq.${await send(me, 'hello')}`);
   assert.equal((openBrowserCommand(conn.keys, MACHINE, row, new SeenIds()).command as { text?: string }).text, 'hello');
 });
@@ -91,7 +91,7 @@ test('a removed browser is gone for the page, the machine and the database, and 
   const trusted = await trustedMachines(conn.sb, conn.keys);
   await conn.sb.rpc('app_browser_remove', { p_id: me.id });
   assert.deepEqual(await conn.sb.select('sf_browsers', `select=id&id=eq.${me.id}`), [], 'the page reads no row, and drops its key');
-  await assert.rejects(browserName(conn.sb, trusted, me.id), /that browser was removed/);
+  await assert.rejects(letInBy(conn.sb, trusted, me.id), /that browser was removed/);
   await assert.rejects(send(me, 'again'), /row-level security/);
   // The sign-in alone can neither delete the row nor take the mark off it, and is told so.
   await assert.rejects(conn.sb.remove('sf_browsers', `id=eq.${me.id}`), /permission denied/);
@@ -102,16 +102,16 @@ test('a removed browser is gone for the page, the machine and the database, and 
 
 test('a browser goes when the machine that let it in gets another device key', async () => {
   const me = (await claim((await createBrowserPairing(conn)).code, 'Chrome on Linux'))!;
-  assert.equal(await browserName(conn.sb, await trustedMachines(conn.sb, conn.keys), me.id), 'Chrome on Linux');
+  assert.deepEqual(await letInBy(conn.sb, await trustedMachines(conn.sb, conn.keys), me.id), { name: 'Chrome on Linux' });
   // sf logout and sf login there.
   newDeviceKey();
   await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
   assert.equal(await removed(me.id), true);
-  await assert.rejects(browserName(conn.sb, await trustedMachines(conn.sb, conn.keys), me.id), /that browser was removed/);
+  await assert.rejects(letInBy(conn.sb, await trustedMachines(conn.sb, conn.keys), me.id), /that browser was removed/);
   // The machine lets a browser in again, under its new key.
   const next = (await claim((await createBrowserPairing(conn)).code))!;
   assert.notEqual(next.id, me.id);
-  assert.equal(await browserName(conn.sb, await trustedMachines(conn.sb, conn.keys), next.id), 'Safari on Mac');
+  assert.deepEqual(await letInBy(conn.sb, await trustedMachines(conn.sb, conn.keys), next.id), { name: 'Safari on Mac' });
 });
 
 test('a machine\'s code, as sf makes it, is spent once and opens the content key', async () => {

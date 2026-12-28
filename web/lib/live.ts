@@ -7,7 +7,7 @@
 
 import { createBrowserClient } from '@supabase/ssr';
 import { allRows } from './pages.ts';
-import { cleanCode, codeSecrets, newScreen, openAsk, openEvent, openResult, Pipe, sealCommand, unwrapKey, type Me, type Target } from './wire.ts';
+import { appKey, cleanCode, codeSecrets, newScreen, openAsk, openEvent, openResult, Pipe, sealCommand, unwrapKey, type Me, type Target } from './wire.ts';
 
 // When the page renews the sign-in itself, its cookie stays one that only goes over https, where the page does (lib/supabase.ts).
 const db = () => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { cookieOptions: { secure: location.protocol === 'https:' } });
@@ -52,18 +52,30 @@ function browserName(): string {
   return on ? `${app} on ${on}` : app;
 }
 
-/** Spends the code from sf machines add --browser. */
-export async function letIn(typed: string): Promise<Me> {
+/** Spends a code from sf machines add: the id it lets in, and that one's key, still wrapped. */
+async function claim(typed: string, name: string, app = false) {
   const code = cleanCode(typed);
   if (!code) throw new Error('A code looks like XXXX-XXXX-XXXX.');
-  const { id, auth, wrap } = await codeSecrets(code);
-  const { data, error } = await db().rpc('app_browser_claim', { p_id: id, p_auth: auth, p_name: browserName() });
+  const { id, auth, wrap } = await codeSecrets(code, app);
+  const { data, error } = await db().rpc('app_browser_claim', { p_id: id, p_auth: auth, p_name: name });
   if (error) throw new Error(error.message);
   if (!data?.length) throw new Error('That code is wrong, used or more than 10 minutes old. Run the command again for a new one.');
-  const me: Me = { id: data[0].id, key: await unwrapKey(wrap, data[0].wrapped_key, data[0].id) };
+  return { wrap, id: data[0].id as string, wrapped: data[0].wrapped_key as string };
+}
+
+/** Lets this browser in, with the code from sf machines add --browser. */
+export async function letIn(typed: string): Promise<Me> {
+  const { wrap, id, wrapped } = await claim(typed, browserName());
+  const me: Me = { id, key: await unwrapKey(wrap, wrapped, id) };
   const who = await user();
   await store('readwrite', (s) => s.put(me, who));
   return me;
+}
+
+/** Lets an app in, with the code from sf machines add --app: what sf-api needs to make its token (sessionfoundry.ai's page that connects one). */
+export async function letInApp(typed: string, name: string): Promise<{ id: string; key: string }> {
+  const { wrap, id, wrapped } = await claim(typed, name, true);
+  return { id, key: await appKey(wrap, wrapped, id) };
 }
 
 /** Where a session runs and how its machine names it. */

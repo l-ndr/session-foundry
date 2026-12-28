@@ -29,7 +29,7 @@ export default kept(async function Settings({ searchParams }: { searchParams: Pr
       <PlanSettings {...asked} />
 
       <Group name="Access" id="access">
-        {browsers.map((b) => (
+        {browsers.filter((b) => !tokens.some((t) => t.app === b.id)).map((b) => (
           <Row key={b.id} name={b.name} text={`Browser that can write to your sessions and attach, added ${ago(b.created_at)}`}>
             <form action={dropBrowser}><input type="hidden" name="id" value={b.id} /><button className="button sm" aria-label={`Remove ${b.name}`}>Remove</button></form>
           </Row>
@@ -37,8 +37,10 @@ export default kept(async function Settings({ searchParams }: { searchParams: Pr
         {tokens.map((t) => {
           const app = t.name.startsWith('app ');
           const name = app ? t.name.slice(4) : t.name;
+          // Its machine's word for it ends when that machine is revoked.
+          const acts = browsers.some((b) => b.id === t.app);
           return (
-            <Row key={t.id} name={name} text={`${app ? 'Connected app' : 'Token'}, added ${ago(t.created_at)}, ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'not used yet'}`}>
+            <Row key={t.id} name={name} text={`${app ? 'Connected app' : 'Token'}${acts ? ' that can run your sessions' : ''}, added ${ago(t.created_at)}, ${t.last_used_at ? `used ${ago(t.last_used_at)}` : 'not used yet'}`}>
               <form action={dropToken}><input type="hidden" name="id" value={t.id} /><button className="button sm" aria-label={`${app ? 'Disconnect' : 'Revoke'} ${name}`}>{app ? 'Disconnect' : 'Revoke'}</button></form>
             </Row>
           );

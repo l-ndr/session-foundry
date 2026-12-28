@@ -97,7 +97,12 @@ export type Command =
    * browser's to send (not in TEAM_KINDS or BROWSER_KINDS), and like every
    * kind but MANAGE it needs sf remote on there.
    */
-  | { kind: 'team'; team?: TeamConsent };
+  | { kind: 'team'; team?: TeamConsent }
+  /**
+   * An app the user connected asks the machine that let it in for one of APP_TOOLS: that machine runs
+   * the command itself and answers with what it printed. Only an app sends it (openBrowserCommand).
+   */
+  | { kind: 'tool'; name: string; input: Record<string, unknown> };
 
 /**
  * Looking after the machine itself: taken from your own machines (trusted,
@@ -174,6 +179,8 @@ export const EXPIRY_MS = {
   upgrade: 24 * 3600_000,
   // No longer than the others: SeenIds forgets a command an hour after the longest of them.
   team: 24 * 3600_000,
+  // The app's request waits for it (WAIT_MS in sf-api).
+  tool: 60_000,
 } as const;
 /** Tolerated clock difference between machines. */
 const SKEW_MS = 5 * 60_000;

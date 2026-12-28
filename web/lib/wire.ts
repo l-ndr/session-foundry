@@ -31,7 +31,7 @@ const open = async (key: CryptoKey, sealed: Bytes, aad: string): Promise<Bytes> 
 
 // ---- Letting this browser in ----
 
-/** The code from sf machines add --browser as XXXXXXXXXXXX, however it was typed; undefined if it can't be one. */
+/** The code from sf machines add --browser (or --app) as XXXXXXXXXXXX, however it was typed; undefined if it can't be one. */
 export function cleanCode(code: string): string | undefined {
   const c = code.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
   return /^[0-9A-HJKMNP-TV-Z]{12}$/.test(c) ? c : undefined;
@@ -41,10 +41,11 @@ export function cleanCode(code: string): string | undefined {
  * What the code turns into: the name of its row, proof of the code for the database, and the key to what the
  * machine left there. All three are cut from what PBKDF2 makes of the whole code, so no part of the code is sent
  * (as browserPairingSecrets does in cli/src/sync/crypto.ts, where codeParts says why HKDF comes between).
+ * `app`: the code is from sf machines add --app, for an app being connected.
  */
-export async function codeSecrets(c: string): Promise<{ id: string; auth: string; wrap: CryptoKey }> {
+export async function codeSecrets(c: string, app = false): Promise<{ id: string; auth: string; wrap: CryptoKey }> {
   const base = await crypto.subtle.importKey('raw', text.encode(c), 'PBKDF2', false, ['deriveBits']);
-  const slow = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: text.encode('sf-pair-browser-v2'), iterations: 600_000 }, base, 256);
+  const slow = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: text.encode(app ? 'sf-pair-app-v1' : 'sf-pair-browser-v2'), iterations: 600_000 }, base, 256);
   const parts = await crypto.subtle.importKey('raw', slow, 'HKDF', false, ['deriveBits']);
   const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: text.encode('sf-pair-parts') }, parts, 640));
   const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -53,6 +54,9 @@ export async function codeSecrets(c: string): Promise<{ id: string; auth: string
 
 /** This browser's own key, out of what the machine left for it. */
 export const unwrapKey = async (wrap: CryptoKey, wrapped: string, browser: string) => aes(await open(wrap, unb64(wrapped), `sf-browser-key:${browser}`));
+
+/** The same for an app's, as text: it goes to sf-api, which keeps it locked with the app's token. */
+export const appKey = async (wrap: CryptoKey, wrapped: string, app: string) => b64(await open(wrap, unb64(wrapped), `sf-browser-key:${app}`));
 
 // ---- Commands ----
 

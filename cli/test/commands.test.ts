@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { ON_A_MACHINE, OPS } from '../../setup/supabase/functions/sf-api/index.js';
+import { OPS } from '../../setup/supabase/functions/sf-api/index.js';
 import { onScreen } from '../src/cli/common.js';
-import { commandLine, localTools, runCommand, TOOLS } from '../src/mcp.js';
+import { TOOLS } from '../../setup/supabase/functions/sf-api/tools.js';
+import { commandLine, localTools, runCommand } from '../src/mcp.js';
 import { cliFile, shellQuote } from '../src/util.js';
 
 // One command, one endpoint: an API operation or MCP tool is a command of sf,
@@ -78,7 +79,6 @@ test('every API operation and MCP tool is a command, with its arguments and flag
 });
 
 test('the API names the commands that need a machine, and sf mcp has each of them', () => {
-  assert.deepEqual(ON_A_MACHINE, Object.keys(TOOLS));
   // sf mcp --local has one machine, so no tool or input is about another, and new starts there.
   const here = localTools('mini');
   assert.deepEqual(Object.keys(TOOLS).filter((t) => !here[t]), ['accounts', 'accounts_add', 'accounts_login', 'accounts_rename', 'accounts_rm', 'upgrade']);

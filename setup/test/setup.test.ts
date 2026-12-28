@@ -101,7 +101,7 @@ test('a new project: the database, each function, the version last, then the com
     const files = form.getAll('file') as File[];
     assert.equal(await files[0].text(), functionSource(slug));
     // sf-api takes its redactor along.
-    assert.deepEqual(files.map((f) => f.name), slug === 'sf-api' ? ['index.ts', 'redact.wasm.js'] : ['index.ts']);
+    assert.deepEqual(files.map((f) => f.name), slug === 'sf-api' ? ['index.ts', 'tools.ts', 'redact.wasm.js'] : ['index.ts']);
   }
   assert.ok(calls[5].body.query.includes(`select '${SETUP_VERSION}'`));
   assert.match(said, /sf login --url https:\/\/abcref\.supabase\.co --anon-key sb_publishable_fake --email Dev@Example\.com/);
@@ -277,12 +277,12 @@ test("the access token comes from the environment, sf's credential store, or the
   assert.equal(await accessToken(false), kept);
 });
 
-test('the parts meet only in Supabase: sf uses nothing of sf-setup, and both it and the web app work with the setup in this repository', () => {
+test('the parts meet only in Supabase: sf uses nothing of sf-setup but the list of its own tools, and both it and the web app work with the setup in this repository', () => {
   const web = /NEEDS_SETUP = (\d+)/.exec(readFileSync(path.join(PACKAGE_ROOT, 'web', 'lib', 'setup.ts'), 'utf8'))!;
   assert.ok(NEEDS_SETUP <= SETUP_VERSION && Number(web[1]) <= SETUP_VERSION);
   const src = path.join(PACKAGE_ROOT, 'cli', 'src');
   for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.ts'))) {
-    assert.doesNotMatch(readFileSync(path.join(src, f), 'utf8'), /(from|import\()\s*'[^']*\/setup\/(src|supabase)\//, f);
+    assert.doesNotMatch(readFileSync(path.join(src, f), 'utf8'), /(from|import\()\s*'[^']*\/setup\/(src|supabase)\/(?!functions\/sf-api\/tools\.js')/, f);
   }
 });
 

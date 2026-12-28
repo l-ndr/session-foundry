@@ -27,7 +27,7 @@ import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
  * three, though sf and the app would work without it: only then is anyone told to
  * run sf-setup.
  */
-export const SETUP_VERSION = 18;
+export const SETUP_VERSION = 19;
 
 /** The Edge Functions sf deploys. Each checks callers themselves, so Supabase's JWT check is off. */
 export const FUNCTIONS = ['sf-embed', 'sf-pair', 'sf-api'] as const;
@@ -165,6 +165,7 @@ function functionForm(slug: string): FormData {
   form.append('metadata', JSON.stringify({ name: slug, entrypoint_path: 'index.ts', verify_jwt: false }));
   form.append('file', new Blob([functionSource(slug)], { type: 'application/typescript' }), 'index.ts');
   if (slug === 'sf-api') {
+    form.append('file', new Blob([supabaseFile('functions', slug, 'tools.ts')], { type: 'application/typescript' }), 'tools.ts');
     const name = 'redact.wasm.js';
     try {
       const text = supabaseFile('functions', slug, name);

@@ -145,6 +145,6 @@ export const demoScreen = (s: Session) => [
 ].join('\r\n');
 
 export const DEMO_TOKENS = [
-  { id: 'demo-1', name: 'ci-reader', created_at: ago(60 * 24 * 9), last_used_at: ago(60 * 3), scope: null },
-  { id: 'demo-2', name: 'app Claude', created_at: ago(60 * 24 * 2), last_used_at: ago(15), scope: null },
+  { id: 'demo-1', name: 'ci-reader', created_at: ago(60 * 24 * 9), last_used_at: ago(60 * 3), scope: null, app: null },
+  { id: 'demo-2', name: 'app Claude', created_at: ago(60 * 24 * 2), last_used_at: ago(15), scope: null, app: null },
 ];

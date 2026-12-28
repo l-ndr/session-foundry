@@ -460,10 +460,16 @@ async function main(argv: string[]) {
     }
 
     case 'machines': {
-      if (rest[0] === 'add' && v.browser) {
+      if (rest[0] === 'add' && (v.browser || v.app)) {
         const conn = requireConnection();
-        const { code, expiresAt } = await (await import('./remote/browser.js')).createBrowserPairing(conn);
+        if (v.app && !(await import('./remote/policy.js')).loadPolicy().enabled) die('This machine would act for the app, so it has to take remote commands first. Run sf remote on.');
+        const { code, expiresAt } = await (await import('./remote/browser.js')).createBrowserPairing(conn, v.app);
         const until = new Date(expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        if (v.app) {
+          process.stdout.write(`Code for the app: ${bold(code)}\n`);
+          process.stdout.write(dim(`Type it yourself on the page that connects the app. It works once, until ${until}. The app can then start, message, approve, stop and trash your sessions on every machine with sf remote on. This machine acts for it, so keep it on. Disconnect the app in the web app, in Settings.\n`));
+          return;
+        }
         process.stdout.write(`Code for the browser: ${bold(code)}\n`);
         process.stdout.write(dim(`Type it yourself on the web app's page that asks for it. It works once, until ${until}. That browser can then open your sessions and type in them, on every machine with sf remote on.\n`));
         return;

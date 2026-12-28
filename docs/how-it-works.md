@@ -320,7 +320,8 @@ it. The last locks the key your machines share, so that only the new machine can
 open it. A code works once, for 10 minutes, and one with a single character wrong finds nothing. A browser's
 code (`sf machines add --browser`) works the same way, but brings that browser a key
 of its own, never the one your machines share, and the signature of the machine that made the
-code. Your machines check that signature before they take anything from the browser.
+code. Your machines check that signature before they take anything from the browser. So does an app's
+(`sf machines add --app`), for the one machine that made it: that machine runs what the app asks for.
 
 The web app makes codes too, on its **Add a machine** page, for whoever is signed in there. Such a
 code signs a machine in, but brings no key, because the web app never has it: the new

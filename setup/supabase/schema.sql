@@ -96,6 +96,8 @@ create index if not exists sf_machines_owner on public.sf_machines (owner_id);
 -- app_browser_claim adds one, on the word of the machine that made its code:
 -- that machine's signature over the browser's id, which the owner's machines check
 -- before they take anything from the browser (cli/src/remote/browser.ts).
+-- An app that a machine let in (`sf machines add --app`) is a row here too, with a
+-- signature and a key of its own kind; its token names it (sf_tokens.app).
 -- A row is never deleted. Removing a browser sets removed_at, for good, so its id
 -- can't be let in a second time, and its owner reads it no more (sf_read).
 create table if not exists public.sf_browsers (
@@ -862,13 +864,29 @@ create table if not exists public.sf_tokens (
   last_used_at timestamptz,
   -- sf tokens create --project/--action: the token's own Supabase session (its session_id claim) and what it may read.
   session_id uuid,
-  scope jsonb
+  scope jsonb,
+  -- For an app that a machine let in: its row in sf_browsers, and its key there, locked with the token.
+  app uuid references public.sf_browsers on delete cascade,
+  app_key text
 );
+alter table public.sf_tokens add column if not exists app uuid references public.sf_browsers on delete cascade, add column if not exists app_key text;
 alter table public.sf_tokens enable row level security;
 create policy sf_read on public.sf_tokens for select to authenticated using (owner_id = (select auth.uid()));
 create policy sf_revoke on public.sf_tokens for delete to authenticated using (owner_id = (select auth.uid()));
 revoke all on public.sf_tokens from anon, authenticated;
-grant select (id, name, created_at, last_used_at), delete on public.sf_tokens to authenticated;
+grant select (id, name, created_at, last_used_at, app), delete on public.sf_tokens to authenticated;
+
+-- An app goes with its token: once that is revoked, its machine takes nothing from it any more.
+create or replace function public.sf_token_gone() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.sf_browsers set removed_at = now() where id = old.app and removed_at is null;
+  return null;
+end $$;
+drop trigger if exists sf_token_gone on public.sf_tokens;
+create trigger sf_token_gone after delete on public.sf_tokens
+  for each row when (old.app is not null) execute function public.sf_token_gone();
+revoke execute on function public.sf_token_gone() from public, anon, authenticated;
 
 -- Calls to sf-api a person made in the current minute, counted only where the
 -- function has a limit (SF_CALLS_PER_MINUTE, for a project many people share).
@@ -2996,9 +3014,16 @@ $$;
 drop policy if exists sf_token_scope on public.sf_machines;
 create policy sf_token_scope on public.sf_machines as restrictive for select to authenticated
   using ((select public.sf_token_may('sf:ListMachines')));
--- No scope lets a token open sessions, so it sees no browsers, and sends as none.
+-- No scope lets a token open sessions, so it sees no browsers, and sends as none: only as the app it is
+-- for, if a machine let that in.
+create or replace function public.sf_token_app() returns uuid
+language sql stable security definer set search_path = '' as $$
+  select t.app from public.sf_tokens t
+  where t.session_id = nullif((select auth.jwt()) ->> 'session_id', '')::uuid and t.owner_id = (select auth.uid())
+$$;
 drop policy if exists sf_token_scope on public.sf_browsers;
-create policy sf_token_scope on public.sf_browsers as restrictive for all to authenticated using ((select public.sf_token_scope()) is null);
+create policy sf_token_scope on public.sf_browsers as restrictive for all to authenticated
+  using ((select public.sf_token_scope()) is null or id = (select public.sf_token_app()));
 drop policy if exists sf_token_scope on public.sf_skills;
 create policy sf_token_scope on public.sf_skills as restrictive for select to authenticated using ((select public.sf_token_may('sf:ReadSkill')));
 drop policy if exists sf_token_scope on public.sf_skill_versions;
@@ -3275,7 +3300,7 @@ begin
     execute format('revoke execute on function public.%s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['sf_condition_keys()', 'sf_condition_ops()', 'sf_cond(jsonb, jsonb)', 'sf_statement_cond(jsonb)', 'sf_expand(jsonb)',
-    'sf_my_rules(text)', 'sf_command_action(text)', 'sf_token_scope()', 'sf_token_sessions(text)', 'sf_token_may(text)', 'sf_save(text, jsonb, text, text, text, text)',
+    'sf_my_rules(text)', 'sf_command_action(text)', 'sf_token_scope()', 'sf_token_app()', 'sf_token_sessions(text)', 'sf_token_may(text)', 'sf_save(text, jsonb, text, text, text, text)',
     'sf_permission_policy(text, jsonb, uuid)', 'sf_permission_policy_rm(text, text, uuid)',
     'sf_permission_machine(text, text, uuid, boolean, boolean, boolean)', 'sf_permission_unused(text, integer)',
     'sf_team_command(uuid, uuid, uuid, text, text, text, text)', 'sf_command_sender(uuid)', 'sf_team_read(text, text)'] loop
@@ -3375,7 +3400,7 @@ begin
   end if;
 end $$;
 
--- Lets the browser asking in, with a code from one of the person's machines (sf machines add
+-- Lets the browser asking in (or the app being connected in it), with a code from one of the person's machines (sf machines add
 -- --browser): its id, and its key, wrapped so that only the code opens it. The machine's signature
 -- for it goes on its row. No row for a wrong, used or old code, or for a browser that was let in before.
 create or replace function public.app_browser_claim(p_id text, p_auth text, p_name text)

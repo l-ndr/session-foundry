@@ -16,7 +16,9 @@ import { bgList, bgStart, bgStop, bgSupported, closeOpen, whereIs } from './clau
 import { connectServer } from './codex-server.js';
 import type { Nudges } from './realtime.js';
 import { Pipe, serve } from './screen.js';
-import { browserName, openBrowserCommand, sealBrowserEvent, sealBrowserResult } from './browser.js';
+import { commandLine, runCommand } from '../mcp.js';
+import { APP_TOOLS } from '../../../setup/supabase/functions/sf-api/tools.js';
+import { letInBy, openBrowserCommand, sealBrowserEvent, sealBrowserResult } from './browser.js';
 import { TranscriptFollower } from './follow.js';
 import { loadSealKey, teamName, trustedMachines, type DeviceKey, type SealKey, type TrustedMachine } from './device.js';
 import { startHost, type Host, type HostState, type Pending } from './host.js';
@@ -150,7 +152,7 @@ function noAnswer(c: RunCommand & { kind: 'send' }): string {
   return `queued: the session waits on a question, and ${why}; it reads this as a message once the question is answered`;
 }
 
-type SessionCommand = Exclude<Command, { kind: 'start' | 'login' | 'login-code' | 'account' | 'accounts' | 'upgrade' | 'team' }>;
+type SessionCommand = Exclude<Command, { kind: 'start' | 'login' | 'login-code' | 'account' | 'accounts' | 'upgrade' | 'team' | 'tool' }>;
 /**
  * `typed`: when the message was written, if it may answer a question the session asks: only its
  * writer's own typing does (receive), and only what was written after the question was raised (run).
@@ -261,6 +263,9 @@ export class RemoteService {
   upgraded = false;
   /** Senders Supabase couldn't tell about yet: their commands wait for the next look, and this run for them. */
   private unchecked = new Set<string>();
+  /** What apps asked of this run (askedByApp), and how many of those commands are still at it. */
+  private asked = new Set<string>();
+  private asking = 0;
   private reattached = false;
   private attached = new Map<string, Attachment>();
   /** Open real screens, and the session each shows. */
@@ -292,6 +297,8 @@ export class RemoteService {
       report?: () => Promise<void>;
       /** Runs sf upgrade, which posts its outcome on `id`; resolves with its exit code (startUpgrade). */
       upgrade?: (id: string) => Promise<number>;
+      /** Runs an sf command an app asked for (default: runCommand). */
+      tool?: typeof runCommand;
       /** Joins a Realtime channel, for sf attach's real screen (screen.ts). */
       channel?: (name: string) => Promise<Nudges>;
       /** How often an open screen's sender is checked (default: SCREEN_CHECK_MS). */
@@ -321,7 +328,7 @@ export class RemoteService {
 
   /** True while anything is hosted or a sign-in waits, so the daemon stays and polls more often. */
   get busy() {
-    return this.hosted.size > 0 || this.attached.size > 0 || this.screens.size > 0 || this.logins.busy || this.upgrading !== undefined || this.unsent.size > 0 || this.unchecked.size > 0;
+    return this.hosted.size > 0 || this.attached.size > 0 || this.screens.size > 0 || this.logins.busy || this.upgrading !== undefined || this.unsent.size > 0 || this.unchecked.size > 0 || this.asking > 0;
   }
 
   /** True while someone watches a session here with sf attach, so the daemon looks more often. */
@@ -374,8 +381,8 @@ export class RemoteService {
     this.trustedAt = 0;
     const trusted = await this.trust();
     for (const row of rows) {
-      // Its answer waits to be sent (sendUnsent).
-      if (this.unsent.has(row.id)) continue;
+      // Its answer waits to be sent (sendUnsent), or its command is at work.
+      if (this.unsent.has(row.id) || this.asked.has(row.id)) continue;
       // Its earlier command waits, and they are run in order.
       const by = row.sender_browser ?? row.sender_machine;
       if (this.unchecked.has(by)) continue;
@@ -383,11 +390,11 @@ export class RemoteService {
       let message = 'ok';
       // A teammate's command: the database says who sent it and whether they still may.
       let sender: Sender | undefined;
-      let browser: string | undefined;
+      let browser: { name: string; app?: string } | undefined;
       let unknown: unknown;
       try {
         if (row.sender_owner) sender = await this.sb.rpc<Sender>('sf_command_sender', { command: row.id });
-        if (row.sender_browser) browser = await browserName(this.sb, trusted, row.sender_browser);
+        if (row.sender_browser) browser = await letInBy(this.sb, trusted, row.sender_browser);
       } catch (err) {
         if (!(err instanceof Rejected) && !refused(err)) {
           // Supabase didn't answer. That says nothing about the sender, so the command waits for the next round.
@@ -403,7 +410,9 @@ export class RemoteService {
           if (!sender.allowed) throw new Rejected(sender.why ?? 'not allowed');
         } else if (unknown) throw unknown;
         let env: CommandEnvelope;
-        if (browser) env = openBrowserCommand(this.keys, this.self, row, this.seen);
+        // One machine acts for an app: the one whose person let it in there.
+        if (browser?.app && browser.app !== this.self) throw new Rejected('another machine let that app in');
+        if (browser) env = openBrowserCommand(this.keys, this.self, row, this.seen, Boolean(browser.app));
         else if (sender) env = openTeamCommand(this.sealKey(), { id: sender.machine_id, publicKey: sender.device_key! }, this.self, row, this.seen);
         else env = openCommand(this.keys, trusted, this.self, row, this.seen);
         // A browser is not one of the machines, so it signs agents in only where remote control is on.
@@ -413,8 +422,13 @@ export class RemoteService {
         this.seen.add(row.id);
         // This goes into agents' prompts: one of your machines by the name it signed, a teammate's
         // by what a name may be made of.
-        const from = sender ? `${sender.email} (${teamName({ id: sender.machine_id, name: sender.machine })})` : browser ? `${browser}, in the web app` : trusted.get(row.sender_machine)!.name;
+        const from = sender ? `${sender.email} (${teamName({ id: sender.machine_id, name: sender.machine })})` : browser ? `${browser.name}, in the web app` : trusted.get(row.sender_machine)!.name;
         const c = env.command;
+        if (c.kind === 'tool') {
+          if (!browser?.app) throw new Rejected('only an app asks for that');
+          this.askedByApp(c, row, browser.name);
+          continue;
+        }
         // What a person typed themselves may answer a question; a teammate's, where the database says they may approve there.
         const typed = c.kind === 'send' && c.by === 'user' && (!sender || sender.answers === true) ? Date.parse(env.issuedAt) : undefined;
         // Whoever wrote it on a teammate's machine, it isn't this machine's person.
@@ -445,11 +459,36 @@ export class RemoteService {
         continue;
       }
       let sealed: Record<string, unknown>;
-      if (row.sender_browser) sealed = sealBrowserResult(this.keys, row, status, message);
+      if (row.sender_browser) sealed = sealBrowserResult(this.keys, row, status, message, Boolean(browser?.app));
       else if (sender?.seal_key) sealed = sealTeamResult(this.dk, row, { id: sender.machine_id, publicKey: sender.device_key ?? '', sealKey: sender.seal_key }, status, message);
       else sealed = sealResult(this.keys, this.dk, row, status, message);
       await this.answer(row, sealed);
     }
+  }
+
+  /**
+   * Runs the sf command an app asked for, as sf mcp here would, and answers with what it printed. Not
+   * waited for: the command may itself be for a session here, which this service has to take meanwhile.
+   */
+  private askedByApp(c: Extract<Command, { kind: 'tool' }>, row: CommandRow, app: string) {
+    this.asked.add(row.id);
+    this.asking++;
+    this.opts.log?.(`remote: ${app} (an app) asked for ${JSON.stringify(c.name)}`);
+    const run = async () => {
+      if (!Object.hasOwn(APP_TOOLS, c.name)) throw new Error(`An app can't ask for that here (sf upgrade, on this machine, if it is new).`);
+      const { argv, stdin } = commandLine(c.name, c.input ?? {}, APP_TOOLS);
+      // What it sends is redacted with your shell's secrets.
+      this.opts.beforeStart?.();
+      // Its own list of replies, and never taken for the person at a terminal (chatId).
+      const out = await (this.opts.tool ?? runCommand)(argv, stdin, { ...process.env, SF_CHAT: `app-${row.sender_browser}` });
+      return JSON.stringify(redact([out])[0]);
+    };
+    void run()
+      .then((out) => ['done', out], (err) => ['failed', redactText((err as Error).message)])
+      .catch(() => ['failed', REDACTION_FAILED])
+      .then(([status, said]) => this.answer(row, sealBrowserResult(this.keys, row, status, said, true)))
+      .catch((err) => this.opts.log?.(`remote: could not answer an app: ${(err as Error).message}`))
+      .finally(() => void this.asking--);
   }
 
   /**
@@ -672,7 +711,7 @@ export class RemoteService {
   /** Throws once the browser or machine that sent this may not any more. */
   private async stillAllowed(row: CommandRow) {
     const trusted = await trustedMachines(this.sb, this.keys);
-    if (row.sender_browser) await browserName(this.sb, trusted, row.sender_browser);
+    if (row.sender_browser) await letInBy(this.sb, trusted, row.sender_browser);
     else if (!trusted.has(row.sender_machine)) throw new Rejected('that machine was revoked');
   }
 
