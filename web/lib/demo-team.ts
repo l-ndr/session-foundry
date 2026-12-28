@@ -24,6 +24,9 @@ export const TEAM_SESSIONS: Session[] = !DEMO_TEAM ? [] : [
 /** Which of the person's own sample sessions the team's projects take in. */
 export const inProject = (folder: string | null) => (DEMO_TEAM ? ({ 'web-app': 'web', api: 'api' } as Record<string, string>)[folder?.split('/').pop() ?? ''] : undefined);
 
+/** A session of your own that you shared one by one. */
+export const SHARED = DEMO_TEAM ? 'd2r7f1a4' : undefined;
+
 const step = (text: string, state: 'done' | 'doing' | 'todo') => ({ text, state });
 export const TEAM_PROGRESS: Record<string, Progress> = {
   a4e1c7b2: { plan: [step('One page instead of three', 'done'), step('Address and card forms', 'done'), step('Show delivery cost as you type', 'doing'), step('Test on a phone', 'todo')] },
@@ -55,6 +58,7 @@ const ACME = {
     { name: 'build-server', owner: 'you@example.com', commands: true, start: false }, { name: 'ben-desk', owner: 'ben@example.com', commands: true, start: true },
   ],
   projects: [{ name: 'api', repos: ['api'], machines: [], sessions: 14 }, { name: 'web', repos: ['web-*'], machines: [], sessions: 31 }],
+  shared: [{ session: 'd2r7f1a4', title: 'Windows setup guide' }],
   grants: [
     { who: 'user:you@example.com', role: 'Owner', on: 'team' }, { who: 'user:alice@example.com', role: 'Admin', on: 'team' }, { who: 'user:ben@example.com', role: 'Member', on: 'team' },
     { who: 'user:carol@example.com', role: 'Member', on: 'project:api', until: later(7) }, { who: 'user:carol@example.com', role: 'GroupAdmin', on: 'group:backend' }, { who: 'group:payments', role: 'Member', on: 'project:api' },

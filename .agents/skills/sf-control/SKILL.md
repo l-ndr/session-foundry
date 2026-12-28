@@ -140,7 +140,8 @@ sf says `Not allowed: ...`, or that the machine doesn't take them or has not
 agreed; that is its owner's to change, so tell the user, don't work around it).
 Removing or changing a teammate's session is always refused.
 Who can see what is `sf team --json`; change it only when the user
-asks (`sf team --help`). `sf team put machine` for another of the
+asks (`sf team --help`). To share one session of theirs with the team, when they
+ask for that: `sf team put session <id>`; `sf team rm session <id>` ends it. `sf team put machine` for another of the
 user's machines asks that machine to agree, and its answer comes with
 `sf replies --json` (kind `team`).
 

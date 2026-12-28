@@ -252,6 +252,8 @@ Teams, to share sessions (docs/teams.md; all take --json, and --team <team> when
   sf team join <team>         accept an invite: your sessions in its projects become the team's
   sf team put project <project> --repo <folder pattern,...> [--machine <pattern,...>]
                               share members' sessions in matching folders (and machines) with the team
+  sf team put session <id>    share one session of yours with everyone who has a role on the whole team, to read
+                              and fork; rm session ends it. It needs no role. A session is in one team at a time
   sf team put group <group> [--member <email,...>] [--parent <group>]
                               make a group of people who get the same access, or add people to it
   sf team put role <role> <file.json|->
@@ -268,9 +270,9 @@ Teams, to share sessions (docs/teams.md; all take --json, and --team <team> when
   sf team grant|revoke <email|group:name> <role> --on <team|project:name|group:name> [--until <time|7d>] [--yes]
                               give a role, or take it away. --until: it ends by itself then
                               (2027-01-31T18:00, or 90m, 12h, 7d)
-  sf team rm team|member|group|role|project|policy|machine <name> [--member <email,...>] [--yes]
+  sf team rm team|member|group|role|project|session|policy|machine <name> [--member <email,...>] [--yes]
                               remove one. A member loses everything they had at once; rm group --member
-                              takes people out of a group; a machine is yours alone again
+                              takes people out of a group; a machine or session is yours alone again
   sf team check [--as <email>] <action> <resource>
                               whether something is allowed, and which grant allows it
                               (resource: session/<id>, project/<name>, group/<name>, team, or sfn:...)
