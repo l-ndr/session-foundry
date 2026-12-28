@@ -26,7 +26,7 @@ import { isHidden, requestId } from './remote/protocol.js';
 import { nextNeed, overview, planText, saw, Shown, unseen } from './overview.js';
 import { chatId, forget, pendingSent, replies } from './remote/replies.js';
 import { VERSION, OVERVIEW, commandHelp } from './help.js';
-import { parseCli, requireConnection, printJson, die, asAgent, confirm, countOf, onlyThere } from './cli/common.js';
+import { byPerson, parseCli, requireConnection, printJson, die, asAgent, confirm, countOf, onlyThere } from './cli/common.js';
 import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, materialize, sessionStatus, remove, refuseRunning, picked, knownMachine } from './cli/sessions.js';
 import { printEvent, remoteFor, dispatch, printReplies, busyStop, roomHere } from './cli/remote.js';
 import { allowTranscripts, syncSettings, skillsCommand, reportHere, accountsList, accountsLoginOn, accountsChange, upgradeOn, revokeMachine } from './cli/machine.js';
@@ -465,7 +465,9 @@ async function main(argv: string[]) {
           const until = new Date(p.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           process.stdout.write(`${what}: ${bold(p.code)}\n${dim(`${how} It works once, until ${until}${then}`)}\n`);
         };
+        // Whoever has a code is let in, so it is only for the eyes of the person: an agent's chat is saved and uploaded.
         if (v.browser || v.app) {
+          if (!byPerson()) die(`The code is only for the user to see. For them to run in their own terminal: sf machines add --${v.app ? 'app' : 'browser'}`);
           const conn = requireConnection();
           if (v.app && !(await import('./remote/policy.js')).loadPolicy().enabled) die('This machine would act for the app, so it has to take remote commands first. Run sf remote on.');
           const pairing = await (await import('./remote/browser.js')).createBrowserPairing(conn, v.app);
@@ -473,7 +475,7 @@ async function main(argv: string[]) {
           return show('Code for the browser', pairing, "Type it yourself on the web app's page that asks for it.", '. That browser can then open your sessions and type in them, on every machine with sf remote on.');
         }
         process.stdout.write((await import('./invite.js')).inviteText());
-        if (v['no-code']) return;
+        if (!byPerson()) return void process.stderr.write('\nThe pairing code is only for the user to see. For them to run in their own terminal: sf machines add\n');
         try {
           show('\nPairing code for the new machine', await (await import('./sync/signin.js')).createPairing(), 'Type it there yourself when sf login asks.', '; keep it out of chats.');
         } catch (err) {
@@ -617,8 +619,7 @@ async function main(argv: string[]) {
       const e = await session();
       const client = await remoteFor();
       // A program answers what it was shown, not whatever waits by now; a person sees what they allow.
-      const interactive = process.stdin.isTTY && process.stdout.isTTY && !v.json && !chatId();
-      if (!interactive && !v.request) {
+      if (!(byPerson() && !v.json) && !v.request) {
         die(`Say which request, with --request <id>: the id shown with what ${e.id} waits on (sf inbox --json, sf status ${e.id} --json).`);
       }
       const w = await shown(client, e, v.request, `Nothing was ${cmd === 'approve' ? 'allowed' : 'refused'}`);

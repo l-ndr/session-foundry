@@ -200,14 +200,12 @@ sf for you, so you can ask any session what the others are doing.
 
 ## Remove sf
 
-On each machine, undo what sf set up before you uninstall it. The hooks, the
-background check and the skill all point into the package.
+On each machine, run `sf logout` before you uninstall sf. It signs the machine
+out and removes its keys, stops the background sync, and takes sf's hooks and
+skill out of Claude Code and Codex, which all point into the package.
 
 ```sh
-sf remote off              # takes sf's hooks out of Claude Code's and Codex's settings
-sf daemon uninstall        # stops the background check
-sf teach --remove          # takes the skill out
-sf logout                  # signs this machine out and removes its keys
+sf logout
 npm uninstall -g session-foundry
 ```
 

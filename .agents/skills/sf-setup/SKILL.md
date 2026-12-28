@@ -312,9 +312,8 @@ the new registration succeeds.
    `vectorNote` means the function isn't reachable yet. The job that gives
    messages their vectors takes an hour or so for a large history.
 2. Pairing check: `sf machines add` on a signed-in machine shows a pairing
-   code. Don't run it yourself just to check unless the user agrees, since the
-   code would land in your transcript; `sf machines add --no-code` prints only
-   the text.
+   code to the user, in their own terminal. Run by you it prints only the text:
+   the code is never yours to see.
 
 ## Done
 

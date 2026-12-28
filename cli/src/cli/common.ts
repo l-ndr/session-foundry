@@ -6,10 +6,14 @@ import { adapter } from '../agents/index.js';
 import type { AgentName } from '../model.js';
 import { parseArgs } from 'node:util';
 import { flagsFor, OPTIONS } from '../help.js';
+import { chatId } from '../remote/replies.js';
 import { connect } from '../sync/connect.js';
 import { stripControl } from '../util.js';
 
 export { confirm } from '../prompt.js';
+
+/** A person at a terminal, who sees what they allow or let in: not a program, a pipe, or a command in an agent's chat. */
+export const byPerson = () => Boolean(process.stdin.isTTY && process.stdout.isTTY && !chatId());
 
 export type Flags = ReturnType<typeof parseCli>['flags'];
 

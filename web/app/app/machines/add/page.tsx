@@ -63,14 +63,7 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
               <p>It asks for a code:</p>
               <MachineCode />
               <p>{secret}</p>
-            </Step>
-            <Step title="Keep it in sync">
-              <p>A small check every minute uploads what changed. On macOS, give <code>sf-check</code> Full Disk Access first if your code is in Documents or Desktop.</p>
-              <Command text="sf daemon install" />
-            </Step>
-            <Step title="Optional: let your other machines reach it">
-              <p>Send messages to its sessions and start new ones from anywhere. Then <Link href="/app/docs#connect" className="link">connect your agents</Link>.</p>
-              <Command text="sf remote on" />
+              <p>Last, it asks whether your other machines may use the sessions here, and starts syncing in the background. On a Mac it also says what to allow if your code is in Documents or Desktop.</p>
             </Step>
           </ol>
         </div>
