@@ -21,6 +21,8 @@ export interface ProjectConfig {
   url: string;
   /** The project's public (anon / publishable) key. Safe to keep in a file; RLS guards the data. */
   anonKey: string;
+  /** The website this machine joined through (sf login <website>), as sf login takes it. */
+  site?: string;
   email?: string;
   machineId?: string;
   machineName?: string;
@@ -87,8 +89,9 @@ export interface PairClaim {
   token_hash: string;
   type: string;
   email: string;
-  wrapped_key: string;
-  machine_id: string;
+  /** With a code from sf machines add; one from the web app brings no key. */
+  wrapped_key: string | null;
+  machine_id: string | null;
 }
 
 export class SupabaseError extends Error {

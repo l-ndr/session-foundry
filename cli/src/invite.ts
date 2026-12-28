@@ -38,8 +38,8 @@ export function inviteText(dir = PACKAGE_ROOT): string {
 
 ${howToInstall(dir)} Another machine is already set up, so this one joins it with sf login; don't run sf-setup. Do everything you can yourself, and stop only for the steps that are mine.
 
-When you get to signing in, give me this command to run in my own terminal. It asks for the pairing code my other machine showed me, which I type there, never in this chat (or I press Enter and use my email, an emailed code and my passphrase):
+When you get to signing in, give me this command to run in my own terminal. It asks for the pairing code my other machine showed me, which I type there, never in this chat${cfg.site ? '' : ' (or I press Enter and use my email, an emailed code and my passphrase)'}:
 
-sf login --url ${cfg.url} --anon-key ${cfg.anonKey}
+sf login ${cfg.site ?? `--url ${cfg.url} --anon-key ${cfg.anonKey}`}
 `;
 }

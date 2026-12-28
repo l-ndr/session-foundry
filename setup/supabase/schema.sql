@@ -763,17 +763,24 @@ select cron.schedule('sf-prune-remote', '17 * * * *', 'select public.sf_prune_re
 -- carries: `browser` is set, with the machine's signature that lets it in
 -- (browser_sig), wrapped_key is that browser's own key, and only the owner, signed
 -- in already, spends it (app_browser_claim). It signs nobody in.
+-- A code from the web app (app_pair_create) signs a machine in the same way, but
+-- brings no key, since the web app has none: wrapped_key and machine_id are null, and
+-- the machine asks for the passphrase. It lasts no longer than the sign-in that made it
+-- (session_id), so ending that one ends the code too.
 create table if not exists public.sf_pairings (
   id text primary key,
   owner_id uuid not null references auth.users on delete cascade,
   auth_hash text not null,
-  wrapped_key text not null,
-  machine_id uuid not null references public.sf_machines on delete cascade,
+  wrapped_key text,
+  machine_id uuid references public.sf_machines on delete cascade,
   expires_at timestamptz not null,
   created_at timestamptz not null default now(),
   browser uuid,
-  browser_sig text
+  browser_sig text,
+  session_id uuid
 );
+alter table public.sf_pairings alter column wrapped_key drop not null, alter column machine_id drop not null;
+alter table public.sf_pairings add column if not exists session_id uuid;
 alter table public.sf_pairings enable row level security;
 -- No policies.
 revoke all on public.sf_pairings from anon, authenticated;
@@ -805,18 +812,20 @@ begin
 end $$;
 
 -- Takes the code's `auth` (not its hash) and spends the row; nothing for a wrong,
--- used or old code, one of the other kind, or one whose machine was revoked since.
+-- used or old code, one of the other kind, or one whose machine was revoked or whose
+-- sign-in was ended since.
 -- `p_owner`: a browser's code, which must be theirs.
 create or replace function public.sf_pair_spend(p_id text, p_auth text, p_owner uuid default null)
 returns setof public.sf_pairings language sql security definer set search_path = '' as $$
   delete from public.sf_pairings p
   where p.id = p_id and p.auth_hash = encode(sha256(convert_to(coalesce(p_auth, ''), 'UTF8')), 'hex') and p.expires_at > now()
-    and exists (select 1 from public.sf_machines m where m.id = p.machine_id and m.revoked_at is null)
+    and case when p.machine_id is null then exists (select 1 from auth.sessions s where s.id = p.session_id and s.user_id = p.owner_id)
+      else exists (select 1 from public.sf_machines m where m.id = p.machine_id and m.revoked_at is null) end
     and case when p_owner is null then p.browser is null else p.browser is not null and p.owner_id = p_owner end
   returning p.*
 $$;
 
--- A new machine's code: whose it is, and the content key wrapped. Service role only.
+-- A new machine's code: whose it is, and the content key wrapped, if a machine made it. Service role only.
 create or replace function public.sf_pair_claim(p_id text, p_auth text)
 returns table (owner_id uuid, wrapped_key text, machine_id uuid) language sql security definer set search_path = '' as $$
   select r.owner_id, r.wrapped_key, r.machine_id from public.sf_pair_spend(p_id, p_auth) r
@@ -3544,3 +3553,24 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke execute on function public.app_machine_activity() from public, anon;
 grant execute on function public.app_machine_activity() to authenticated;
+
+-- Add a machine: a one-time code for sf login, made by the web app (lib/machine-code.ts there) for the
+-- person signed in to it. Like one from sf machines add (sf_pairings says how), but it brings no key.
+-- One at a time: a new one ends the one before.
+create or replace function public.app_pair_create(p_id text, p_auth_hash text) returns timestamptz
+language plpgsql security definer set search_path = '' as $$
+declare
+  me uuid := (select auth.uid());
+  until timestamptz := now() + interval '10 minutes';
+begin
+  perform public.sf_check_signin();
+  -- Nor a token with a scope: its code would sign a machine in without one.
+  if public.sf_token_scope() is not null then raise exception 'not signed in'; end if;
+  if (p_id ~ '^[0-9a-f]{32}$' and p_auth_hash ~ '^[0-9a-f]{64}$') is not true then raise exception 'not a pairing code'; end if;
+  delete from public.sf_pairings where expires_at < now() or (owner_id = me and machine_id is null);
+  insert into public.sf_pairings (id, owner_id, auth_hash, session_id, expires_at)
+    values (p_id, me, p_auth_hash, ((select auth.jwt()) ->> 'session_id')::uuid, until);
+  return until;
+end $$;
+revoke execute on function public.app_pair_create(text, text) from public, anon;
+grant execute on function public.app_pair_create(text, text) to authenticated;

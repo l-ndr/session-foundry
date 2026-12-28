@@ -370,6 +370,46 @@ test('a pairing code works once, in time, and while the machine that made it is 
   assert.equal(claim(), '0');
 });
 
+test('a code from the web app signs one machine in, brings no key, and ends with its sign-in', { skip }, () => {
+  const [ann, bob] = [id('ann'), id('bob')];
+  pg.sql('delete from public.sf_pairings');
+  const make = (who: string, code: string, jwt?: Record<string, unknown>) => pg.tryAs(who, `select public.app_pair_create('${named(code)}', '${proved('proof')}')`, jwt).error ?? '';
+  const claim = (code: string, auth = 'proof') => pg.sql(`select owner_id || ' ' || (wrapped_key is null and machine_id is null) from public.sf_pair_claim('${named(code)}', '${auth}')`).trim();
+  assert.equal(make(ann, 'w1'), '');
+  assert.equal(make(bob, 'w2'), '');
+  assert.equal(claim('w1', 'guess'), '');
+  assert.equal(pg.as(ann, `select count(*) from public.app_browser_claim('${named('w1')}', 'proof', 'x')`).trim(), '0', 'it lets no browser in');
+  assert.equal(claim('w1'), `${ann} true`);
+  assert.equal(claim('w1'), '', 'once');
+  // A new one ends the one before, of that person alone, and not a code that a machine made.
+  assert.equal(pg.tryAs(ann, `select public.sf_pair_create('${named('m1')}', '${proved('proof')}', 'wrapped', '${machine('ann')}')`).error, undefined);
+  assert.equal(make(ann, 'w3'), '');
+  assert.equal(make(ann, 'w4'), '');
+  assert.equal(claim('w3'), '');
+  assert.equal(claim('w4'), `${ann} true`);
+  assert.equal(claim('w2'), `${bob} true`);
+  assert.equal(claim('m1'), `${ann} false`);
+  // In time.
+  assert.equal(make(ann, 'w5'), '');
+  pg.sql(`update public.sf_pairings set expires_at = now() - interval '1 second'`);
+  assert.equal(claim('w5'), '');
+  // Once its sign-in is ended (sf machines revoke ends every one), whoever has the code gets nothing, nor makes another.
+  const session = '00000000-0000-0000-0000-00000000cccc';
+  pg.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${ann}')`);
+  assert.equal(make(ann, 'w6', { session_id: session }), '');
+  pg.sql(`delete from auth.sessions where id = '${session}'`);
+  assert.equal(claim('w6'), '');
+  assert.match(make(ann, 'w7', { session_id: session }), /sign-in was ended/);
+  // Not with a token for the API, whose code would sign a machine in with no scope at all; and only in the shape sf makes.
+  pg.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${ann}');
+    insert into public.sf_tokens (owner_id, name, token_hash, refresh_token, session_id, scope) values ('${ann}', 'agent', 'hw', 'r', '${session}', '{"actions": ["sf:ListSessions"]}')`);
+  assert.match(make(ann, 'w8', { session_id: session }), /not signed in/);
+  pg.sql(`delete from public.sf_tokens where token_hash = 'hw'; delete from auth.sessions where id = '${session}'`);
+  assert.match(pg.tryAs(ann, `select public.app_pair_create('AB12', '${proved('proof')}')`).error ?? '', /not a pairing code/);
+  assert.match(pg.tryAs(ann, `select public.app_pair_create('${named('x')}', null)`).error ?? '', /not a pairing code/);
+  pg.sql('delete from public.sf_pairings');
+});
+
 test('export can page through its own token metadata without access to owner_id or secrets', { skip }, () => {
   pg.sql(`insert into public.sf_tokens (owner_id, name, token_hash, refresh_token) values
     ('${id('ann')}', 'first', 'one', 'a'), ('${id('bob')}', 'second', 'two', 'b')`);

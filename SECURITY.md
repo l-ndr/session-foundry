@@ -202,6 +202,11 @@ The code from `sf machines add` signs a machine in as yours. Whoever types it
 first, within 10 minutes, gets that access. Type it yourself, and don't paste it
 into a chat, where a transcript would keep it.
 
+A code from the web app's **Add a machine** page is the same, except that it doesn't bring the key
+for remote control: once your first machine has set a passphrase, whoever has only such a code can read
+and change your saved sessions, but not command your machines. It ends with the sign-in that made it. `sf login <website>` trusts that website to name the
+project your sessions go to, so check its address, and the account that sf shows.
+
 No part of the code reaches Supabase, and it works once. If a machine you
 don't know appears, run `sf machines revoke`.
 
