@@ -9,7 +9,7 @@ import { confirm } from './prompt.js';
 import { dim, table } from './render.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck } from './sync/daemon.js';
-import { NEEDS_SETUP_ADDONS, projectBehind } from './sync/supabase.js';
+import { projectBehind } from './sync/supabase.js';
 import { homeDir, makeStateDir, sfStateDir, stripControl as safe, writeJson } from './util.js';
 
 /**
@@ -164,7 +164,7 @@ export async function addonsCommand(sub: string | undefined, what: string | unde
   if (Object.hasOwn(COMMAND_FLAGS, m.name)) die(`sf ${m.name} is a command of sf's own, so an add-on can't have that name.`);
   if (!nativeCheck()) die(NEEDS_NATIVE);
   const conn = connect();
-  if (conn && (await projectBehind(conn.sb, NEEDS_SETUP_ADDONS))) die('Your Supabase project is older than add-ons need. Run sf-setup, once on any machine, then this again.');
+  if (conn && (await projectBehind(conn.sb))) die('Your Supabase project is older than this sf. Run sf-setup, once on any machine, then this again.');
   process.stdout.write(`${safe(m.title)}, from ${folder}\nsf will run this program as you: now, about every half hour, and as sf ${m.name}. Add it only if you trust who wrote it.\n`);
   if (!(await confirm('Add it?'))) die('cancelled');
   makeStateDir();

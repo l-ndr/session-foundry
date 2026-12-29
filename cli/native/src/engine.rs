@@ -152,7 +152,7 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
     prev.get("size").and_then(Value::as_u64) != Some(st.len()) || prev.get("mtimeMs").and_then(Value::as_f64) != Some(mtime_ms(&st))
 }
 
-/// NEEDS_SETUP_ADDONS in cli/src/sync/supabase.ts.
+/// The setup of the project (SETUP_VERSION in setup/src/provision.ts) that keeps add-ons' sessions out of every team.
 const SETUP_FOR_ADDONS: u64 = 22;
 
 pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {

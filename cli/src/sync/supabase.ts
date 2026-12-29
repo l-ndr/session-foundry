@@ -166,16 +166,13 @@ function isBehind(pathname: string, status: number, code: unknown, msg: string):
  * or, when newer, the one with the latest security fix in the database: people are told to run
  * sf-setup for either.
  */
-export const NEEDS_SETUP = 21;
-
-/** What add-ons need: the setup that keeps their sessions out of every team (engine.rs checks it too, before each upload of one). */
-export const NEEDS_SETUP_ADDONS = 22;
+export const NEEDS_SETUP = 22;
 
 /** Whether the project was set up by an sf older than this one needs. */
-export async function projectBehind(sb: Supabase, needs = NEEDS_SETUP): Promise<boolean> {
+export async function projectBehind(sb: Supabase): Promise<boolean> {
   try {
     const have = await sb.rpc<string>('sf_setup_version', {});
-    return !(Number(have) >= needs);
+    return !(Number(have) >= NEEDS_SETUP);
   } catch (err) {
     if ((err as SupabaseError).status === 404) return true;
     throw err;
