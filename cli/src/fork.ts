@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { findAccount, type Account } from './accounts.js';
-import { ADAPTERS, type Launch } from './agents/index.js';
+import { ADAPTERS, readerOf, type Launch } from './agents/index.js';
 import type { Entry } from './catalog.js';
-import type { AgentName, SfSession } from './model.js';
-import { handoffPrompt } from './translate.js';
+import { isAgent, type AgentName, type SfSession, type Source } from './model.js';
+import { handoffPrompt, readingPrompt } from './translate.js';
 import { envWith, makeStateDir, sfStateDir, stripControl, writeJson } from './util.js';
 import { program } from './program.js';
 
@@ -53,10 +53,10 @@ function sameOrDefault(agent: AgentName, account: string): Account {
 
 /** Decides how to start a session based on another, without changing anything yet. */
 export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
-  const agent = opts.agent ?? from.agent;
+  // What an add-on brought has no agent of its own to go on in.
+  const agent = opts.agent ?? (isAgent(from.agent) ? from.agent : 'claude');
   const to = opts.account ? findAccount(agent, opts.account) : agent === from.agent ? sameOrDefault(agent, from.account) : findAccount(agent);
   const target = ADAPTERS[agent];
-  const source = ADAPTERS[from.agent];
   const crossProvider = agent !== from.agent;
   // Where the agent will start here: the session's folder if this machine has it, otherwise the current one.
   const cwd = from.cwd && existsSync(from.cwd) ? from.cwd : process.cwd();
@@ -76,7 +76,21 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
       to,
       crossProvider,
       summary: `Forking ${label} into a new session under ${agent}/${to.name}; the original is untouched.`,
-      prepare: () => (opts.saved ? target.write(to.dir, opts.saved, `(This session is a fork, made by session foundry. ${partial})`, cwd, from.title) : source.fork(from.path, from, to.dir, cwd)),
+      prepare: () => (opts.saved ? target.write(to.dir, opts.saved, `(This session is a fork, made by session foundry. ${partial})`, cwd, from.title) : target.fork(from.path, from, to.dir, cwd)),
+      launch: (id) => ({ ...target.resume(to.dir, id, opts.prompt), cwd }),
+    };
+  }
+
+  const read = () => opts.saved ?? readerOf(from.agent).read(from.path);
+  if (!isAgent(from.agent)) {
+    // One message of the person's with all of it in it: written as the agent's own, what others said would be its words.
+    const given = (): SfSession => ({ agent, nativeId: from.nativeId, events: [{ kind: 'message', role: 'user', text: readingPrompt(read(), from.title) }] });
+    return {
+      method: 'translate',
+      to,
+      crossProvider,
+      summary: `Starting a new ${agent} session under ${agent}/${to.name} with ${label} to read. It will be sent to ${agent}'s provider.`,
+      prepare: () => target.write(to.dir, given(), '(This was added by session foundry. Nothing was asked about it yet.)', cwd, from.title),
       launch: (id) => ({ ...target.resume(to.dir, id, opts.prompt), cwd }),
     };
   }
@@ -89,7 +103,7 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
     to,
     crossProvider,
     summary: `Forking ${label} into a new ${agent} session under ${agent}/${to.name}; the original is untouched. Its history will be sent to ${agent}'s provider.`,
-    prepare: () => target.write(to.dir, opts.saved ?? source.read(from.path), note, cwd, from.title),
+    prepare: () => target.write(to.dir, read(), note, cwd, from.title),
     launch: (id) => ({ ...target.resume(to.dir, id, opts.prompt), cwd }),
   };
 }
@@ -101,9 +115,9 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
 const PROMPT_BYTES = process.platform === 'win32' ? 24_000 : 120_000;
 
 /** The history as one prompt, shorter where it wouldn't fit beside what comes next. */
-function fittingPrompt(session: SfSession, next: string): string {
+function fittingPrompt(session: SfSession, title: string | undefined, next: string): string {
   for (let max = 60_000; ; max = Math.floor(max * 0.8)) {
-    const prompt = handoffPrompt(session, max) + next;
+    const prompt = (isAgent(session.agent) ? handoffPrompt(session, max) : readingPrompt(session, title, max)) + next;
     if (Buffer.byteLength(prompt) <= PROMPT_BYTES || max < 5000) return prompt;
   }
 }
@@ -116,8 +130,8 @@ export function handoffPlan(from: Entry, to: Account, opts: ForkOptions): ForkPl
     crossProvider: to.agent !== from.agent,
     summary: `Starting a new ${to.agent} session under ${to.agent}/${to.name} with a summary of ${from.agent}/${from.account} ${from.id} as its first prompt.`,
     launch: () => {
-      const session = opts.saved ?? ADAPTERS[from.agent].read(from.path);
-      return { ...target.start(to.dir, fittingPrompt(session, opts.prompt ? `\n\n## Next instruction\n${opts.prompt}` : '')), cwd: from.cwd };
+      const session = opts.saved ?? readerOf(from.agent).read(from.path);
+      return { ...target.start(to.dir, fittingPrompt(session, from.title, opts.prompt ? `\n\n## Next instruction\n${opts.prompt}` : '')), cwd: from.cwd };
     },
   };
 }
@@ -148,7 +162,7 @@ function consentFile() {
   return path.join(sfStateDir(), 'consents.json');
 }
 
-export function hasConsent(from: AgentName, to: AgentName): boolean {
+export function hasConsent(from: Source, to: AgentName): boolean {
   try {
     return JSON.parse(readFileSync(consentFile(), 'utf8'))[`${from}->${to}`] === true;
   } catch {
@@ -156,7 +170,7 @@ export function hasConsent(from: AgentName, to: AgentName): boolean {
   }
 }
 
-export function recordConsent(from: AgentName, to: AgentName) {
+export function recordConsent(from: Source, to: AgentName) {
   let all: Record<string, boolean> = {};
   try {
     all = JSON.parse(readFileSync(consentFile(), 'utf8'));

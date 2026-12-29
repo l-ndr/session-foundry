@@ -1,0 +1,6 @@
+{
+  "standard": 1,
+  "name": "whatsapp",
+  "title": "WhatsApp chats you pick (macOS)",
+  "run": "main.js"
+}

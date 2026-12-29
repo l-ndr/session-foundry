@@ -1545,13 +1545,14 @@ $$;
 
 -- Keeps team_id and project right on every write, whatever the writer sent:
 -- an owner can't put a session into a team or project the rules don't. A new
--- row is placed before it is written.
+-- row is placed before it is written. What an add-on brought (docs/addons.md) is its owner's
+-- alone, wherever its machine belongs: people who are in no team may have written in it.
 create or replace function public.sf_place_session() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   new.team_id := null;
   new.project := null;
-  if exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
+  if new.agent in ('claude', 'codex') and exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
     select p.team_id, p.project into new.team_id, new.project from public.sf_session_place(new.owner_id, new.meta, new.machine_id) p;
   end if;
   return new;
@@ -1570,18 +1571,18 @@ begin
   if cardinality(sessions) = 0 then return; end if;
   perform set_config('sf.placing', 'on', true);
   with mine as materialized (
-    select x.id, x.owner_id, x.machine_id, x.team_id, x.project,
+    select x.id, x.owner_id, x.machine_id, x.team_id, x.project, x.agent not in ('claude', 'codex') as own,
       coalesce(case when x.meta like 'p1.%' then public.sf_json(x.meta) ->> 'cwd' end, '') as cwd,
       (select h.team_id from public.sf_shares h join public.sf_members m on m.team_id = h.team_id and m.user_id = x.owner_id and m.joined_at is not null
         where h.session_id = x.id) as shared
     from public.sf_sessions x where x.id = any (sessions)
   ), folder as materialized (
-    select f.owner_id, f.machine_id, f.cwd, p.team_id, p.project
-    from (select distinct owner_id, machine_id, cwd from mine) f
-    left join lateral public.sf_session_place(f.owner_id, 'p1.' || jsonb_build_object('cwd', f.cwd)::text, f.machine_id) p on true
+    select f.owner_id, f.machine_id, f.cwd, f.own, p.team_id, p.project
+    from (select distinct owner_id, machine_id, cwd, own from mine) f
+    left join lateral public.sf_session_place(f.owner_id, 'p1.' || jsonb_build_object('cwd', f.cwd)::text, f.machine_id) p on not f.own
   ), moved as materialized (
     select m.id, coalesce(f.team_id, m.shared) as team_id, f.project
-    from mine m join folder f on f.owner_id = m.owner_id and f.machine_id = m.machine_id and f.cwd = m.cwd
+    from mine m join folder f on f.owner_id = m.owner_id and f.machine_id = m.machine_id and f.cwd = m.cwd and f.own = m.own
     where m.team_id is distinct from coalesce(f.team_id, m.shared) or m.project is distinct from f.project
   )
   update public.sf_sessions s set team_id = v.team_id, project = v.project from moved v where s.id = v.id;
@@ -1945,6 +1946,7 @@ begin
   select * into s from public.sf_sessions x where x.id = session and x.owner_id = (select auth.uid()) and x.deleted_at is null;
   if s.id is null then raise exception 'sf_not_found: no session % of yours in Supabase (only its owner shares a session)', session using errcode = 'P0002'; end if;
   if share then
+    if s.agent not in ('claude', 'codex') then raise exception 'sf_invalid: an add-on brought this session, and those are never shared with a team'; end if;
     if s.team_id <> t.id then
       raise exception 'sf_invalid: this session is in the team % already, and a session is in one team at a time', (select name from public.sf_teams where id = s.team_id);
     end if;

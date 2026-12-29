@@ -1,6 +1,6 @@
 [package]
 name = "sf-redact"
-version = "2.21.2"
+version = "2.22.0"
 edition = "2021"
 publish = false
 description = "The redactor of sf-check (../src/redact.rs) as WebAssembly, for the sf-api Edge Function."

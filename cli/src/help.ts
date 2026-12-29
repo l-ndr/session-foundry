@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
@@ -40,6 +40,7 @@ This machine:
   sf sync                 upload now; on|off for the background
   sf upgrade              update sf, here or everywhere (--all), and repair it
   sf doctor               what works, and what is left to do
+  sf addons               programs that bring sf more than coding agents' sessions, such as chats
 
 Across your machines:
   sf machines             your machines and how busy they are; rename this one
@@ -197,6 +198,16 @@ This machine:
        [--all]                every other machine, then this one (--wait <minutes>, --json)
   sf doctor [--json]          check this machine, and give the fix for anything that doesn't work or is
                               left to do. --json: "who" says whether an agent may do it or you must
+  sf addons [--json]          the add-ons here, how many sessions each brought, and what is wrong with one.
+                              An add-on is a program that brings sf more than coding agents' sessions,
+                              such as your WhatsApp chats. They are found by ls, search and show, and
+                              upload like the others (never to a team); they are only read, and an agent
+                              can work from one with sf fork
+  sf addons add <folder or package>
+                              add one: its folder, or a package you installed with npm install -g. It
+                              then has a command of its own, sf <name>, and sf runs it about every half
+                              hour. It asks first, and is for a person at a terminal, not for an agent
+  sf addons rm <name>         stop using it. Its sessions stay: sf rm <id> removes one
 
 Across your machines:
   sf machines [--json]        your machines, whether each is online, and how busy it is. One whose name
@@ -312,6 +323,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
   sync: { '': ['dry-run'], on: [], off: [], set: ['json'], allow: ['remove'], prune: ['dry-run', 'yes', 'json'] },
   skills: { '': ['json'], show: ['json'], save: ['json', 'base'], rm: ['json'], restore: ['json'] },
   trust: { '': ['json'], machine: [], browser: [], app: [], token: ['project', 'action'], recovery: [], rm: [] },
+  addons: { '': ['json'], add: [], rm: [] },
   machines: { '': ['json'], rename: [] },
   remote: { '': ['json'], on: [], off: [] },
   team: {

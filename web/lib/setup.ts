@@ -10,7 +10,7 @@ import { supabase } from './supabase';
  * or, when newer, the one with the latest security fix in the database: people are told to run
  * sf-setup for either.
  */
-export const NEEDS_SETUP = 21;
+export const NEEDS_SETUP = 22;
 
 let recent = false; // it never goes back, so one good answer will do
 

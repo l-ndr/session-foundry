@@ -6,6 +6,11 @@
 
 export const AGENTS = ['claude', 'codex'] as const;
 export type AgentName = typeof AGENTS[number];
+/** Where a session was read from: an agent, or an add-on by its name (addons.ts), whose sessions are only read. */
+export type Source = AgentName | (string & {});
+export const isAgent = (s: string): s is AgentName => (AGENTS as readonly string[]).includes(s);
+/** An agent, or a name an add-on can have (is_name in cli/native/src/addons.rs). */
+export const isSource = (s: unknown): s is Source => typeof s === 'string' && /^[a-z][a-z0-9-]{0,29}$/.test(s);
 
 /** The part of a conversation kept for search and for the last prompt and reply. */
 export interface Message {
@@ -32,7 +37,7 @@ export type SfEvent =
   | { kind: 'tool_result'; callId: string; output: string; isError?: boolean; ts?: string };
 
 interface SessionMetadata {
-  agent: AgentName;
+  agent: Source;
   /** The agent's own session id. */
   nativeId: string;
   cwd?: string;
@@ -93,7 +98,7 @@ const INFO_TIMES = ['createdAt', 'syncedAt', 'stateAt'] as const;
  * sessions apart there is no session. One that is as it should be comes back as it is.
  */
 export function soundInfo(x: any): SessionInfo | undefined {
-  if (!x || typeof x !== 'object' || !AGENTS.includes(x.agent) || !asText(x.nativeId) || typeof x.account !== 'string' || !asText(x.path) || !asTime(x.updatedAt)) return undefined;
+  if (!x || typeof x !== 'object' || !isSource(x.agent) || !asText(x.nativeId) || typeof x.account !== 'string' || !asText(x.path) || !asTime(x.updatedAt)) return undefined;
   const odd: string[] = [
     ...INFO_TEXT.filter((k) => x[k] !== undefined && typeof x[k] !== 'string'),
     ...INFO_TIMES.filter((k) => x[k] !== undefined && !asTime(x[k])),

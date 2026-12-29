@@ -96,6 +96,7 @@ The repository has a folder per part:
   the database and the Edge Functions).
 - `web/`: the web app, which people start on their own computer (`docs/web-app.md`). It has its own dependencies and its own guide, `web/AGENTS.md`. sessionfoundry.ai is the same app with plans, in a repository of its own that copies this folder.
 
+- `addons/`: add-ons for sf (`docs/addons.md`), each a folder that needs nothing of the others or of sf.
 - `local/`: `sf local`, the web app on this machine's sessions with no Supabase project: a database inside Node and what
   the uploader and the app need of Supabase's API around it.
 
@@ -117,6 +118,7 @@ Each module starts with a comment on what it does and why; this is the map.
 | `cli/src/cli.ts`, `cli/src/commands.ts`, `cli/src/help.ts`, `cli/src/cli/` | Entry (Node's compile cache, then the rest); `commands.ts` parses the arguments and runs each command, loading what only some commands need when they run; `help.ts` has `OVERVIEW` (`sf --help`, one screen), `HELP` (the command reference), `COMMAND_FLAGS`, `SUBCOMMAND_FLAGS` and `OPTIONS`; `cli/` the commands' parts by kind: `sessions.ts` (ls, search, show, status, fork, rm), `remote.ts` (queuing, `expect`, `--wait`, replies), `trust.ts` (who has access, letting something in, removing it: for a person at a terminal only), `machine.ts` (accounts, upgrade --on, sync settings, skills), `common.ts` (`die`, prompts). |
 | `cli/src/model.ts` | The shared session format (`SfSession`, `SfEvent`, `SessionInfo`). |
 | `cli/src/agents/` | One adapter per agent (`claude.ts`, `codex.ts`) implementing `AgentAdapter` in `index.ts`: find, read, write, fork, resume, start, login. |
+| `cli/src/addons.ts`, `cli/src/agents/addon.ts`, `cli/native/src/addons.rs`, `addons/` | `sf addons` and `sf <name>`: programs that bring what is no coding agent's, by the standard in `docs/addons.md`. `addons.rs` runs each one and keeps what it prints as transcripts in the state folder's `addons/`, which upload like an agent's; so redaction, the schema and the uploader are the same for all. Their sessions are only read (`isAgent` in `model.ts`, `readerOf` in `agents/index.ts`) and never a team's (`sf_place_session` in the schema). Only a person at a terminal adds one; there is no MCP tool for it, on purpose. `addons/whatsapp/` is the first, in plain JavaScript and with a package of its own: sf's package doesn't have it. |
 | `cli/src/translate.ts`, `cli/src/fork.ts` | `sf fork`: always a new session (fork, translation into the other agent, or handoff), never the original continued (`sf send` and `sf attach` do that). |
 | `cli/src/catalog.ts`, `cli/src/accounts.ts` | Sessions across accounts, short ids, local search; accounts = agent config folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), adopted in place. |
 | `cli/src/auth.ts` | Whether each account is signed in (the agents' own status commands); the encrypted report on `sf_machines.accounts`, hourly and after sign-ins. |
@@ -150,6 +152,9 @@ Each module starts with a comment on what it does and why; this is the map.
   `cli/src/agents/<agent>.ts`; everything else works on `SfSession`. A new agent
   (e.g. Gemini) means a new adapter plus an entry in `AgentName`/`AGENTS` and
   `ADAPTERS`.
+- **The core reads Claude Code and Codex; everything else is an add-on.** It follows `docs/addons.md`, and nothing in
+  `cli/`, `setup/` or `web/` knows one by name. What add-ons need more goes in the standard, for all of them. People
+  build on it, so a change that breaks an add-on raises `standard` (`STANDARD` in `addons.ts` and `addons.rs`).
 - **Never modify a user's original transcript.** Forking or translating a
   session writes a new file (new native id); `sf rm` moves to the trash.
 - **Written transcripts must resume.** Rules:

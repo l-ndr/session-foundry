@@ -310,8 +310,9 @@ test('a row that is not what sf writes takes no list down: every column and ever
     }
   }
   for (const meta of ['p1.', 'p1.{', 'p1.5', 'p1.null', 'p1.[]', 'p1."x"', 'e2.xyz', 'x']) assert.equal((await lists(row('b', { meta }), `meta = ${meta}`)).length, 3);
-  // A session of an agent this sf doesn't know can't be shown or continued here: it is not listed.
-  assert.deepEqual((await lists(row('b', { agent: 'gemini' }), 'another agent')).map((e) => e.nativeId).sort(), ['n-a', 'n-c']);
+  // An add-on's session is listed by the add-on's name; what can be no name is not.
+  assert.deepEqual((await lists(row('b', { agent: 'notes' }), 'an add-on')).map((e) => e.nativeId).sort(), ['n-a', 'n-b', 'n-c']);
+  assert.deepEqual((await lists(row('b', { agent: '\x1b[2Jnotes' }), 'no name')).map((e) => e.nativeId).sort(), ['n-a', 'n-c']);
 });
 
 test('a message, a step or a progress report that is not one is left out, and the rest is shown', async () => {
@@ -350,7 +351,7 @@ test('sf, sf ls and sf status with a teammate\'s row that holds anything: the ot
   fake.team.directory = { people: { 'user-2': 'mate@example.test' }, teams: { 'team-1': 'Team' } };
   fake.tables.sf_sessions.push(
     row('d', { meta: p1({ title: ['x'], cwd: 5 }), progress: p1({ plan: 5, last: [] }), progress_at: ago(1) }),
-    row('e', { meta: p1({ title: 'Theirs', cwd: '/w' }), agent: 'gemini' }),
+    row('e', { meta: p1({ title: 'Theirs', cwd: '/w' }), agent: 'No name' }),
     row('f', { meta: 'p1.null', native_id: 'n-f', updated_at: ago(31) }),
   );
   fake.tables.sf_messages.push({ session_id: 'd'.repeat(32), seq: 0, body: p1({ role: 'user', text: ['x'] }) }, { session_id: 'd'.repeat(32), seq: 1, body: p1({ role: 'assistant', text: 'All done' }) });
@@ -360,7 +361,7 @@ test('sf, sf ls and sf status with a teammate\'s row that holds anything: the ot
       assert.deepEqual([r.err, r.code], ['', 0], `sf ${args.join(' ')}`);
       assert.match(r.out, /Remote thing/);
       assert.match(r.out, /claude\/mate@example\.test/);
-      assert.doesNotMatch(r.out, /gemini|Theirs/);
+      assert.doesNotMatch(r.out, /No name|Theirs/);
     }
     const listed = JSON.parse((await sf('ls', '--all', '--json')).out);
     assert.deepEqual(listed.filter((e: any) => e.owner).map((e: any) => [e.nativeId, e.title, e.cwd]), [['n-d', undefined, undefined], ['n-f', undefined, undefined]]);

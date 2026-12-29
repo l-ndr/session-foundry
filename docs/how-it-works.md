@@ -72,7 +72,7 @@ your other machines, so they arrive in a second or two. If it can't connect, the
 machine asks once a minute instead.
 
 Node starts only to run a command, to host a session, or for the hourly report
-of which accounts are signed in.
+of which accounts are signed in. An [add-on](addons.md) runs about every half hour.
 
 All of it connects to your Supabase project directly, on port 443. sf does not
 use a proxy (`HTTPS_PROXY`), so a network that lets nothing out without one

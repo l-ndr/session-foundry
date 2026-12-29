@@ -146,6 +146,7 @@ test('active sessions: those of the last two hours, latest first', async () => {
 
 test('sf inbox: who needs you with a request id, who is at work and how far, and when a machine is off', async () => {
   const [json, text, plain] = await Promise.all([sf(['inbox', '--json']), sf(['inbox']), sf([])]);
+  assert.deepEqual([json, text, plain].map((r) => [r.code, r.err]), [[0, ''], [0, ''], [0, '']]);
   const { needs, active } = JSON.parse(json.out);
   assert.deepEqual(needs.map((n: any) => [n.title, n.state, n.online]), [['Fix login', 'waiting', false], ['Search docs', 'idle', false]]);
   assert.deepEqual(needs[0].waiting, { what: 'approval', text: 'shell: npm publish', request: requestId({ ...npm, at: ago(2) }) });

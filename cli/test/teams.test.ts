@@ -546,6 +546,8 @@ test('team machines: their sessions are the team\'s, and the offer is the owner\
   assert.match(rpcError('solo', 'sf_permission_machine', { team_name: 'acme', machine_name: 'solo-laptop' }), /no team acme/);
   pg.as(id('carol'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('carol-misc', '${machine('carol')}', 'claude', 'default', 'm', 'p1.{"cwd":"/tmp/misc"}', now());`);
   assert.equal(pg.sql(`select coalesce(team_id::text, 'personal') from public.sf_sessions where id = 'carol-misc'`), 'personal');
+  // What an add-on brought is on the same machine, even with a folder the team has: it stays its owner's (looked at below, once the machine is the team's).
+  pg.as(id('carol'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('carol-chat', '${machine('carol')}', 'whatsapp', 'default', 'c', 'p1.{"cwd":"/x/payments-api"}', now());`);
   const duplicate = '00000000-0000-0000-0000-000000009999';
   pg.as(id('carol'), `insert into public.sf_machines (id, name, platform) values ('${duplicate}', 'CAROL-LAPTOP', 'test')`);
   assert.match(rpcError('carol', 'sf_permission_machine', { team_name: 'acme', machine_name: 'carol-laptop', commands: true }), /sf machines rename/);
@@ -554,6 +556,12 @@ test('team machines: their sessions are the team\'s, and the offer is the owner\
   const linked = put('carol', { machine_name: 'carol-laptop' });
   const team = pg.sql(`select id from public.sf_teams where name = 'acme'`);
   assert.deepEqual(linked, { machine: 'carol-laptop', machine_id: machine('carol'), team: 'acme', team_id: team, offer: linked.offer, commands: false, start: false, sessions: 2 });
+  pg.as(id('carol'), `update public.sf_sessions set meta = 'p1.{"title":"Ana","cwd":"/x/payments-api"}', team_id = '${team}' where id = 'carol-chat';`);
+  assert.equal(pg.sql(`select coalesce(team_id::text, 'personal') || coalesce(project, '') from public.sf_sessions where id = 'carol-chat'`), 'personal');
+  assert.ok(sees('carol', 'select id from public.sf_sessions').includes('carol-chat') && !sees('ben', 'select id from public.sf_sessions').includes('carol-chat'));
+  // Nor can its owner share it by its id.
+  assert.match(rpcError('carol', 'sf_permission_session', { team_name: 'acme', session: 'carol-chat' }), /an add-on brought this session, and those are never shared/);
+  pg.sql(`delete from public.sf_sessions where id = 'carol-chat'`);
   assert.equal(linked.offer, pg.sql(`select team_offer from public.sf_machines where id = '${machine('carol')}'`));
   assert.equal(pg.sql(`select coalesce(project, 'none') from public.sf_sessions where id = 'carol-misc' and team_id is not null`), 'none');
   // Ben (Admin) sees the team's machines; carol-misc is a team session with no project.

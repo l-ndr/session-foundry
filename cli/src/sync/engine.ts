@@ -70,7 +70,7 @@ export async function nativePush(o: { dryRun?: boolean; only?: string[]; onProgr
   if (o.onProgress) args.push('--progress');
   let said = '';
   const out = await new Promise<string>((resolve, reject) => {
-    const child = spawn(bin, [...args, sfStateDir()], { stdio: ['inherit', 'pipe', 'pipe'] });
+    const child = spawn(bin, [...args, sfStateDir()], { stdio: ['inherit', 'pipe', 'pipe'], env: { ...process.env, SF_NODE: process.execPath } });
     let stdout = '';
     let rest = '';
     child.stdout.on('data', (d) => (stdout += d));

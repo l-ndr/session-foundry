@@ -1,9 +1,10 @@
 import { appendFileSync, closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentName, Message, SessionInfo, SfSession } from '../model.js';
+import { isAgent, type AgentName, type Message, type SessionInfo, type SfSession, type Source } from '../model.js';
 import { oneLine, scanJsonl, uuidv4, uuidv7 } from '../util.js';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
+import { addonReader } from './addon.js';
 
 export interface Launch {
   command: string;
@@ -12,17 +13,8 @@ export interface Launch {
   cwd?: string;
 }
 
-export interface AgentAdapter {
-  name: AgentName;
-  /** Program the user runs, for doctor checks. */
-  binary: string;
-  /** The env var that points the agent at another config folder. */
-  envVar: string;
-  defaultDir(): string;
-  /** Look-alike folders in $HOME, e.g. ~/.claude-work, become accounts too. */
-  lookalikePrefix: string;
-  /** What the agent keeps in its folder, which tells one from another program's (~/.claude-mem). */
-  marks: string[];
+/** Reading what was said: all there is to an add-on's sessions. */
+export interface Reader {
   /** Transcript files in a config folder, and the metadata of one of them. */
   files(dir: string): string[];
   /** The folder with what the agent keeps of a session outside its transcript, where it keeps any. */
@@ -40,6 +32,19 @@ export interface AgentAdapter {
    * calls and results, thinking, injected context).
    */
   said(line: any): Message | undefined;
+}
+
+export interface AgentAdapter extends Reader {
+  name: AgentName;
+  /** Program the user runs, for doctor checks. */
+  binary: string;
+  /** The env var that points the agent at another config folder. */
+  envVar: string;
+  defaultDir(): string;
+  /** Look-alike folders in $HOME, e.g. ~/.claude-work, become accounts too. */
+  lookalikePrefix: string;
+  /** What the agent keeps in its folder, which tells one from another program's (~/.claude-mem). */
+  marks: string[];
   /**
    * Writes a session into `dir` as a new one; returns the new native id and file path.
    * `cwd` is the folder the agent will be started in on this machine, `from`
@@ -228,6 +233,9 @@ const codexAdapter: AgentAdapter = {
 };
 
 export const ADAPTERS: Record<AgentName, AgentAdapter> = { claude: claudeAdapter, codex: codexAdapter };
+
+/** How to read a session, whatever it is from. */
+export const readerOf = (s: Source): Reader => (isAgent(s) ? ADAPTERS[s] : addonReader(s));
 
 export function adapter(name: string): AgentAdapter {
   if (!Object.hasOwn(ADAPTERS, name)) throw new Error(`Unknown agent "${name}". Known: ${Object.keys(ADAPTERS).join(', ')}`);

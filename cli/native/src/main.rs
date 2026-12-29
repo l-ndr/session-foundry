@@ -12,12 +12,14 @@
 //!   sf-check --version                    what sf checks before using it (cli/native/Cargo.toml's)
 //!   sf-check --redact [<folder>]          redacts what sf's Node side sends (redact.rs)
 //!   sf-check --shell-env                  the login shell's variables, for sf's Node side (shellenv.rs)
+//!   sf-check --addon <name> <state folder>  brings what an add-on reads up to date (addons.rs)
 //!   sf-check --probe <kind> [args]        for tests: run one piece on stdin lines
 //!   sf-check --pty <cols> <rows> <program> [args]  a program in a terminal of its own, for sf attach (pty.rs)
 
 // Without this Windows would flash a console window every minute.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod addons;
 mod agents;
 mod check;
 mod catalog;
@@ -48,7 +50,7 @@ fn main() -> ExitCode {
     if raw.first().is_some_and(|a| a == "--pty") {
         return pty::main(&raw[1..]);
     }
-    let upload = ["--sync", "--push", "--print-env", "--shell-env", "--version", "--probe", "--redact"];
+    let upload = ["--sync", "--push", "--print-env", "--shell-env", "--version", "--probe", "--redact", "--addon"];
     if !raw.iter().any(|a| upload.iter().any(|u| a == u)) {
         return check::main(raw);
     }
@@ -74,6 +76,11 @@ fn main() -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("--redact") {
         return redact::serve(args.get(1).map(String::as_str));
+    }
+    if let [Some("--addon"), Some(name), Some(state)] = [0, 1, 2].map(|i| args.get(i).map(String::as_str)) {
+        paths::set_state_dir(PathBuf::from(state));
+        addons::refresh(Some(name), false);
+        return ExitCode::SUCCESS;
     }
     if args.first().map(String::as_str) == Some("--probe") {
         return probe::run(&args[1..]);

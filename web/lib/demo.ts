@@ -22,6 +22,7 @@ const SESSIONS: Session[] = [
   S('t8v5d2e6', 'API integration tests', 'build-server', 'codex', 'api', 'tests', 'idle', 95),
   S('d2r7f1a4', 'Windows setup guide', 'workstation', 'codex', 'docs', 'main', 'idle', 380),
   S('m6q8a2b5', 'Bump dependencies', 'laptop', 'claude', 'sf-cli', 'main', 'idle', 1500),
+  { id: 'w5c8n3u1', title: 'Allotment group', machine: 'laptop', agent: 'whatsapp', account: 'default', folder: null, branch: null, state: 'idle', updated_at: ago(210), attach: null },
   ...TEAM_SESSIONS,
 ];
 
@@ -78,6 +79,11 @@ const TALK: Record<string, Turn[]> = {
   d2r7f1a4: [
     [420, 'user', 'Write a setup guide for Windows.'],
     [380, 'assistant', 'The guide covers installing, signing in and the scheduled task, with the three errors people meet most.'],
+  ],
+  w5c8n3u1: [
+    [260, 'assistant', 'Sam: The new shed arrives on Saturday\nPriya: [photo] This one\nSam: Can anyone help carry it?'],
+    [235, 'user', 'I can, from 10. Shall I bring the van?'],
+    [210, 'assistant', 'Sam: Yes please, that would save us two trips'],
   ],
   m6q8a2b5: [
     [1530, 'user', 'Bump the dependencies and check nothing breaks.'],

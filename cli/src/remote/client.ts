@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Entry } from '../catalog.js';
-import type { AgentName } from '../model.js';
+import { isAgent, type AgentName } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { redactText } from '../sync/redact.js';
@@ -104,12 +104,14 @@ export class RemoteClient {
   }
 
   /** Where a session lives and how that machine names it. */
-  target(e: Entry): { machine: string; machineName: string; session: string } {
+  target(e: Entry): { machine: string; machineName: string; session: string; agent: AgentName } {
+    if (!isAgent(e.agent)) throw new Error(`${e.id} is from ${e.agent}, which sf only reads. To ask an agent about it: sf fork ${e.id}`);
+    const agent = e.agent;
     if (e.remoteId) {
       if (!e.machineId) throw new Error(`Don't know which machine ${e.id} is on.`);
-      return { machine: e.machineId, machineName: e.machine ?? 'that machine', session: e.remoteId };
+      return { machine: e.machineId, machineName: e.machine ?? 'that machine', session: e.remoteId, agent };
     }
-    return { machine: this.self, machineName: 'this machine', session: cloudId(this.self, e.agent, e.account, e.nativeId) };
+    return { machine: this.self, machineName: 'this machine', session: cloudId(this.self, e.agent, e.account, e.nativeId), agent };
   }
 
   /** Teammates' machines, from the database (fresh when `again`). */
@@ -160,7 +162,7 @@ export class RemoteClient {
           : `${t.machineName} can't take remote commands yet: run "sf remote on" there (it publishes its key).`,
       );
     }
-    const command = make({ session: t.session, agent: e.agent, account: e.account, nativeId: e.nativeId });
+    const command = make({ session: t.session, agent: t.agent, account: e.account, nativeId: e.nativeId });
     // Redacted like everything else that goes up.
     if (command.kind === 'send') Object.assign(command, { text: redactText(command.text, e.cwd), by: author() });
     if (command.kind === 'answer' && command.message) command.message = redactText(command.message, e.cwd);

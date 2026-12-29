@@ -136,6 +136,7 @@ impl Progress {
         match agent {
             Agent::Claude => self.claude(line),
             Agent::Codex => self.codex(line),
+            Agent::Addon(_) => {}
         }
     }
 
@@ -474,6 +475,10 @@ pub fn report() -> Outcome {
     let accounts = list_accounts();
     let open = open_at_work(&accounts);
     for e in list_sessions(&accounts) {
+        // What an add-on read is never at work.
+        if matches!(e.agent, Some(Agent::Addon(_))) {
+            continue;
+        }
         let Ok(st) = std::fs::metadata(&e.path) else { continue };
         let was = sessions.get(&e.path);
         let mtime = mtime_ms(&st);

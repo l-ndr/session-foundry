@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentName } from '../model.js';
+import type { Source } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { ACTIVE_WITHIN_MS } from '../sync/progress.js';
@@ -46,7 +46,7 @@ export interface SentRecord {
   at: string;
   /** How the session is listed, for the answer. */
   id?: string;
-  agent?: AgentName;
+  agent?: Source;
   account?: string;
   cwd?: string;
   /** A sign-in: what the target answered. */
@@ -115,7 +115,7 @@ export function remember(rec: SentRecord) {
 }
 
 /** A record for a command just sent. */
-export function record(sent: Sent, kind: SentRecord['kind'], about: { id?: string; agent?: AgentName; account?: string; cwd?: string }): SentRecord {
+export function record(sent: Sent, kind: SentRecord['kind'], about: { id?: string; agent?: Source; account?: string; cwd?: string }): SentRecord {
   return {
     command: sent.row.id,
     kind,

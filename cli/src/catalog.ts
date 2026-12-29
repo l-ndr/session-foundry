@@ -1,14 +1,25 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { listAccounts, type Account } from './accounts.js';
-import { ADAPTERS } from './agents/index.js';
-import { soundInfo, type SessionInfo } from './model.js';
+import { listAccounts } from './accounts.js';
+import { addonHome, addonsWithSessions } from './agents/addon.js';
+import { readerOf } from './agents/index.js';
+import { soundInfo, type SessionInfo, type Source } from './model.js';
 import { fileContainsAll, isCloudId, makeStateDir, oneLine, sfStateDir, shortHash, writePrivate } from './util.js';
 
 export interface Entry extends SessionInfo {
   /** The id shown to the user, usually short, e.g. "k3f9". */
   id: string;
 }
+
+/** A folder of transcripts, and what to call it. */
+interface Shelf {
+  agent: Source;
+  name: string;
+  dir: string;
+}
+
+/** What add-ons brought. */
+const fromAddons = (): Shelf[] => addonsWithSessions().map((agent) => ({ agent, name: 'default', dir: path.join(addonHome(agent), 'sessions') }));
 
 interface CacheEntry {
   mtimeMs: number;
@@ -26,7 +37,7 @@ function cacheFile() {
  * path, size and mtime, so repeated runs only re-read files that changed. The
  * native upload shares it, and needs titles longer than they are shown (RAW_TEXT).
  */
-export function listSessions(accounts: Account[] = listAccounts()): Entry[] {
+export function listSessions(accounts: Shelf[] = [...listAccounts(), ...fromAddons()]): Entry[] {
   let saved = '';
   let cache: Record<string, CacheEntry> = {};
   try {
@@ -50,8 +61,8 @@ export function listSessions(accounts: Account[] = listAccounts()): Entry[] {
   return assignShortIds(infos);
 }
 
-function listWithCache(acct: Account, cache: Record<string, CacheEntry>, next: Record<string, CacheEntry>): SessionInfo[] {
-  const a = ADAPTERS[acct.agent];
+function listWithCache(acct: Shelf, cache: Record<string, CacheEntry>, next: Record<string, CacheEntry>): SessionInfo[] {
+  const a = readerOf(acct.agent);
   const out: SessionInfo[] = [];
   const titles = a.titles?.(acct.dir);
   for (const file of a.files(acct.dir)) {
