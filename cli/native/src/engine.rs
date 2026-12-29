@@ -673,6 +673,9 @@ fn read_session(
     }
     let file = Path::new(&e.path).file_name().unwrap_or_default().to_string_lossy();
     meta.insert("file".into(), red.text(&file).into());
+    if let Some(icon) = matches!(agent, Agent::Addon(_)).then(|| crate::addons::icon(agent.name())).flatten() {
+        meta.insert("icon".into(), icon.into());
+    }
     if local {
         meta.insert("local".into(), true.into());
     }

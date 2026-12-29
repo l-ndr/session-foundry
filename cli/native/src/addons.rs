@@ -196,6 +196,18 @@ fn program(name: &str, folder: &Path) -> Result<std::process::Command, String> {
     Ok(cmd)
 }
 
+/// What the web app shows an add-on's sessions with, if it brings a sound one. The shape of an SVG path and nothing
+/// else, since it is someone else's and goes into a web page. ICON in cli/src/addons.ts is the same, and says what is wrong.
+pub fn icon(name: &str) -> Option<String> {
+    let (_, folder) = added().into_iter().find(|(n, _)| n == name)?;
+    let m: Value = serde_json::from_str(&std::fs::read_to_string(folder.join("sf-addon.json")).ok()?).ok()?;
+    str_of(&m, "icon").filter(|d| is_icon(d)).map(String::from)
+}
+
+fn is_icon(d: &str) -> bool {
+    (2..=2000).contains(&d.len()) && d.starts_with(['M', 'm']) && d.bytes().all(|b| b.is_ascii_digit() || b"MmZzLlHhVvCcSsQqTtAaEe+-., ".contains(&b))
+}
+
 fn private_dir(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -372,6 +384,14 @@ mod tests {
         let four = transcript(&three, &of(&[("assistant", "2026-01-02T09:00:00Z", "new")])).unwrap();
         assert!(four.starts_with(&three) && four.contains("new"));
         assert!(transcript(&four, &of(&[])).is_none());
+    }
+
+    #[test]
+    fn an_icon_is_the_shape_of_a_path_and_nothing_else() {
+        assert!(is_icon("M5 27l1.8-6A11 11 0 1 1 11 25.4z"));
+        for bad in ["", "M", "5 27", "M0 0\"/><script>", "M0 0 url(x)", "<svg/>", &format!("M{}", "1".repeat(2000))] {
+            assert!(!is_icon(bad), "{bad}");
+        }
     }
 
     #[test]
