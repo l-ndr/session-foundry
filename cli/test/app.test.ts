@@ -77,7 +77,7 @@ const service = (o: object = {}) =>
     tool: async (argv, _stdin, e) => {
       ran.push({ argv, chat: e?.SF_CHAT });
       if (argv[0] === 'stop') throw new Error('No session "nope".');
-      return argv[0] === 'trash' ? [{ id: 'x1', title: `use ghp_${'a1B2'.repeat(9)}` }] : { state: 'sent', message: 'm-1' };
+      return argv[0] === 'restore' ? [{ id: 'x1', title: `use ghp_${'a1B2'.repeat(9)}` }] : { state: 'sent', message: 'm-1' };
     },
     ...o,
   });
@@ -113,7 +113,7 @@ test('an app that a machine let in has the tools for sessions, which that machin
 
   const tools = (await rpc(token, 'tools/list')).result.tools;
   const acts = tools.filter((t: any) => Object.hasOwn(TOOLS, t.name));
-  assert.deepEqual(acts.map((t: any) => t.name), ['accounts', 'new', 'send', 'replies', 'unsend', 'inbox', 'approve', 'deny', 'stop', 'rm', 'restore', 'trash']);
+  assert.deepEqual(acts.map((t: any) => t.name), ['accounts', 'new', 'send', 'replies', 'inbox', 'approve', 'deny', 'stop', 'rm', 'restore']);
   for (const t of acts) assert.equal(t.annotations.destructiveHint, !t.annotations.readOnlyHint, t.name);
   assert.ok(acts.every((t: any) => !('wait' in t.inputSchema.properties)));
   assert.match((await rpc(token, 'initialize')).result.instructions, /One of the user's machines acts for this app/);
@@ -125,7 +125,7 @@ test('an app that a machine let in has the tools for sessions, which that machin
     assert.deepEqual(ran.at(-1), { argv: ['send', '--json', '--', 'k3f9', '--now do it'], chat: `app-${app.id}` });
     assert.equal(await call(token, 'stop', { id: 'nope' }), 'refused: No session "nope".');
     // What only this machine knows leaves it redacted.
-    assert.deepEqual(await call(token, 'trash'), [{ id: 'x1', title: 'use [REDACTED:github_token]' }]);
+    assert.deepEqual(await call(token, 'restore'), [{ id: 'x1', title: 'use [REDACTED:github_token]' }]);
     // The rules of the commands hold: an approval names what the user was shown.
     const n = ran.length;
     assert.match(await call(token, 'approve', { id: 'k3f9' }), /refused: request is required/);
@@ -163,25 +163,25 @@ test("the machine holds an app to its tools, its own key and its own machine, wh
   for (const name of ['upgrade', 'accounts_login', 'skills_save', 'constructor', '__proto__']) assert.match(await ask({ kind: 'tool', name, input: {} }), /failed: An app can't ask for that/, name);
   // None of a browser's or a machine's commands, nor a browser's key.
   for (const kind of ['screen', 'send', 'start', 'login', 'team', 'upgrade']) assert.equal(await ask({ kind }), `rejected: an app can't send ${kind}`);
-  assert.match(await ask({ kind: 'tool', name: 'trash', input: {} }, { key: browserKey(keys, app.id) }), /bad signature/);
+  assert.match(await ask({ kind: 'tool', name: 'restore', input: {} }, { key: browserKey(keys, app.id) }), /bad signature/);
   // Only the machine that made its code acts for it. (This folder's device key stands for the laptop's.)
   const { code } = await createBrowserPairing({ keys, cfg: { ...cfg, machineId: OTHER }, sb }, true);
   assert.ok(code);
   fake.tables.sf_browsers.push({ id: offer.p_browser, name: 'Claude', machine_id: OTHER, sig: offer.p_browser_sig, removed_at: null });
-  assert.equal(await ask({ kind: 'tool', name: 'trash', input: {} }, { from: offer.p_browser }), 'rejected: another machine let that app in');
+  assert.equal(await ask({ kind: 'tool', name: 'restore', input: {} }, { from: offer.p_browser }), 'rejected: another machine let that app in');
   savePolicy({ enabled: false });
-  assert.match(await ask({ kind: 'tool', name: 'trash', input: {} }), /turned off on this machine/);
+  assert.match(await ask({ kind: 'tool', name: 'restore', input: {} }), /turned off on this machine/);
   savePolicy({ enabled: true });
   assert.equal(ran.length, n, 'nothing ran');
-  assert.equal(await ask({ kind: 'tool', name: 'trash', input: {} }), 'done: [{"id":"x1","title":"use [REDACTED:github_token]"}]');
+  assert.equal(await ask({ kind: 'tool', name: 'restore', input: {} }), 'done: [{"id":"x1","title":"use [REDACTED:github_token]"}]');
   // A browser asks for no tool.
   await createBrowserPairing({ keys, cfg, sb });
   Object.assign(browser, { id: offer.p_browser });
   fake.tables.sf_browsers.push({ id: browser.id, name: 'Safari on Mac', machine_id: MACHINE, sig: offer.p_browser_sig, removed_at: null });
-  await ask({ kind: 'tool', name: 'trash', input: {} }, { from: browser.id, key: browserKey(keys, browser.id) });
+  await ask({ kind: 'tool', name: 'restore', input: {} }, { from: browser.id, key: browserKey(keys, browser.id) });
   assert.equal(ran.length, n + 1);
   fake.tables.sf_browsers.find((b) => b.id === app.id).removed_at = new Date().toISOString();
-  assert.match(await ask({ kind: 'tool', name: 'trash', input: {} }), /^rejected: /);
+  assert.match(await ask({ kind: 'tool', name: 'restore', input: {} }), /^rejected: /);
   assert.equal(ran.length, n + 1);
   svc.closeAll();
 });

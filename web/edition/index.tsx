@@ -31,7 +31,7 @@ export const JOIN_NOTE = '';
 
 /** What to send someone invited to a team. This address is only on this computer, so they join from a terminal. */
 export function invitation(team: string, email: string, _site: string) {
-  const text = `Install sf (${DOCS}/#install), then run these in your terminal:\n\n${projectLogin} --email ${email}\nsf permission join ${team}`;
+  const text = `Install sf (${DOCS}/#install), then run these in your terminal:\n\n${projectLogin} --email ${email}\nsf team join ${team}`;
   return { copy: { label: 'Copy the steps', text }, mail: text };
 }
 

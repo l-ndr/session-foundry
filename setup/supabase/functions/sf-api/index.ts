@@ -22,7 +22,7 @@
 // make): those commands are tools of sf mcp (cli/src/mcp.ts, tools.ts), and here they are
 // refused with where to run them, but for an app that a machine let in.
 //
-// Such an app (sf machines add --app, then the page that connects it) has a key
+// Such an app (sf trust app, then the page that connects it) has a key
 // of its own, which its machine takes commands with (cli/src/remote/browser.ts). It is
 // kept on the app's token (sf_tokens.app_key), locked with the token itself, of which
 // there is only a hash here: so neither the database nor this function can
@@ -46,7 +46,7 @@
 //
 // Agents on a machine with sf connect through `sf mcp` (cli/src/mcp.ts), which
 // adds the machine's sign-in. Agents elsewhere use a long-lived token from
-// `sf tokens create` (POST /sf-api/tokens): each is a Supabase session of its
+// `sf trust token` (POST /sf-api/tokens): each is a Supabase session of its
 // own, kept in sf_tokens by its refresh token, so a request with one runs as
 // the user under row-level security like any other. Deployed with
 // --no-verify-jwt like sf's other functions; every token is checked here,
@@ -586,11 +586,8 @@ export const OPS: Record<string, Op> = {
     manager: true,
     description:
       "The user's saved skills (procedures their agents wrote down to use again): name, description, version. Look here before working out how to do something from scratch; skills_show reads one.",
-    input: { removed: { type: 'boolean', description: 'The removed ones instead; skills_restore brings one back.' } },
-    async run(c, a) {
-      const rows = await c.all('sf_skills', `select=name,description,version,updated_at&deleted_at=${a.removed ? 'not.is.null' : 'is.null'}&order=name.asc`);
-      return { skills: rows };
-    },
+    input: {},
+    run: (c) => skillsThat(c, 'is.null'),
   },
 
   skills_show: {
@@ -656,10 +653,10 @@ export const OPS: Record<string, Op> = {
     rest: true,
     signedIn: true,
     writes: true,
-    description: 'Brings a removed skill back.',
+    description: 'Brings a removed skill back. Without a name it only lists the removed ones.',
     input: { name: { type: 'string', description: 'The skill name.' } },
-    required: ['name'],
     async run(c, a) {
+      if (a.name === undefined) return skillsThat(c, 'not.is.null');
       await findSkill(c, a.name, true);
       await c.update('sf_skills', `name=eq.${a.name}`, { deleted_at: null, machine_id: null });
       return { name: a.name, restored: true };
@@ -699,6 +696,9 @@ export const OPS: Record<string, Op> = {
     },
   },
 };
+
+/** The caller's skills that are there, or the removed ones. */
+const skillsThat = async (c: Caller, deleted: 'is.null' | 'not.is.null') => ({ skills: await c.all('sf_skills', `select=name,description,version,updated_at&deleted_at=${deleted}&order=name.asc`) });
 
 /** One of the caller's skills, or one they removed. */
 async function findSkill(c: Caller, name: string, removed = false): Promise<Json> {
@@ -753,7 +753,7 @@ async function withPeople(c: Caller, names: Names, rows: Json[]): Promise<Names>
 async function ownerFor(c: Caller, s: Json, action: 'sf:ReadFiles' | 'sf:ReadTranscript'): Promise<string> {
   const owner = await c.rpc('sf_team_read', { session: s.id, act: action });
   if (!owner) {
-    const fix = s.owner_id === c.user ? 'this token was made without it (sf tokens create --action)' : 'a team admin can grant it (sf permission grant)';
+    const fix = s.owner_id === c.user ? 'this token was made without it (sf trust token --action)' : 'a team admin can grant it (sf team grant)';
     throw new Refused(`Not allowed: ${action} on that session; ${fix}.`);
   }
   return owner;
@@ -1026,7 +1026,7 @@ async function tokenLock(token: string): Promise<Uint8Array<ArrayBuffer>> {
 const WAIT_MS = 75_000;
 /** How long it may still start on it: EXPIRY_MS in cli/src/remote/protocol.ts. */
 const TOOL_TTL_MS = 60_000;
-const AGAIN = 'the user disconnects this app in the web app (Settings) and connects it again, with a new code from sf machines add --app.';
+const AGAIN = 'the user disconnects this app in the web app (Settings) and connects it again, with a new code from sf trust app.';
 
 /** The machine that let this app in. It alone acts for the app. */
 async function appMachine(c: Caller, app: App): Promise<{ id: string; name: string; last_seen: string }> {
@@ -1206,18 +1206,18 @@ async function fromToken(env: Env, token: string): Promise<Who | undefined> {
   const rows = await auth(env, `/rest/v1/sf_tokens?select=id,owner_id,refresh_token,access_token,expires_at,created_at,last_used_at,app,app_key&token_hash=eq.${sha256(token)}`, service);
   const row = rows?.[0];
   if (!row) return undefined;
-  // A token nobody used for 90 days stops working; sf tokens create makes a new one.
+  // A token nobody used for 90 days stops working; sf trust token makes a new one.
   if (Date.now() - Date.parse(row.last_used_at ?? row.created_at ?? new Date().toISOString()) > TOKEN_IDLE_MS) return undefined;
   const app = row.app ? { id: row.app, key: await open(await tokenLock(token), row.app_key, `sf-app-key:${row.app}`) } : undefined;
   if (row.access_token && Date.parse(row.expires_at) - Date.now() > 60_000) {
-    // sf tokens shows when each was last used, to the minute; a write per request would be more than that needs.
+    // sf trust shows when each was last used, to the minute; a write per request would be more than that needs.
     if (!row.last_used_at || Date.now() - Date.parse(row.last_used_at) > 60_000) {
       await auth(env, `/rest/v1/sf_tokens?id=eq.${row.id}`, { ...service, method: 'PATCH', body: { last_used_at: new Date().toISOString() } });
     }
     return { id: row.owner_id, auth: `Bearer ${row.access_token}`, app };
   }
-  // Auth answers 400 once the token's sign-in was ended, as sf machines revoke ends every one, and never
-  // takes that refresh token again: the row goes, so sf tokens lists no token that can't work. Any other
+  // Auth answers 400 once the token's sign-in was ended, as sf trust rm ends every one, and never
+  // takes that refresh token again: the row goes, so sf trust lists no token that can't work. Any other
   // failure may pass, and keeps it.
   const s = await auth(env, '/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: row.refresh_token } }).catch(async (err) => {
     if (/: 400$/.test((err as Error).message)) await auth(env, `/rest/v1/sf_tokens?id=eq.${row.id}`, { ...service, method: 'DELETE' }).catch(() => undefined);
@@ -1267,7 +1267,7 @@ const TOKEN_ACTIONS = ['sf:SaveSession'];
 const SESSION_READS = ['sf:ReadSession', 'sf:ReadTranscript', 'sf:ReadFiles'];
 
 /**
- * A token's scope, as sf tokens create --project/--action gives it: checked here, enforced by the database.
+ * A token's scope, as sf trust token --project/--action gives it: checked here, enforced by the database.
  * An action is one the database knows (sf_actions), since a scope that names another would allow nothing and say so nowhere.
  */
 async function tokenScope(env: Env, who: Who, x: unknown): Promise<{ projects?: string[]; actions?: string[] } | null> {
@@ -1323,7 +1323,7 @@ async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown, let
   if (!who.email) throw new Refused('Your account has no email to make a session with.');
   // Each token is a session in Supabase Auth and a row here, so a person has only so many.
   const has = await auth(env, `/rest/v1/sf_tokens?select=id&limit=${MAX_TOKENS}`, { authz: who.auth });
-  if (has.length >= MAX_TOKENS) throw new Refused(`You have ${MAX_TOKENS} tokens, the most a person can: sf tokens lists them, and sf tokens revoke <name> removes one.`);
+  if (has.length >= MAX_TOKENS) throw new Refused(`You have ${MAX_TOKENS} tokens, the most a person can: sf trust lists them, and sf trust rm <name> removes one.`);
   const service = { key: env.serviceKey };
   const link = await auth(env, '/auth/v1/admin/generate_link', { ...service, body: { type: 'magiclink', email: who.email } });
   const p = link?.properties ?? link;
@@ -1365,7 +1365,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     const given = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     const who = given.startsWith(TOKEN_PREFIX) ? await fromToken(env, given) : given ? await user(env, `Bearer ${given}`) : undefined;
     if (!who) {
-      return new Response(JSON.stringify({ error: 'Sign in first: an access token from sf (sf mcp sends it), or a token from sf tokens create.' }), {
+      return new Response(JSON.stringify({ error: 'Sign in first: an access token from sf (sf mcp sends it), or a token from sf trust token.' }), {
         status: 401,
         headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer' },
       });
@@ -1376,7 +1376,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
     }
     // A token makes no tokens: only a signed-in machine can, so a leaked one can't spread.
     if (route === 'tokens') {
-      if (given.startsWith(TOKEN_PREFIX) || req.method !== 'POST') return answer({ error: 'Make tokens with sf tokens create, on a machine signed in to sf.' }, 403);
+      if (given.startsWith(TOKEN_PREFIX) || req.method !== 'POST') return answer({ error: 'Make tokens with sf trust token, on a machine signed in to sf.' }, 403);
       const body = await req.json().catch(() => ({}));
       return answer(await makeToken(env, who, body?.name, body?.scope, body?.app));
     }

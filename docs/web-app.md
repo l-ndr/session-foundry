@@ -65,7 +65,8 @@ The link works once, within the hour. For a new one, start the app again, or run
 `sf login --web http://127.0.0.1:3000`. You can also sign in with a code by email.
 
 To add another computer to your project, open **Machines**, **Add a machine**, and press **Get a code**.
-The page has the command that asks for it.
+The page has the command that asks for it. Or run `sf trust machine` on a computer that is in: its code
+needs no passphrase.
 
 Only this computer can open it, and your data stays in your own Supabase project.
 On another computer, start it there the same way.
@@ -79,7 +80,7 @@ Write in the box under a session, or on its card on Now, and the message goes to
 take it back. To allow something it asks permission for, press **Attach**: its own screen
 shows, live, and you type in it.
 
-The first time you do either, run `sf machines add --browser` on any of your machines and type the code
+The first time you do either, run `sf trust browser` on any of your machines and type the code
 it shows. The session's machine needs `sf remote on`.
 Commands copied from the dashboard use the full session ID so you can run them on
 any machine signed in to the same project.
@@ -116,7 +117,7 @@ sf-setup --email <their email>
 ```
 
 They see only their own sessions. To share some, make a [team](teams.md), on the
-Team page or with `sf permission`. Inviting someone to a team allows their email too.
+Team page or with `sf team`. Inviting someone to a team allows their email too.
 
 ## If something is wrong
 

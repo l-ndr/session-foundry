@@ -37,11 +37,11 @@ page, once each is switched on in Supabase Auth.
   (`components/chat.tsx`). One the machine has taken shows here until the transcript has it.
 - **Attach** goes from the browser to the session's machine: an encrypted command in
   `sf_commands`, then a private Realtime channel (`lib/live.ts`, `lib/wire.ts`,
-  `components/attach.tsx`). The browser's key comes from `sf machines add --browser` and stays in
+  `components/attach.tsx`). The browser's key comes from `sf trust browser` and stays in
   its IndexedDB. The machine's side is `cli/src/remote/browser.ts`; the two change together.
 - **Sign-in** is Supabase Auth: an emailed code, or a provider in `SIGN_IN_WITH`.
   Only an address in `sf_allowed_emails` can make an account.
-- **Team** pages call the same database functions as `sf permission`
+- **Team** pages call the same database functions as `sf team`
   (`lib/team.ts`), which make every decision. Access draws who can reach what,
   from `app_team_access`, which asks sf's own check about each person and folder.
 - **The database** functions only this app calls are at the end of

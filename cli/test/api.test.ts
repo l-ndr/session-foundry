@@ -479,7 +479,7 @@ test('long-lived tokens: made by a signed-in caller, read as that user, refreshe
   const asked = fake.requests.length;
   const full = await req('/tokens', 'Bearer at', { name: 'one more' });
   assert.equal(full.status, 400);
-  assert.match((await full.json()).error, /You have 50 tokens, the most a person can: sf tokens lists them, and sf tokens revoke <name> removes one\./);
+  assert.match((await full.json()).error, /You have 50 tokens, the most a person can: sf trust lists them, and sf trust rm <name> removes one\./);
   assert.ok(!fake.requests.slice(asked).some((r) => r.url.startsWith('/auth/v1/admin')), 'no session was made for it');
   fake.tables.sf_tokens = fake.tables.sf_tokens.filter((t) => !filler.includes(t));
   assert.equal((await req('/tokens', 'Bearer at', { name: 'the fiftieth' })).status, 200);
@@ -504,10 +504,10 @@ test('a token whose sign-in was ended is refused and no longer listed; a refresh
     row().expires_at = new Date(0).toISOString();
     assert.equal((await req(`Bearer ${made.token}`)).status, 401, 'Auth is down');
     assert.ok(row(), 'which may pass: the token is kept');
-    // sf machines revoke ended every other sign-in, this token's too: Auth takes its refresh token no more.
+    // sf trust rm ended every other sign-in, this token's too: Auth takes its refresh token no more.
     answer = 400;
     assert.equal((await req(`Bearer ${made.token}`)).status, 401);
-    assert.equal(row(), undefined, 'sf tokens no longer lists it');
+    assert.equal(row(), undefined, 'sf trust no longer lists it');
     assert.equal((await req(`Bearer ${made.token}`)).status, 401);
   } finally {
     globalThis.fetch = fake.impl;

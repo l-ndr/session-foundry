@@ -27,7 +27,27 @@ const save = (list) => {
   fs.writeFileSync(tmp, JSON.stringify(list));
   fs.renameSync(tmp, STATE);
 };
-const update = (id, patch) => save(load().map((s) => (s.sessionId === id ? { ...s, ...patch } : s)));
+// Every session changes the one list, so one at a time: else a session that ends its turn writes back a list without the one just started.
+const change = (to) => {
+  const lock = `${STATE}.lock`;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST' && err.code !== 'EPERM') throw err; // EPERM: Windows, while it is being removed
+      // Left by one that was stopped while it held it.
+      if (Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 2000) fs.rmSync(lock, { recursive: true, force: true });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    save(to(load()));
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+};
+const update = (id, patch) => change((list) => list.map((s) => (s.sessionId === id ? { ...s, ...patch } : s)));
 if (args[0] !== '__session' && process.env.FAKE_AGENT_LOG) fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ bg: true, args, cwd: process.cwd() }) + '\n');
 
 if (args[0] === '--help') {
@@ -81,9 +101,12 @@ if (args[0] === '--help') {
   const copy = known && (known.pid || process.env.FAKE_BG_COPY);
   const sessionId = copy ? randomUUID() : (resume ?? randomUUID());
   const s = copy ? { ...known, id: sessionId.slice(0, 8), sessionId } : known ?? { id: sessionId.slice(0, 8), sessionId, name: opt('--name'), cwd: process.cwd(), settings: JSON.parse(opt('--settings') ?? '{}') };
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '__session', JSON.stringify({ sessionId, prompt, settings: s.settings })], { detached: true, stdio: 'ignore', cwd: process.cwd(), env: process.env });
-  child.unref();
-  save([...list.filter((x) => x.sessionId !== sessionId), { ...s, pid: child.pid, state: 'working', status: 'busy' }]);
+  // Started and listed in one step, so that the session finds itself in the list.
+  change((now) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '__session', JSON.stringify({ sessionId, prompt, settings: s.settings })], { detached: true, stdio: 'ignore', cwd: process.cwd(), env: process.env });
+    child.unref();
+    return [...now.filter((x) => x.sessionId !== sessionId), { ...s, pid: child.pid, state: 'working', status: 'busy' }];
+  });
   console.log(process.env.FAKE_BG_TWIN ? `\x1b[32mbackgrounded · ${s.id}\x1b[0m` : `backgrounded · ${s.id}`);
 } else if (args[0] === '__session') {
   const { sessionId, prompt, settings } = JSON.parse(args[1]);

@@ -157,7 +157,7 @@ export function verify(keys: Keys, message: string, signature: string): boolean 
 }
 
 /**
- * Pairing codes (sf machines add): 12 characters of Crockford's base32, 60
+ * Pairing codes (sf trust machine): 12 characters of Crockford's base32, 60
  * bits, shown as XXXX-XXXX-XXXX. No character of a code is stored or sent
  * anywhere: Supabase gets only what pairingSecrets makes of all 12. Typing is
  * forgiving: case, dashes and spaces don't matter, and O, I and L read as 0,
@@ -194,7 +194,7 @@ export function pairingSecrets(code: string): { id: string; auth: string; wrap: 
 }
 
 /**
- * The same for a browser's code (sf machines add --browser). PBKDF2, since
+ * The same for a browser's code (sf trust browser). PBKDF2, since
  * browsers have no scrypt; web/lib/wire.ts does the same there. `app`: one for an app
  * (--app), which finds nothing where a browser's is asked for, nor the other way round.
  */

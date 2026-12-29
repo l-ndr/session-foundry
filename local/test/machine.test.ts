@@ -116,7 +116,7 @@ test('a session is started, approved, written to, stopped, deleted and brought b
   assert.equal(existsSync(file), false);
   assert.ok(existsSync(path.join(own, 'trash')), 'in the trash of sf itself');
   assert.deepEqual((await post('sf-api/ls')).body.sessions, []);
-  const [gone] = (await post('sf-local/trash')).body;
+  const [gone] = (await post('sf-local/restore')).body;
   assert.equal(gone.title, 'please RUN_TOOL');
   assert.equal((await post('sf-local/restore', { id: gone.id })).status, 200);
   assert.ok(existsSync(file));

@@ -2,7 +2,7 @@
 // live, from the machine it runs on. The page puts a command in the person's own Supabase
 // project and meets the machine on a private Realtime channel, both under their
 // sign-in and both encrypted (wire.ts). The key that makes a machine listen is this
-// browser's own, from sf machines add --browser. It stays in the browser's
+// browser's own, from sf trust browser. It stays in the browser's
 // storage and never goes to the site.
 
 import { createBrowserClient } from '@supabase/ssr';
@@ -52,7 +52,7 @@ function browserName(): string {
   return on ? `${app} on ${on}` : app;
 }
 
-/** Spends a code from sf machines add: the id it lets in, and that one's key, still wrapped. */
+/** Spends a code from sf trust machine: the id it lets in, and that one's key, still wrapped. */
 async function claim(typed: string, name: string, app = false) {
   const code = cleanCode(typed);
   if (!code) throw new Error('A code looks like XXXX-XXXX-XXXX.');
@@ -63,7 +63,7 @@ async function claim(typed: string, name: string, app = false) {
   return { wrap, id: data[0].id as string, wrapped: data[0].wrapped_key as string };
 }
 
-/** Lets this browser in, with the code from sf machines add --browser. */
+/** Lets this browser in, with the code from sf trust browser. */
 export async function letIn(typed: string): Promise<Me> {
   const { wrap, id, wrapped } = await claim(typed, browserName());
   const me: Me = { id, key: await unwrapKey(wrap, wrapped, id) };
@@ -72,7 +72,7 @@ export async function letIn(typed: string): Promise<Me> {
   return me;
 }
 
-/** Lets an app in, with the code from sf machines add --app: what sf-api needs to make its token (sessionfoundry.ai's page that connects one). */
+/** Lets an app in, with the code from sf trust app: what sf-api needs to make its token (sessionfoundry.ai's page that connects one). */
 export async function letInApp(typed: string, name: string): Promise<{ id: string; key: string }> {
   const { wrap, id, wrapped } = await claim(typed, name, true);
   return { id, key: await appKey(wrap, wrapped, id) };

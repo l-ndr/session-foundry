@@ -75,7 +75,7 @@ create table if not exists public.sf_machines (
   -- Its X25519 public key: what teammates seal commands and live events to,
   -- since they don't share its content key.
   seal_key text,
-  -- What its owner offers the team (sf permission put machine), kept here so the
+  -- What its owner offers the team (sf team put machine), kept here so the
   -- database can refuse early and say why: teammates with the grant may send to,
   -- approve, stop and attach to its sessions, and start them. It is an offer only:
   -- the machine takes their commands once its owner agreed there with their keys
@@ -90,13 +90,13 @@ create table if not exists public.sf_machines (
 
 create index if not exists sf_machines_owner on public.sf_machines (owner_id);
 
--- Browsers that may open sessions from the web app (`sf machines add --browser`).
+-- Browsers that may open sessions from the web app (`sf trust browser`).
 -- Each has a key of its own, which every machine of the owner makes again from the
 -- content key and the browser's id, so nothing secret is kept here. Only
 -- app_browser_claim adds one, on the word of the machine that made its code:
 -- that machine's signature over the browser's id, which the owner's machines check
 -- before they take anything from the browser (cli/src/remote/browser.ts).
--- An app that a machine let in (`sf machines add --app`) is a row here too, with a
+-- An app that a machine let in (`sf trust app`) is a row here too, with a
 -- signature and a key of its own kind; its token names it (sf_tokens.app).
 -- A row is never deleted. Removing a browser sets removed_at, for good, so its id
 -- can't be let in a second time, and its owner reads it no more (sf_read).
@@ -303,7 +303,7 @@ begin
 end $$;
 
 -- A sign-in that was ended stops at once. Supabase's API asks only whether an access token is
--- signed and not expired, and it stays both for up to an hour after sf machines revoke, sf logout
+-- signed and not expired, and it stays both for up to an hour after sf trust rm, sf logout
 -- or a deleted token ended its session. Every token names its session, and Auth deletes the
 -- session's row when it ends, so the policies ask for the row: sf_signed_in on every table
 -- (below, after the last of them is made), and the files and the Realtime channels with theirs.
@@ -350,7 +350,7 @@ $$;
 -- there can be changed and deleted whatever became of its machine, so a revoked machine's
 -- sessions are still trashed, restored and pruned (sf rm, sf restore, sf sync prune); changed,
 -- it still belongs to a machine and a session of yours. None of this can tell which machine
--- is asking. What keeps a revoked one out is its sign-in, which sf machines revoke ends
+-- is asking. What keeps a revoked one out is its sign-in, which sf trust rm ends
 -- (sf_session_live). Each command has its own policy, never one "for all": Postgres would add
 -- that to the read policy (sf_read, in "Teams" below) with an "or", and then read everyone's
 -- rows to find yours.
@@ -746,7 +746,7 @@ revoke execute on function public.sf_prune_remote() from public, anon, authentic
 -- this again keeps one job, with the same id and run history.
 select cron.schedule('sf-prune-remote', '17 * * * *', 'select public.sf_prune_remote()');
 
--- Pairing: `sf machines add` on a machine that is set up makes a one-time
+-- Pairing: `sf trust machine` on a machine that is set up makes a one-time
 -- code, and `sf login` on a new machine takes it instead of an emailed one.
 -- The code is XXXX-XXXX-XXXX, and no character of it reaches Supabase. On the
 -- machines the whole code goes through scrypt (PBKDF2 for a browser's code, which
@@ -761,7 +761,7 @@ select cron.schedule('sf-prune-remote', '17 * * * *', 'select public.sf_prune_re
 -- spent by sf_pair_claim, which only the sf-pair Edge Function can call: one
 -- use, within 10 minutes. A code with one character wrong names no row at all,
 -- so there are no wrong tries to count, and nothing for a guess to use up.
--- A code for a browser (`sf machines add --browser`) is the same but for what it
+-- A code for a browser (`sf trust browser`) is the same but for what it
 -- carries: `browser` is set, with the machine's signature that lets it in
 -- (browser_sig), wrapped_key is that browser's own key, and only the owner, signed
 -- in already, spends it (app_browser_claim). It signs nobody in.
@@ -845,7 +845,7 @@ grant execute on function public.sf_pair_create(text, text, text, uuid, uuid, te
 revoke execute on function public.sf_pair_claim(text, text) from public, anon, authenticated;
 grant execute on function public.sf_pair_claim(text, text) to service_role;
 
--- Long-lived tokens for the API and MCP (sf tokens), for agents on machines
+-- Long-lived tokens for the API and MCP (sf trust), for agents on machines
 -- without sf. Each token is a Supabase session of its own, kept here by its
 -- refresh token, so a request with it runs as you, under row-level security,
 -- like any other. The token itself is never stored, only its SHA-256. The
@@ -862,7 +862,7 @@ create table if not exists public.sf_tokens (
   expires_at timestamptz,
   created_at timestamptz not null default now(),
   last_used_at timestamptz,
-  -- sf tokens create --project/--action: the token's own Supabase session (its session_id claim) and what it may read.
+  -- sf trust token --project/--action: the token's own Supabase session (its session_id claim) and what it may read.
   session_id uuid,
   scope jsonb,
   -- For an app that a machine let in: its row in sf_browsers, and its key there, locked with the token.
@@ -1035,7 +1035,7 @@ create table if not exists public.sf_teams (
 create table if not exists public.sf_members (
   team_id uuid not null references public.sf_teams on delete cascade,
   email text not null check (email = lower(email) and email like '%_@_%'),
-  -- Set when the person accepts (sf permission join); until then an invite.
+  -- Set when the person accepts (sf team join); until then an invite.
   user_id uuid references auth.users on delete cascade,
   invited_by uuid references auth.users on delete set null,
   invited_at timestamptz not null default now(),
@@ -1091,7 +1091,7 @@ create table if not exists public.sf_bindings (
   scope text not null check (scope = 'team' or scope ~ '^(project|group):.+'),
   granted_by uuid references auth.users on delete set null,
   created_at timestamptz not null default now(),
-  -- A grant can end by itself (sf permission grant --until).
+  -- A grant can end by itself (sf team grant --until).
   expires_at timestamptz,
   unique (team_id, principal, role, scope)
 );
@@ -1121,7 +1121,7 @@ create table if not exists public.sf_audit (
 create index if not exists sf_audit_team on public.sf_audit (team_id, id desc);
 
 -- Guardrails: deny-only policies over the whole team, everyone in it included
--- (sf permission put policy). They can take access away, never give it.
+-- (sf team put policy). They can take access away, never give it.
 create table if not exists public.sf_policies (
   team_id uuid not null references public.sf_teams on delete cascade,
   name text not null check (name ~ '^[a-z][a-z0-9-]{0,39}$'),
@@ -1159,7 +1159,7 @@ alter table public.sf_sessions add column if not exists project text;
 create index if not exists sf_sessions_team on public.sf_sessions (team_id, project) where team_id is not null;
 
 -- A team-owned machine: every session on it is that team's. Like
--- team_commands and team_start, changed only through sf permission
+-- team_commands and team_start, changed only through sf team
 -- (sf_machine_guard). Added here because sf_teams comes after sf_machines.
 alter table public.sf_machines add column if not exists team_id uuid references public.sf_teams on delete set null;
 
@@ -1333,7 +1333,7 @@ begin
     if x -> 'Action' is null or jsonb_typeof(x -> 'Action') not in ('string', 'array') then raise exception 'sf_invalid: a statement needs Action'; end if;
     for v in select jsonb_array_elements_text(case jsonb_typeof(x -> 'Action') when 'array' then x -> 'Action' else jsonb_build_array(x -> 'Action') end) loop
       if not exists (select 1 from unnest(public.sf_actions()) a where public.sf_glob(v, a)) then
-        raise exception 'sf_invalid: no action matches %; sf permission check lists them', v;
+        raise exception 'sf_invalid: no action matches %; sf team check lists them', v;
       end if;
     end loop;
     if x -> 'Resource' is not null then
@@ -1857,7 +1857,7 @@ begin
   return jsonb_build_object('decision', 'DENY');
 end $$;
 
--- ---- sf permission: every change, through these ----
+-- ---- sf team: every change, through these ----
 
 create or replace function public.sf_me() returns table (id uuid, email text)
 language sql stable security definer set search_path = '' as $$
@@ -2024,7 +2024,7 @@ drop trigger if exists sf_team_kept on public.sf_members;
 create constraint trigger sf_team_kept after delete on public.sf_members
   deferrable initially deferred for each row execute function public.sf_team_kept();
 
--- sf permission put team <name>: makes a team (you are its Owner) or changes its settings.
+-- sf team put team <name>: makes a team (you are its Owner) or changes its settings.
 create or replace function public.sf_permission_team(team_name text, machine uuid, base text default null,
   mfa boolean default null, domain text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2064,7 +2064,7 @@ begin
     end if;
     -- What nobody in the team may do is a guardrail's to say: that can't stop the team managing its own rules.
     if exists (select 1 from public.sf_role_statements(t.id, base) x where x.effect = 'Deny') then
-      raise exception 'sf_invalid: % denies, and the base role only gives; sf permission put policy forbids something for everyone', base;
+      raise exception 'sf_invalid: % denies, and the base role only gives; sf team put policy forbids something for everyone', base;
     end if;
     -- The base role reaches every member, the caller too, and has no end: no more than they hold themselves, for good.
     held := public.sf_held_until(t, base, 'team');
@@ -2082,7 +2082,7 @@ begin
   return jsonb_build_object('created', false, 'team', t.name);
 end $$;
 
--- sf permission rm team <name>: Owners only. Its sessions become personal again.
+-- sf team rm team <name>: Owners only. Its sessions become personal again.
 create or replace function public.sf_permission_team_rm(team_name text, machine uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare t public.sf_teams; owners uuid[]; res text;
@@ -2106,7 +2106,7 @@ begin
   return jsonb_build_object('removed', t.name);
 end $$;
 
--- sf permission put member <email>: invites (Admins), or accepts your own invite (me).
+-- sf team invite <email>: invites (Admins), or accepts your own invite (me).
 create or replace function public.sf_permission_member(team_name text, who text, machine uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare t public.sf_teams; me record; m public.sf_members; addr text := lower(trim(who));
@@ -2147,7 +2147,7 @@ begin
   return jsonb_build_object('invited', addr, 'until', now() + interval '7 days');
 end $$;
 
--- sf permission rm member <email>: removes someone, or yourself (me), in one step:
+-- sf team rm member <email>: removes someone, or yourself (me), in one step:
 -- membership, groups, grants, their machines, and their sessions back to personal.
 create or replace function public.sf_permission_member_rm(team_name text, who text, machine uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2198,7 +2198,7 @@ begin
   return jsonb_build_object('removed', addr);
 end $$;
 
--- sf permission put group <name> [--parent p] [--add a,b] [--remove c]
+-- sf team put group <name> [--parent p] [--add a,b] [--remove c]
 create or replace function public.sf_permission_group(team_name text, group_name text, machine uuid,
   parent text default null, add_members text[] default '{}', remove_members text[] default '{}') returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2295,7 +2295,7 @@ begin
   return jsonb_build_object('removed', group_name);
 end $$;
 
--- sf permission put role <name> <file>: {"Role", "Description", "Extends": [...], "Actions": [...],
+-- sf team put role <name> <file>: {"Role", "Description", "Extends": [...], "Actions": [...],
 -- "Statement": [{"Effect", "Action", "Resource", "Condition"}, ...]}.
 create or replace function public.sf_permission_role(team_name text, doc jsonb, machine uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2326,7 +2326,7 @@ begin
   end if;
   foreach p in array acts loop
     if not exists (select 1 from unnest(public.sf_actions()) a where public.sf_glob(p, a)) then
-      raise exception 'sf_invalid: no action matches %; sf permission check lists them', p;
+      raise exception 'sf_invalid: no action matches %; sf team check lists them', p;
     end if;
   end loop;
   foreach p in array ext loop
@@ -2367,7 +2367,7 @@ begin
   end if;
   -- The base role only gives: what nobody in the team may do is a guardrail's to say.
   if not denied and exists (select 1 from public.sf_role_statements(t.id, t.base_role) x where x.effect = 'Deny') then
-    raise exception 'sf_invalid: every member has % through the base role, which can''t deny; sf permission put policy forbids something for everyone', rname;
+    raise exception 'sf_invalid: every member has % through the base role, which can''t deny; sf team put policy forbids something for everyone', rname;
   end if;
   perform public.sf_compile(t.id);
   perform public.sf_log(t.id, 'sf:ManagePolicies', res, 'ALLOW', jsonb_build_object('change', 'role', 'role', doc));
@@ -2390,7 +2390,7 @@ begin
   select string_agg(name, ', ') into used from public.sf_roles where team_id = t.id and role_name = any(extends);
   if used is not null then raise exception 'sf_invalid: % extends it', used; end if;
   if exists (select 1 from public.sf_bindings where team_id = t.id and role = role_name) or (select base_role from public.sf_teams where id = t.id) = role_name then
-    raise exception 'sf_invalid: % is still granted; sf permission ls --who shows where', role_name;
+    raise exception 'sf_invalid: % is still granted; sf team --who shows where', role_name;
   end if;
   delete from public.sf_roles where team_id = t.id and name = role_name;
   perform public.sf_log(t.id, 'sf:ManagePolicies', res, 'ALLOW', jsonb_build_object('change', 'removed role'));
@@ -2408,7 +2408,7 @@ language sql stable security definer set search_path = '' as $$
       and public.sf_held_until(t, b.role, 'team') < coalesce(b.expires_at, 'infinity'))
 $$;
 
--- sf permission put project <name> --repo <pattern> --machine <pattern>
+-- sf team put project <name> --repo <pattern> --machine <pattern>
 create or replace function public.sf_permission_project(team_name text, project_name text, machine uuid,
   repos text[] default '{}', machines text[] default '{}') returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2455,7 +2455,7 @@ begin
   return jsonb_build_object('removed', project_name);
 end $$;
 
--- sf permission grant|revoke <who> <role> --on <scope>. who: an email or group:<name>.
+-- sf team grant|revoke <who> <role> --on <scope>. who: an email or group:<name>.
 -- Allowed when you manage that person or group (team-wide, or as admin of a group
 -- above them), it isn't you or a group you're in, and you hold every action of the
 -- role there yourself, for at least as long as you give it.
@@ -2473,7 +2473,7 @@ begin
   pr := case when who like 'group:%' then who else 'user:' || lower(trim(who)) end;
   res := 'sfn:' || t.name || ':' || case when on_scope = 'team' then 'team' else replace(on_scope, ':', '/') end;
   if pr like 'user:%' and not exists (select 1 from public.sf_members where team_id = t.id and email = substr(pr, 6)) then
-    raise exception 'sf_not_found: % is not in % (sf permission put member invites)', substr(pr, 6), t.name using errcode = 'P0002';
+    raise exception 'sf_not_found: % is not in % (sf team invite invites)', substr(pr, 6), t.name using errcode = 'P0002';
   end if;
   if pr like 'group:%' and not exists (select 1 from public.sf_groups where team_id = t.id and name = substr(pr, 7)) then
     raise exception 'sf_not_found: no group %', substr(pr, 7) using errcode = 'P0002';
@@ -2524,7 +2524,7 @@ begin
     || case when $7 is not null and not undo then jsonb_build_object('until', $7) else '{}' end;
 end $$;
 
--- sf permission check [--as <email>] <action> <resource>
+-- sf team check [--as <email>] <action> <resource>
 create or replace function public.sf_permission_check(act text, res text, as_email text default null) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare who uuid := (select auth.uid()); t public.sf_teams; tname text := substring(res from '^sfn:([a-z0-9-]+):');
@@ -2555,7 +2555,7 @@ language sql stable security definer set search_path = '' as $$
   from (select public.sf_authorize_for((select auth.uid()), 'sf:ReadPermissions', 'sfn:' || t.name || ':team') as d) d
 $$;
 
--- sf permission ls: your teams and invites; for one team, what you may see of it. Without
+-- sf team: your teams and invites; for one team, what you may see of it. Without
 -- sf:ReadPermissions that is your own part: your grants and the roles they name, the folders
 -- the team shares (they say which of your own sessions are the team's) and the sessions in
 -- them that you can see. Not who else is in it, the other roles, or the guardrails.
@@ -2613,7 +2613,7 @@ begin
         and (see_all or me.id in (select public.sf_principal_users(t.id, b.principal)))), '[]'));
 end $$;
 
--- sf permission log: the team's audit log, newest first.
+-- sf team log: the team's audit log, newest first.
 create or replace function public.sf_permission_log(team_name text, n integer default 50)
 returns table (id bigint, at timestamptz, actor text, action text, resource text, decision text, detail jsonb, hash text)
 language plpgsql stable security definer set search_path = '' as $$
@@ -2661,7 +2661,7 @@ begin
     'sf_group_tree(uuid, text)', 'sf_group_line(uuid, text)', 'sf_principal_users(uuid, text)', 'sf_refusal(text, text, text)'] loop
     execute format('revoke execute on function public.%s from public, anon, authenticated', f);
   end loop;
-  -- The policies' lookups, and what sf permission and sf-api call.
+  -- The policies' lookups, and what sf team and sf-api call.
   foreach f in array array['sf_actions()', 'sf_builtin_roles()', 'sf_glob(text, text)', 'sf_scopes(text)', 'sf_team_sessions(text)', 'sf_team_machines()',
     'sf_permission_team(text, uuid, text, boolean, text)', 'sf_permission_team_rm(text, uuid)', 'sf_permission_member(text, text, uuid)',
     'sf_permission_member_rm(text, text, uuid)', 'sf_permission_group(text, text, uuid, text, text[], text[])',
@@ -2676,7 +2676,7 @@ end $$;
 
 -- ---- Guardrails, machines, unused access ----
 
--- sf permission put policy <name> <file>: {"Policy", "Description", "Statement": [Deny statements]}.
+-- sf team put policy <name> <file>: {"Policy", "Description", "Statement": [Deny statements]}.
 create or replace function public.sf_permission_policy(team_name text, doc jsonb, machine uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare t public.sf_teams; res text; pname text := doc ->> 'Policy'; bad text;
@@ -2718,7 +2718,7 @@ begin
   return jsonb_build_object('removed', policy_name);
 end $$;
 
--- Machines' team settings change only through sf permission (audited), never by a plain
+-- Machines' team settings change only through sf team (audited), never by a plain
 -- update. Each change gives the row a new team_offer, and nothing else sets one: a write
 -- of that column is undone here. So an offer made again after it was taken back, or on a
 -- row deleted and put back, is never the one a machine agreed to (remote.json), and the
@@ -2734,7 +2734,7 @@ begin
     return new;
   end if;
   if current_setting('sf.vouch', true) is distinct from 'on' then
-    raise exception 'a machine''s team settings change with sf permission put machine';
+    raise exception 'a machine''s team settings change with sf team put machine';
   end if;
   new.team_offer := gen_random_uuid();
   return new;
@@ -2743,11 +2743,11 @@ drop trigger if exists sf_machine_guard on public.sf_machines;
 create trigger sf_machine_guard before insert or update on public.sf_machines
   for each row execute function public.sf_machine_guard();
 
--- sf permission put machine <name> [--commands on|off] [--start on|off]: one of
+-- sf team put machine <name> [--commands on|off] [--start on|off]: one of
 -- your machines joins the team (its sessions become the team's), and what its
 -- owner offers teammates with the grant there: what the call says, and nothing it
 -- leaves out. Which machines are the team's is for those who hold sf:ManageMachine.
--- join false (sf permission rm machine) takes it out again, with both offers, and
+-- join false (sf team rm machine) takes it out again, with both offers, and
 -- needs nothing: a machine is always its owner's to take back.
 -- The answer names the machine, the team and the offer (team_offer), which sf
 -- carries to the machine itself with the owner's keys: nothing here makes a
@@ -2774,7 +2774,7 @@ begin
       raise exception 'sf_invalid: more than one machine is called %. Run sf machines rename <name> on one of them first.', machine_name;
   end;
   if m.team_id is not null and m.team_id <> t.id then
-    raise exception 'sf_invalid: % is in another team; sf permission rm machine there first', m.name;
+    raise exception 'sf_invalid: % is in another team; sf team rm machine there first', m.name;
   end if;
   if not join_team and m.team_id is null then raise exception 'sf_not_found: % is not in %', m.name, t.name using errcode = 'P0002'; end if;
   perform set_config('sf.vouch', 'on', true);
@@ -2791,7 +2791,7 @@ begin
     'sessions', (select count(*) from public.sf_sessions where machine_id = m.id and team_id = t.id and deleted_at is null));
 end $$;
 
--- sf permission ls --unused <days>: members with grants who haven't used sf
+-- sf team --unused <days>: members with grants who haven't used sf
 -- (no machine seen, nothing done in the team) for that long, to take back.
 create or replace function public.sf_permission_unused(team_name text, days integer default 90) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
@@ -2873,7 +2873,7 @@ begin
     d := public.sf_authorize_for(who, act, 'sfn:' || tname || ':team',
       jsonb_build_object('sf:Machine', m.name, 'sf:Owner', public.sf_address(m.team_id, m.owner_id)));
     if d ->> 'decision' <> 'ALLOW' then return public.sf_refusal(act, 'sfn:' || tname || ':team') || jsonb_build_object('team', m.team_id, 'resource', 'sfn:' || tname || ':team'); end if;
-    if not m.team_start then return jsonb_build_object('error', format('%s doesn''t take new sessions from the team (its owner: sf permission put machine %s --start on%s).', m.name, m.name,
+    if not m.team_start then return jsonb_build_object('error', format('%s doesn''t take new sessions from the team (its owner: sf team put machine %s --start on%s).', m.name, m.name,
       case when m.team_commands then ' --commands on' end), 'team', m.team_id); end if;
     return jsonb_build_object('team', m.team_id, 'resource', 'sfn:' || tname || ':team');
   end if;
@@ -2887,7 +2887,7 @@ begin
   end if;
   -- What its owner offers, they offer the machine's own team, which need not be the one the session is in.
   if not m.team_commands or m.team_id is distinct from s.team_id then
-    return jsonb_build_object('error', format('%s doesn''t take commands from the team (its owner: sf permission put machine %s --commands on%s).', m.name, m.name,
+    return jsonb_build_object('error', format('%s doesn''t take commands from the team (its owner: sf team put machine %s --commands on%s).', m.name, m.name,
       case when m.team_start then ' --start on' end), 'team', s.team_id);
   end if;
   return jsonb_build_object('team', s.team_id, 'resource', 'sfn:' || tname || ':session/' || s.id);
@@ -2963,7 +2963,7 @@ create policy sf_reader on public.sf_live as restrictive for insert to authentic
 
 -- ---- Token scopes ----
 --
--- sf tokens create --project/--action: the token's own Supabase session is
+-- sf trust token --project/--action: the token's own Supabase session is
 -- known by its session_id claim, and the scope narrows everything it reads,
 -- your own sessions included: restrictive policies, one lookup per statement.
 create index if not exists sf_tokens_session on public.sf_tokens (session_id) where session_id is not null;
@@ -3200,7 +3200,7 @@ begin
     if web is null then insert into public.sf_machines (id, owner_id, name, platform) values (gen_random_uuid(), me, 'web', 'web') returning id into web; end if;
   end if;
   if off then
-    return jsonb_build_object('error', 'Saving from the web was switched off (sf machines revoke web).');
+    return jsonb_build_object('error', 'Saving from the web was switched off (sf trust rm web).');
   end if;
 
   if session is null then
@@ -3402,7 +3402,7 @@ begin
   end if;
 end $$;
 
--- Lets the browser asking in (or the app being connected in it), with a code from one of the person's machines (sf machines add
+-- Lets the browser asking in (or the app being connected in it), with a code from one of the person's machines (sf trust machine
 -- --browser): its id, and its key, wrapped so that only the code opens it. The machine's signature
 -- for it goes on its row. No row for a wrong, used or old code, or for a browser that was let in before.
 create or replace function public.app_browser_claim(p_id text, p_auth text, p_name text)
@@ -3582,7 +3582,7 @@ revoke execute on function public.app_machine_activity() from public, anon;
 grant execute on function public.app_machine_activity() to authenticated;
 
 -- Add a machine: a one-time code for sf login, made by the web app (lib/machine-code.ts there) for the
--- person signed in to it. Like one from sf machines add (sf_pairings says how), but it brings no key.
+-- person signed in to it. Like one from sf trust machine (sf_pairings says how), but it brings no key.
 -- One at a time: a new one ends the one before.
 create or replace function public.app_pair_create(p_id text, p_auth_hash text) returns timestamptz
 language plpgsql security definer set search_path = '' as $$

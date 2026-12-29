@@ -147,10 +147,10 @@ async function savedChecks(claudeEntry, codexEntry) {
     }
     await checkAsync('a synced local trash slot restores both copies', async () => {
       await first('rm', codexEntry.id, '-y');
-      const trash = JSON.parse(await first('trash', '--json')).filter((t) => t.nativeId === codexEntry.nativeId);
+      const trash = JSON.parse(await first('restore', '--json')).filter((t) => t.nativeId === codexEntry.nativeId);
       assert.equal(trash.length, 1);
       await first('restore', trash[0].id);
-      assert.ok(!JSON.parse(await first('trash', '--json')).some((t) => t.nativeId === codexEntry.nativeId));
+      assert.ok(!JSON.parse(await first('restore', '--json')).some((t) => t.nativeId === codexEntry.nativeId));
     });
     await cloudSession(fake);
     found = JSON.parse(await second('ls', '--all', '--json'));

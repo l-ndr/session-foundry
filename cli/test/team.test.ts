@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 /**
- * sf permission is a front end: each subcommand is one call to a database
+ * sf team is a front end: each subcommand is one call to a database
  * function (cli/test/teams.test.ts checks those in Postgres). Here: the right call
  * with the right arguments, refusals passed on as sf's own message, and the
  * one team picked when --team is left out. And the one thing that is not the
@@ -23,7 +23,7 @@ for (const v of ['SF_CHAT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) delete
 
 const { Supabase } = await import('../src/sync/supabase.js');
 const { setSecret } = await import('../src/sync/credstore.js');
-const { permissionCommand } = await import('../src/permission.js');
+const { teamCommand } = await import('../src/team.js');
 const { cloudId } = await import('../src/util.js');
 const { loadPolicy, savePolicy } = await import('../src/remote/policy.js');
 setSecret('refresh-token', 'rt');
@@ -55,7 +55,7 @@ async function run(args: string[], v: Record<string, unknown> = {}, as = conn) {
   const write = process.stdout.write;
   process.stdout.write = ((s: string) => (out.push(s), true)) as any;
   try {
-    await permissionCommand(args, v, as, die, async () => true);
+    await teamCommand(args, v, as, die, async () => true);
   } finally {
     process.stdout.write = write;
   }
@@ -73,10 +73,10 @@ test('each subcommand is one database call, from this machine', async () => {
   });
   assert.match(await run(['put', 'project', 'payments'], { repo: 'payments*, billing*', team: 'acme' }), /3 sessions of its members are in it now/);
   assert.deepEqual(calls.at(-1)!.body, { team_name: 'acme', project_name: 'payments', machine: 'm1', repos: ['payments*', 'billing*'], machines: [] });
-  assert.match(await run(['put', 'member', 'dan@example.test'], { team: 'acme' }), /join with: sf permission join acme/);
+  assert.match(await run(['invite', 'dan@example.test'], { team: 'acme' }), /join with: sf team join acme/);
 });
 
-test('permission check takes the ids sf ls shows, and never expands an ambiguous one', async () => {
+test('sf team check takes the ids sf ls shows, and never expands an ambiguous one', async () => {
   answer = (_fn, body) => ({ decision: 'ALLOW', action: body.act, resource: body.res });
   const checked = async (id: string) => {
     await run(['check', 'ReadTranscript', `session/${id}`], { team: 'acme' });
@@ -106,7 +106,7 @@ test('roles come from a file, named as the command says', async () => {
 });
 
 test('guardrails, team machines, grants that end, and unused access', async () => {
-  const { untilTime } = await import('../src/permission.js');
+  const { untilTime } = await import('../src/team.js');
   const now = Date.parse('2026-12-21T12:00:00Z');
   assert.equal(untilTime('7d', now), '2026-12-28T12:00:00.000Z');
   assert.equal(untilTime('90m', now), '2026-12-21T13:30:00.000Z');
@@ -142,14 +142,14 @@ test('guardrails, team machines, grants that end, and unused access', async () =
   assert.match(await run(['rm', 'machine', 'mini'], { team: 'acme' }), /yours alone again/);
   assert.equal(calls.at(-1)!.body.join_team, false);
   answer = (fn) => (fn === 'sf_permission_ls' ? { ...ls.teams[0], base_role: 'Member', roles: [], projects: [{ name: 'p', repos: ['p*'], machines: [], sessions: 1 }], grants: [], machines: [{ name: 'mini', owner: 'carol@example.test', commands: true, start: false }] } : {});
-  assert.match(await run(['ls'], { team: 'acme' }), /Team machines\n.*mini.*offers commands/, 'what the database holds is its owner\'s offer; whether the machine agreed is its own to say');
+  assert.match(await run([], { team: 'acme' }), /Team machines\n.*mini.*offers commands/, 'what the database holds is its owner\'s offer; whether the machine agreed is its own to say');
 
   answer = () => [{ email: 'hal@example.test', last_active: '2026-09-01T00:00:00Z', grants: [{ role: 'Viewer', on: 'project:website' }] }];
-  assert.match(await run(['ls'], { team: 'acme', unused: '90' }), /hal@example\.test.*last 2026-09-01.*Viewer on project:website/s);
+  assert.match(await run([], { team: 'acme', unused: '90' }), /hal@example\.test.*last 2026-09-01.*Viewer on project:website/s);
   assert.deepEqual(calls.at(-1), { fn: 'sf_permission_unused', body: { team_name: 'acme', days: 90 } });
 });
 
-test('sf permission ls shows what teammates wrote without its control sequences; --json has the answer as it is', async () => {
+test('sf team shows what teammates wrote without its control sequences; --json has the answer as it is', async () => {
   // A window title, a cleared screen, the cursor sent home, the line begun again and the 8-bit start of a sequence.
   const tail = '\x1b]0;owned\x07\x1b[2J\x1b[1;1H\r\x9b';
   const acme = {
@@ -163,27 +163,27 @@ test('sf permission ls shows what teammates wrote without its control sequences;
     grants: [{ who: 'user:dan@example.test', role: 'deployer', on: `machine:mini${tail}`, until: null }],
   };
   answer = () => acme;
-  const out = await run(['ls'], { team: 'acme' });
+  const out = await run([], { team: 'acme' });
   assert.doesNotMatch(out, /[\x00-\x09\x0b-\x1f\x7f-\x9f]|owned/);
   for (const said of ['Deploys', 'allow sf:Send on sfn:acme:project/web', 'Nobody sends to prod', 'mini  dan@example.test  offers commands', 'folder web*, machine mini', 'on machine:mini']) {
     assert.ok(out.includes(said), `${said}\n${out}`);
   }
-  assert.deepEqual(JSON.parse(await run(['ls'], { team: 'acme', json: true })), acme);
+  assert.deepEqual(JSON.parse(await run([], { team: 'acme', json: true })), acme);
 
   // The lists of teams and of people who no longer use theirs, too.
   answer = () => ({ teams: [{ team: 'acme', roles: [`Owner${tail}`] }], invites: [{ team: 'beta', until: `2026-12-28${tail}` }] });
-  assert.equal(await run(['ls']), 'acme  you: Owner\ninvited to beta until 2026-12-28: sf permission join beta\n');
+  assert.equal(await run([]), 'acme  you: Owner\ninvited to beta until 2026-12-28: sf team join beta\n');
   answer = () => [{ email: `hal@example.test${tail}`, last_active: null, grants: [{ role: 'Viewer', on: `project:web${tail}` }] }];
-  assert.match(await run(['ls'], { team: 'acme', unused: '90' }), /\nhal@example\.test  never  Viewer on project:web\n$/);
+  assert.match(await run([], { team: 'acme', unused: '90' }), /\nhal@example\.test  never  Viewer on project:web\n$/);
 });
 
 test('refusals and errors from the database read as sf messages', async () => {
   answer = (fn) => (fn === 'sf_permission_ls' ? ls : { error: "Not allowed: sf:ManageMembers on sfn:acme:team (you don't manage dan@example.test)." });
-  await assert.rejects(run(['grant', 'dan@example.test', 'Admin'], { on: 'team', yes: true }), /Not allowed: sf:ManageMembers.*sf permission ls --team/);
+  await assert.rejects(run(['grant', 'dan@example.test', 'Admin'], { on: 'team', yes: true }), /Not allowed: sf:ManageMembers.*sf team --team/);
   answer = () => new Response(JSON.stringify({ message: 'sf_not_found: no team beta' }), { status: 400 });
   await assert.rejects(run(['log'], { team: 'beta' }), (err: Error) => err.message === 'no team beta');
   answer = () => new Response(JSON.stringify({ code: 'PGRST202', message: 'Could not find the function public.sf_permission_ls without parameters in the schema cache' }), { status: 404 });
-  await assert.rejects(run(['ls']), /run sf-setup/);
+  await assert.rejects(run([]), /run sf-setup/);
 });
 
 test('--team can be left out only with one team', async () => {
@@ -191,7 +191,7 @@ test('--team can be left out only with one team', async () => {
   await assert.rejects(run(['log']), /You are in 2 teams \(acme, beta\): say which with --team/);
   answer = () => ({ teams: [], invites: [] });
   await assert.rejects(run(['log']), /You are in no team/);
-  assert.match(await run(['ls']), /You are in no team; your sessions are yours alone/);
+  assert.match(await run([]), /You are in no team; your sessions are yours alone/);
 });
 
 test('check answers with the decision and where it came from', async () => {
@@ -282,7 +282,7 @@ test("put machine and rm machine carry the machine's own yes: written here, or s
   // The flags left out are off, here too; and out of the team ends it.
   db = offered('laptop', HERE, { commands: false, start: true, offer: '0ffe0000-0000-4000-8000-000000000002' });
   assert.match(await put('laptop', { start: 'on' }), /may start sessions on it, while sf remote on stays on here\.\n$/);
-  // On here with --no-start: said, since this machine then starts no session for anyone.
+  // On here without new sessions: said, since this machine then starts no session for anyone.
   savePolicy({ start: false });
   assert.match(await put('laptop', { start: 'on' }), /while sf remote on stays on here\. Other machines cannot start sessions here \(sf remote on allows it\)\.\n$/);
   savePolicy({ start: true });

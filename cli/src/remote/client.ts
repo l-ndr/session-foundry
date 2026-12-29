@@ -158,7 +158,7 @@ export class RemoteClient {
     if (!m) {
       throw new Error(
         e.owner
-          ? `${e.owner}'s machine isn't one you can see; sf permission ls --team ${e.team ?? '<team>'} shows what you may do.`
+          ? `${e.owner}'s machine isn't one you can see; sf team --team ${e.team ?? '<team>'} shows what you may do.`
           : `${t.machineName} can't take remote commands yet: run "sf remote on" there (it publishes its key).`,
       );
     }
@@ -188,7 +188,7 @@ export class RemoteClient {
     return named(this.trusted, name) ?? this.noMachine(name);
   }
 
-  /** One of your machines by name, or else a team machine you can see (sf permission put machine). */
+  /** One of your machines by name, or else a team machine you can see (sf team put machine). */
   async anyMachine(name: string): Promise<TrustedMachine | TeamMachine> {
     return named(this.trusted, name) ?? named(await this.teammates(), name) ?? this.noMachine(name);
   }

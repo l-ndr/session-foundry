@@ -63,7 +63,7 @@ export default kept(async function Machines() {
           <Link href="/app/machines/add" className="button primary" style={{ marginTop: 8 }}>Add your first machine <Icon name="arrow" /></Link>
         </Empty>
       )}
-      <p className="faint">Lost or sold one? Run <code>sf machines revoke &lt;name&gt;</code> on another machine to cut it off. That ends every other sign-in of yours too, this one included.</p>
+      <p className="faint">Lost or sold one? Run <code>sf trust rm &lt;name&gt;</code> on another machine to cut it off. That ends every other sign-in of yours too, this one included.</p>
     </>
   );
 });

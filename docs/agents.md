@@ -23,8 +23,8 @@ running and add `sf mcp --local` instead.
 Then ask that chat what is going on. It shows what each session wants and passes
 on your messages, approvals and answers. It must name the question or the approval
 it showed you, so nothing else is answered by it; any other message from an agent is
-never taken for your answer. Or run `sf teach`, which teaches your agents to use the
-`sf` command itself; you need only one of the two.
+never taken for your answer. Or run `sf remote on`, which teaches your agents to use the
+`sf` command itself. You need only one of the two.
 
 Your agent asks you before it uses a tool, unless you allowed it. Think twice
 before you allow `approve`, `new` or `send` for good.
@@ -39,8 +39,8 @@ the same inputs:
 
 A command of two words is joined with an underscore: `sf accounts add` is
 `accounts_add`. Commands made for a person at a terminal (`fork`, `attach`), or
-that set up a machine or decide who has access (`login`, `permission`
-and so on), have no tool.
+that set up a machine or decide who has access (`login`, `team`, `trust machine`
+and so on), have no tool. An agent can see who has access (`trust`), not change it.
 
 **Hearing back by itself.** Newer versions of Claude Code can bring replies into
 the chat without being asked:
@@ -68,7 +68,7 @@ To let it act too, type a one-time code on the page that connects it. Make it on
 machine that stays on and has `sf remote on`:
 
 ```sh
-sf machines add --app
+sf trust app
 ```
 
 The app can then start sessions, send messages, approve or deny, stop, and move
@@ -83,15 +83,15 @@ To take it away, disconnect the app in Settings. To let in an app that is connec
 Give it a token:
 
 ```sh
-sf tokens create "laptop agent"     # shown once
+sf trust token "laptop agent"     # shown once
 claude mcp add --transport http sf https://<project-ref>.supabase.co/functions/v1/sf-api/mcp \
   --header "Authorization: Bearer <token>"
-sf tokens                           # your tokens, and when each was last used
-sf tokens revoke "laptop agent"     # stops it at once
+sf trust                          # everything with access, and when it was last used
+sf trust rm "laptop agent"        # stops it at once
 ```
 
 A token can read everything you can, and save a chat. It can't send, start or
-approve anything. It stops working after 90 days without use. `sf machines revoke`
+approve anything. It stops working after 90 days without use. Removing a machine
 ends every token too, with every other sign-in of yours: make new ones
 afterwards. To let it read
 less, see [Tokens that can do less](teams.md#tokens-that-can-do-less).
@@ -133,7 +133,7 @@ word for word.
 
 **Claude Code's cloud sessions.** Do this once for each cloud environment:
 
-1. Run `sf tokens create cloud --action sf:SaveSession`. It prints a token that
+1. Run `sf trust token cloud --action sf:SaveSession`. It prints a token that
    can only save, and some variables.
 2. Add the variables to the environment's settings.
 3. Allow your project's address in the environment's network access.

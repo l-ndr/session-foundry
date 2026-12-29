@@ -24,7 +24,7 @@ export function LetIn({ done }: { done: () => void }) {
     <form className="live-card" onSubmit={submit}>
       <h2>Let this browser in</h2>
       <p>From here you can steer your sessions, so one of your machines has to agree first. In a terminal on any of them, run:</p>
-      <Command text="sf machines add --browser" />
+      <Command text="sf trust browser" />
       <label htmlFor="browser-code">Then type the code it shows</label>
       <div className="live-row">
         <input id="browser-code" name="code" className="input mono" placeholder="XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} required autoFocus />

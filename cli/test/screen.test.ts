@@ -248,7 +248,7 @@ test('a channel for a screen is tried twice, and says why there is none', async 
 
 test('an sf on an older Node says so', () => {
   assert.equal(oldNode('22.0.0'), undefined);
-  assert.match(oldNode('20.20.2')!, /Node 20\.20\.2 and needs 22 or newer.*sf daemon install/);
+  assert.match(oldNode('20.20.2')!, /Node 20\.20\.2 and needs 22 or newer.*sf sync on/);
 });
 
 test('the machine runs the agent in a terminal, and the viewer uses it until it leaves', { skip }, async () => {

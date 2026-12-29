@@ -185,7 +185,7 @@ fn program(name: &str, folder: &Path) -> Result<std::process::Command, String> {
     let run = folder.join(str_of(&m, "run").ok_or("sf-addon.json names no program (run)")?);
     let script = run.extension().is_some_and(|x| x == "js" || x == "mjs");
     let mut cmd = if script {
-        let node = NODE.get().cloned().or_else(|| std::env::var("SF_NODE").ok()).ok_or("sf doesn't know where Node is. Run sf daemon install")?;
+        let node = NODE.get().cloned().or_else(|| std::env::var("SF_NODE").ok()).ok_or("sf doesn't know where Node is. Run sf sync on")?;
         let mut c = crate::check::command(node);
         c.arg(run);
         c

@@ -125,14 +125,15 @@ export function demo(op: keyof Ops, input: any): unknown {
       const text = DOCS[String(input.path).split('/').pop() ?? ''] ?? '';
       return { path: input.path, size: text.length, text, next_offset: null };
     }
-    case 'skills': return { skills: input?.removed ? [] : SKILLS.map(({ body, ...s }) => s) };
+    case 'skills': return { skills: SKILLS.map(({ body, ...s }) => s) };
     case 'skills_show': {
       const s = SKILLS.find((x) => x.name === input.name) ?? SKILLS[0];
       const versions = Array.from({ length: s.version - 1 }, (_, i) => s.version - 1 - i);
       return { ...s, versions, ...(input.version && input.version < s.version && { version: input.version, current_version: s.version }) };
     }
     case 'skills_save': return { name: input.name ?? SKILLS[0].name, version: 1, redacted: false };
-    case 'skills_rm': case 'skills_restore': return { name: input.name };
+    case 'skills_rm': return { name: input.name };
+    case 'skills_restore': return { skills: [] };
     case 'files': return { files: input?.id ? FILES.filter((f) => find(input.id).id === f.session_id) : FILES };
   }
 }

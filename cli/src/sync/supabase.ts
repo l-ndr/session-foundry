@@ -89,7 +89,7 @@ export interface PairClaim {
   token_hash: string;
   type: string;
   email: string;
-  /** With a code from sf machines add; one from the web app brings no key. */
+  /** With a code from sf trust machine; one from the web app brings no key. */
   wrapped_key: string | null;
   machine_id: string | null;
 }
@@ -362,7 +362,7 @@ export class Supabase {
     }
   }
 
-  /** Ends every other sign-in of this user, keeping this one: the other machines, every API token (sf tokens) and the web app. */
+  /** Ends every other sign-in of this user, keeping this one: the other machines, every API token (sf trust) and the web app. */
   async signOutOthers() {
     await this.call('POST', '/auth/v1/logout?scope=others');
   }

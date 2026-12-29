@@ -1455,7 +1455,7 @@ test('what a machine takes from teammates is set from another machine only by it
     assert.equal(loadPolicy().team, undefined);
   }
 
-  // The sending side: sf permission's command goes like any to one's own machine, and sf replies shows what the machine said.
+  // The sending side: sf team's command goes like any to one's own machine, and sf replies shows what the machine said.
   const conn = { sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } };
   const client = await new RemoteClient(conn).init();
   const sent = await client.toMachine(client.machine('mini'), { kind: 'team', team: { ...yes, start: false } });

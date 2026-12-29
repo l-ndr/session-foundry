@@ -7,7 +7,6 @@ import { AGENTS } from './model.js';
 import { dim, green, yellow } from './render.js';
 import { makeStateDir, oldNode, sfStateDir } from './util.js';
 import { NEEDS_NATIVE, nativeCheck, serviceNode, serviceThrottle } from './sync/daemon.js';
-import { skillsInstalled } from './skills.js';
 import { syncStatus } from './sync/status.js';
 import { program } from './program.js';
 import { addonStates } from './addons.js';
@@ -41,7 +40,7 @@ function versionOf(binary: string): string {
 
 export async function runChecks(): Promise<Check[]> {
   const checks: Check[] = [];
-  checks.push({ ok: !oldNode(), label: `Node ${process.versions.node}`, fix: 'Install Node 22 or newer, then run sf daemon install in a new terminal.', who: 'user' });
+  checks.push({ ok: !oldNode(), label: `Node ${process.versions.node}`, fix: 'Install Node 22 or newer, then run sf sync on in a new terminal.', who: 'user' });
 
   try {
     makeStateDir();
@@ -57,10 +56,10 @@ export async function runChecks(): Promise<Check[]> {
 
   // Everything the service starts inherits its priority, so a background class slows every session sf starts.
   const throttle = serviceThrottle();
-  if (throttle) checks.push({ ok: false, label: `Background service: ${throttle}`, fix: 'Run: sf daemon install, then restart sessions sf started', who: 'agent' });
+  if (throttle) checks.push({ ok: false, label: `Background service: ${throttle}`, fix: 'Run: sf sync on, then restart sessions sf started', who: 'agent' });
 
   const node = serviceNode();
-  if (node) checks.push({ ok: false, label: `Background service: ${node}`, fix: 'Run: sf daemon install, in a new terminal where node --version says 22 or newer', who: 'agent' });
+  if (node) checks.push({ ok: false, label: `Background service: ${node}`, fix: 'Run: sf sync on, in a new terminal where node --version says 22 or newer', who: 'agent' });
 
   const accounts = listAccounts();
   const states = await checkAll();
@@ -91,11 +90,6 @@ export async function runChecks(): Promise<Check[]> {
   for (const a of addonStates()) {
     checks.push(a.problem ? { ok: false, label: `Add-on ${a.name}: ${a.problem}`, fix: `Then run: sf ${a.name}`, who: 'user' } : { ok: true, label: `Add-on ${a.name}: ${a.sessions} ${a.sessions === 1 ? 'session' : 'sessions'}` });
   }
-  checks.push(
-    skillsInstalled()
-      ? { ok: true, label: 'Claude Code and Codex know how to use sf' }
-      : { ok: false, label: "Claude Code and Codex don't know how to use sf", fix: 'Run: sf teach (it adds a skill to their skills folders, so ask the user first)', who: 'agent', optional: true },
-  );
   return checks;
 }
 

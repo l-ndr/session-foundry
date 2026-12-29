@@ -24,7 +24,7 @@ Only the latest release gets fixes. `sf upgrade` installs it.
   login is not enough to send one, or to let anyone else send one: a machine
   takes a teammate's commands only after you agreed to that on it, with your keys.
 - Every machine you sign in is trusted. If you lose one, run
-  `sf machines revoke <name>`.
+  `sf trust rm <name>`.
 
 ## Where things are kept
 
@@ -36,7 +36,7 @@ In your Supabase project:
 | Session ids, dates, account names, sizes, how busy each machine is | Readable, with the same row-level security |
 | Commands, live replies, which accounts are signed in | Encrypted, and signed by the machine that wrote them |
 | The content key, which encrypts all that | Locked with your passphrase (scrypt) and with your recovery code |
-| API tokens (`sf tokens`) | Only a hash of the token. The Supabase session behind it is readable by the API function alone |
+| API tokens (`sf trust`) | Only a hash of the token. The Supabase session behind it is readable by the API function alone |
 
 On each machine:
 
@@ -44,7 +44,7 @@ On each machine:
 | --- | --- |
 | Content key, device signing key, Supabase sign-in | The system's credential store, or a file only you can read. Never on a command line |
 | Whether other machines may use the sessions here (`sf remote on`) | A local file, never in Supabase, so nobody can turn it on from outside |
-| Which team's members may send commands here (`sf permission put machine`) | The same file. It is written on the machine, or by a signed command from another of your machines. Supabase holds only what you offer the team |
+| Which team's members may send commands here (`sf team put machine`) | The same file. It is written on the machine, or by a signed command from another of your machines. Supabase holds only what you offer the team |
 | Messages on their way to or from a session | Files only you can read, removed once passed on |
 
 ## Who sf protects you from
@@ -65,7 +65,7 @@ holds for one made later, whoever made it.
 **Other people who use the same computer.** sf's folder and its secrets are
 readable only by you.
 
-**A lost or stolen machine.** `sf machines revoke` ends its sign-in at once: it
+**A lost or stolen machine.** `sf trust rm` ends its sign-in at once: it
 can no longer read your sessions, upload, or queue a command, and the others
 refuse its commands. A screen it has open closes within a minute. Supabase can't
 end just one sign-in, so every other one of yours ends with it: your other
@@ -75,7 +75,7 @@ it is a new machine with new keys. What revoking can't do is below.
 
 **A teammate.** They see only what the team's grants allow. They can send to
 your sessions only if they have the grant, the machine itself agreed to take
-that team's commands (`sf permission put machine`, which needs your keys), and
+that team's commands (`sf team put machine`, which needs your keys), and
 `sf remote on` is set there. They can never change or delete your sessions. The
 database checks every request, and checks a command again when it arrives.
 
@@ -131,7 +131,7 @@ that team's admins and the database. Whoever can change the team there, such as
 someone with an Admin's login, can add a member, who may then message, approve,
 stop and attach to that machine's sessions, and start them if you agreed to that
 too. A machine that never agreed can't be made to take a teammate's command by
-anything in the database. `sf permission rm machine` ends it, and so does any
+anything in the database. `sf team rm machine` ends it, and so does any
 change to what the machine offers, until you agree again.
 
 **Invites.** Inviting an address to a team also lets it make an account on your
@@ -149,9 +149,8 @@ before.
 - **After `sf remote on`**, your other machines can message, approve, stop,
   attach to and start sessions here. A new session can start in any folder, with
   this machine's own settings and permissions, which the sender can't choose.
-  `sf remote on --no-start` leaves starting out. `sf remote off` ends all of it,
-  open screens included.
-- **After `sf permission put machine`**, a team's members with the grant can
+  `sf remote off` ends all of it, open screens included.
+- **After `sf team put machine`**, a team's members with the grant can
   message, approve, stop and attach to sessions on that machine (`--commands on`)
   and start them (`--start on`), while `sf remote on` is set there. The machine
   keeps its yes in its own file, for the one offer it was given. The database
@@ -184,7 +183,7 @@ terminal, it closes it there and goes on in the background; sf asks you first. s
 with secrets removed, encrypted, and deleted after a day.
 
 **Writing and attaching in the web app.** Signing in to the web app lets a browser read, not
-type. To send a message or attach, it needs a one-time code from `sf machines add --browser` on one of your
+type. To send a message or attach, it needs a one-time code from `sf trust browser` on one of your
 machines, which gives it a key of its own. That machine signs for the browser with its device key, and
 your machines take nothing from a browser unless a machine they trust signed for it. Supabase holds the browser's key only until
 you use the code, locked with it, and the key never goes to the site. It can open your sessions' screens and
@@ -196,7 +195,8 @@ does there would then go to their account: `sf accounts --all` shows the email o
 screen it has open closes within a minute. Removing is final: that browser gets in again only with a new
 code, as a new one. Revoking the machine that let a browser in removes the browser too. The page can use the key while it is
 open, so you trust whoever serves the page: your own computer
-for the open source app, us for sessionfoundry.ai. Don't let in a browser that others use.
+for the open source app, us for sessionfoundry.ai. On an agent's own screen it can type anything you
+could, so let in only a browser that you would trust with the machine itself, never one that others use.
 
 **Realtime.** The notice that a command is waiting is empty, on a private channel
 only you can join. The command itself is read and checked as above. A sign-in that
@@ -204,9 +204,15 @@ was ended can join no channel, but stays on one it had joined until its access r
 out, an hour at most. There it learns only that something arrived, or goes on reading
 a screen it was already reading, until that attach ends.
 
-## Pairing codes
+## One-time codes
 
-The code from `sf machines add` signs a machine in as yours. Whoever types it
+Whatever gets in does so with a code from something that is in already. `sf trust`
+lists all of it: machines, browsers, apps and tokens. Only a person at a terminal
+can add to that list or take from it: run by an agent, those commands stop and
+name the one for you to run. That keeps an honest agent from letting anything in.
+It doesn't stop a program that runs as you and imitates a terminal.
+
+The code from `sf trust machine` signs a machine in as yours. Whoever types it
 first, within 10 minutes, gets that access. Type it yourself, and don't paste it
 into a chat, where a transcript would keep it.
 
@@ -216,14 +222,14 @@ and change your saved sessions, but not command your machines. It ends with the 
 project your sessions go to, so check its address, and the account that sf shows.
 
 No part of the code reaches Supabase, and it works once. If a machine you
-don't know appears, run `sf machines revoke`.
+don't know appears, run `sf trust rm`.
 
 ## The API, MCP and tokens
 
 - **The API only reads**, and saves chats. It can't send, start or approve
   anything, so a leaked token can read your sessions but not act on your
   machines. It runs with the caller's own access. The one exception is an app you let in, next.
-- **An app you let in can act.** The Claude app, connected with a code from `sf machines add --app`, can start,
+- **An app you let in can act.** The Claude app, connected with a code from `sf trust app`, can start,
   message, approve, stop and trash your sessions through that one machine, which needs `sf remote on`. It can't sign
   an agent in, add an account, update a machine or change who has access. That machine takes only commands encrypted with the
   app's own key, runs them as an agent's, never as yours, and removes secrets from what it answers. The key is stored
@@ -232,8 +238,8 @@ don't know appears, run `sf machines revoke`.
   runs the website and the Supabase project you connected it to, with what the app may do. Anyone who gets the token can do it too.
   And whatever the chat reads could mislead it into starting something: keep the app asking you before it acts. Without a code, a connected app only
   reads. Disconnect it in Settings and both its reading and its acting end at once; revoking the machine ends the acting.
-- **A token** is shown once. `sf tokens revoke` stops it at once, and
-  `sf machines revoke` stops every one, with every other sign-in. Make it narrower
+- **A token** is shown once. `sf trust rm <token>` stops it at once, and removing a
+  machine stops every one, with every other sign-in. Make it narrower
   with `--project` and `--action`.
 - **Files** (documents, and whole transcripts if you turn them on) are in a
   private bucket. Nobody can list or download them without signing in, and then

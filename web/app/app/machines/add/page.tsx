@@ -27,12 +27,15 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
   const prompt = setupPrompt(first, loginCommand);
   const secret = first
     ? 'Then you choose a passphrase. It protects remote control and never comes here, so keep it somewhere safe.'
-    : <>Then your passphrase, once. A code from <code>sf machines add</code> on a connected machine works too, and needs no passphrase.</>;
+    : 'Then your passphrase, once.';
 
   return (
     <>
       {above}
       <PageHead title={first ? 'Connect your first machine' : 'Add a machine'} sub="A few minutes, once per computer. Your sessions show up here a minute later." />
+      {!first && (
+        <p>At a connected machine? Run <code>sf trust machine</code> there instead: its code needs no passphrase, and it shows what to run on the new one.</p>
+      )}
       <nav className="tabs" aria-label="How">
         <Link href="?how=agent" aria-current={!byHand ? 'page' : undefined}>Let an agent do it</Link>
         <Link href="?how=hand" aria-current={byHand ? 'page' : undefined}>Do it yourself</Link>
@@ -63,7 +66,7 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
               <p>It asks for a code:</p>
               <MachineCode />
               <p>{secret}</p>
-              <p>Last, it asks whether your other machines may use the sessions here, and starts syncing in the background. On a Mac it also says what to allow if your code is in Documents or Desktop.</p>
+              <p>Last, it asks whether your other machines and your agents may use sf there. Then it starts syncing, and lists what is left for you.</p>
             </Step>
           </ol>
         </div>

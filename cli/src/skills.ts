@@ -6,7 +6,7 @@ import { homeDir, PACKAGE_ROOT } from './util.js';
 /**
  * Makes the sf-control skill available in every folder, so any Claude Code or
  * Codex session can work with sessions on the user's machines. Only ever done
- * when asked (sf teach), because it adds to the agents' own folders.
+ * when asked (sf remote on), because it adds to the agents' own folders.
  */
 
 const NAME = 'sf-control';
@@ -66,7 +66,8 @@ export function uninstallSkills(): string[] {
   return done;
 }
 
-export function skillsInstalled(): boolean {
-  const all = targets();
-  return all.length > 0 && all.every((t) => existsSync(path.join(t, 'SKILL.md')));
-}
+/** Every agent here has it. */
+export const skillsInstalled = () => targets().every((t) => existsSync(path.join(t, 'SKILL.md')));
+
+/** sf put it somewhere here, so the person said yes to it. */
+export const skillsWanted = () => targets().some((t) => present(t) && ours(t));
