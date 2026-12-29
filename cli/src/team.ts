@@ -1,6 +1,6 @@
 /**
- * `sf team`: teams, members, groups, roles, projects, guardrails, team
- * machines and grants.
+ * `sf team`: teams, members, groups, roles, projects, single sessions,
+ * guardrails, team machines and grants.
  * This is only a front end: every change and every check is a function in the
  * database (setup/supabase/schema.sql, sf_permission_*), which decides who may do
  * what, refuses escalation and self-service, and writes the audit log. sf
@@ -22,10 +22,10 @@ import { isCloudId, stripControl as safe } from './util.js';
 
 type Die = (msg: string) => never;
 
-const PUTS = ['team', 'project', 'group', 'role', 'policy', 'machine'];
+const PUTS = ['team', 'project', 'session', 'group', 'role', 'policy', 'machine'];
 const KINDS = [...PUTS, 'member'];
 const USAGE =
-  'usage: sf team | put <team|project|group|role|policy|machine> <name> | invite <email> | join <team> | rm <kind> <name> | grant|revoke <who> <role> --on <scope> [--until <time>] | check <action> <resource> | log';
+  'usage: sf team | put <team|project|session|group|role|policy|machine> <name> | invite <email> | join <team> | rm <kind> <name> | grant|revoke <who> <role> --on <scope> [--until <time>] | check <action> <resource> | log';
 
 /** --until: a time (2027-01-31, or with a time of day), or a length from now (90m, 12h, 7d). */
 export function untilTime(s: string, now = Date.now()): string | undefined {
@@ -160,6 +160,13 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     }
   }
 
+  /** Shares one of your sessions with the team, or ends that; and what to say of it. */
+  async function share(t: string, id: string, on: boolean): Promise<[unknown, string]> {
+    const out = await call('sf_permission_session', { team_name: t, session: (await sessionId(`session/${id}`)).slice('session/'.length), machine, share: on });
+    if (on) return [out, `${id} is shared with ${t}: whoever has a role on ${out.project ? `project ${out.project} or ` : ''}the whole team can read all of it, later messages too. sf team rm session ${id} ends that.`];
+    return [out, out.team ? `${id} is no longer shared by itself, but its folder or machine is ${out.team}'s, so the team still sees it.` : `${id} is yours alone again.`];
+  }
+
   /** Accepts an invite: only the invited person can. */
   async function join(t: string) {
     const out = await call('sf_permission_member', { team_name: t, who: 'me', machine });
@@ -220,6 +227,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       if (told.state === 'sent') return done({ ...out, ...told }, `${head} Teammates with the grant may ${lets} once ${out.machine} has agreed, and while sf remote on stays on there. ${told.expect.text} Its answer: sf replies`);
       return done({ ...out, ...told }, `${head} Teammates can't ${lets} yet: ${told.next}`);
     }
+    if (kind === 'session') return done(...(await share(t, name, true)));
     // project
     const repos = list(v.repo);
     const machines = list(v.machine);
@@ -245,6 +253,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       }
       return done(await call('sf_permission_group_rm', { team_name: t, group_name: name, machine }), `Removed group ${name} and its grants.`);
     }
+    if (kind === 'session') return done(...(await share(t, name, false)));
     if (kind === 'role') return done(await call('sf_permission_role_rm', { team_name: t, role_name: name, machine }), `Removed role ${name}.`);
     if (kind === 'policy') return done(await call('sf_permission_policy_rm', { team_name: t, policy_name: name, machine }), `Removed guardrail ${name}.`);
     if (kind === 'machine') {
@@ -325,7 +334,8 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       w(`\nTeam machines\n${table(t.machines.map((m: any) => [m.name, dim(m.owner), [m.commands && 'offers commands', m.start && 'offers new sessions'].filter(Boolean).join(', ') || dim('sessions only')]))}`);
     if (t.projects.length)
       w(`\nProjects\n${table(t.projects.map((p: any) => [p.name, [...p.repos.map((r: string) => `folder ${r}`), ...p.machines.map((m: string) => `machine ${m}`)].join(', '), dim(`${p.sessions} sessions`)]))}`);
-    else w(`\nNo projects yet, so no session is the team's: sf team put project <name> --repo <folder pattern> --team ${t.team}`);
+    else w(`\nNo projects yet, so no folder is the team's: sf team put project <name> --repo <folder pattern> --team ${t.team}`);
+    if (t.shared?.length) w(`\nSessions you shared one by one\n${table(t.shared.map((s: any) => [s.session, s.title ?? '']))}`);
     w(`\nGrants${t.full ? '' : ' (yours)'}`);
     w(grants.length ? table(grants.map((g: any) => [g.who.replace(/^user:/, ''), g.role, dim(`on ${g.on}${g.until ? `, until ${String(g.until).slice(0, 16).replace('T', ' ')}` : ''}`)])) : dim('  none'));
   }

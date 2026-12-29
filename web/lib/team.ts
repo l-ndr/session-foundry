@@ -30,6 +30,8 @@ export interface Team {
   roles: { name: string; description: string; builtin: boolean }[];
   machines: { name: string; owner: string; commands: boolean; start: boolean }[];
   projects: { name: string; repos: string[]; machines: string[]; sessions: number }[];
+  /** This person's own sessions that they shared one by one. */
+  shared: { session: string; title: string | null }[];
   /** who is user:<email> or group:<name>; on is team, project:<name> or group:<name>. */
   grants: { who: string; role: string; on: string; until?: string }[];
 }

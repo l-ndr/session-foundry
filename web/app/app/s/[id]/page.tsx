@@ -12,6 +12,9 @@ import { DEMO, demoScreen } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
 import { personName } from '@/lib/overlap';
 import { sf, sfOr } from '@/lib/sf';
+import { myTeams, teamOf } from '@/lib/team';
+import { Said } from '@/components/team';
+import { shareSession } from '../../team/actions';
 
 export const metadata: Metadata = { title: 'Session' };
 
@@ -25,9 +28,9 @@ const PAGE = 20;
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const download = (id: string, path: string) => `/app/s/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
 
-export default kept(async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string }> }) {
+export default kept(async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string; error?: string }> }) {
   const { id } = await params;
-  const { before, doc, from } = await searchParams;
+  const { before, doc, from, error } = await searchParams;
   // Called here, not placed as an element, so that its read is this page's own (kept).
   if (doc) return Document({ id, path: doc, from: Number(from) || 0 });
 
@@ -150,6 +153,8 @@ export default kept(async function SessionPage({ params, searchParams }: { param
             ) : <p className="faint">None yet. Specs, reports and notes it writes show up here.</p>}
           </section>
 
+          {!LOCAL && !s.owner && Share({ id: s.id, team: s.team, error })}
+
           <details className="part from-terminal">
             <summary><h2>From a terminal <Icon name="chevron" /></h2></summary>
             <div className="cmds">
@@ -173,6 +178,29 @@ export default kept(async function SessionPage({ params, searchParams }: { param
 });
 
 const Copyable = ({ name, text }: { name: string; text: string }) => <div><span>{name}</span><code>{text}</code><CopyButton text={text} label={`Copy: ${name}`} className="copy" iconOnly /></div>;
+
+/** Who else sees this session of yours, and a way to share it with a team by itself or end that. For people in a team. */
+async function Share({ id, team, error }: { id: string; team?: string | null; error?: string }) {
+  const { teams } = await myTeams();
+  if (!teams.length) return null;
+  const single = team ? (await teamOf(team)).shared.some((x) => x.session === id) : false;
+  return (
+    <section className="part">
+      <h2>Team</h2>
+      <Said q={{ error }} />
+      {team && !single ? <p className="faint">{team} sees this session: its folder or its machine is the team&apos;s.</p> : (
+        <form action={shareSession} className="stack">
+          <input type="hidden" name="session" value={id} />
+          <p className="faint">{team ? `You shared this session with ${team}.` : 'Only you see this session. Share it and the team can read all of it, later messages too.'}</p>
+          {team ? <><input type="hidden" name="team" value={team} /><input type="hidden" name="stop" value="1" /></>
+            : teams.length === 1 ? <input type="hidden" name="team" value={teams[0].team} />
+            : <select name="team" className="input" aria-label="Team">{teams.map((t) => <option key={t.team}>{t.team}</option>)}</select>}
+          <button className="button sm">{team ? 'Stop sharing' : teams.length === 1 ? `Share with ${teams[0].team}` : 'Share'}</button>
+        </form>
+      )}
+    </section>
+  );
+}
 
 /** A document the session wrote, to read here. */
 async function Document({ id, path, from }: { id: string; path: string; from: number }) {

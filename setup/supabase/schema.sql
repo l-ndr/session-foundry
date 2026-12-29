@@ -1090,6 +1090,13 @@ create table if not exists public.sf_projects (
   primary key (team_id, name),
   check (cardinality(repos) + cardinality(machines) between 1 and 20)
 );
+-- Sessions their owner shared one by one (sf team put session). It gives the session its place in the
+-- team, as a project does (sf_place); who reads it there is up to the grants, as for every session.
+create table if not exists public.sf_shares (
+  session_id text primary key references public.sf_sessions on delete cascade,
+  team_id uuid not null references public.sf_teams on delete cascade
+);
+create index if not exists sf_shares_team on public.sf_shares (team_id);
 create table if not exists public.sf_bindings (
   id uuid primary key default gen_random_uuid(),
   team_id uuid not null references public.sf_teams on delete cascade,
@@ -1157,7 +1164,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['sf_teams', 'sf_members', 'sf_groups', 'sf_group_members', 'sf_roles', 'sf_projects', 'sf_bindings', 'sf_grants', 'sf_audit',
-    'sf_policies', 'sf_rules'] loop
+    'sf_policies', 'sf_rules', 'sf_shares'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
@@ -1553,7 +1560,8 @@ drop trigger if exists sf_place_session on public.sf_sessions;
 create trigger sf_place_session before insert on public.sf_sessions
   for each row execute function public.sf_place_session();
 
--- Gives these sessions the place their folder and machine have now. Many sessions share a
+-- Gives these sessions the place their folder and machine have now, or else the team their owner
+-- shared them with by themselves (sf_shares), while they are in it. Many sessions share a
 -- folder, so each folder is placed once: placing every session took longer than a request
 -- may in a team with tens of thousands.
 create or replace function public.sf_place(sessions text[]) returns void
@@ -1563,16 +1571,18 @@ begin
   perform set_config('sf.placing', 'on', true);
   with mine as materialized (
     select x.id, x.owner_id, x.machine_id, x.team_id, x.project,
-      coalesce(case when x.meta like 'p1.%' then public.sf_json(x.meta) ->> 'cwd' end, '') as cwd
+      coalesce(case when x.meta like 'p1.%' then public.sf_json(x.meta) ->> 'cwd' end, '') as cwd,
+      (select h.team_id from public.sf_shares h join public.sf_members m on m.team_id = h.team_id and m.user_id = x.owner_id and m.joined_at is not null
+        where h.session_id = x.id) as shared
     from public.sf_sessions x where x.id = any (sessions)
   ), folder as materialized (
     select f.owner_id, f.machine_id, f.cwd, p.team_id, p.project
     from (select distinct owner_id, machine_id, cwd from mine) f
     left join lateral public.sf_session_place(f.owner_id, 'p1.' || jsonb_build_object('cwd', f.cwd)::text, f.machine_id) p on true
   ), moved as materialized (
-    select m.id, f.team_id, f.project
+    select m.id, coalesce(f.team_id, m.shared) as team_id, f.project
     from mine m join folder f on f.owner_id = m.owner_id and f.machine_id = m.machine_id and f.cwd = m.cwd
-    where m.team_id is distinct from f.team_id or m.project is distinct from f.project
+    where m.team_id is distinct from coalesce(f.team_id, m.shared) or m.project is distinct from f.project
   )
   update public.sf_sessions s set team_id = v.team_id, project = v.project from moved v where s.id = v.id;
   perform set_config('sf.placing', 'off', true);
@@ -1921,6 +1931,39 @@ language sql immutable set search_path = '' as $$
   select jsonb_build_object('error', format('Not allowed: %s on %s%s.', act, res, coalesce(' (' || why || ')', '')))
 $$;
 
+-- sf team put session <id>, and with share false sf team rm session <id>: one session of the
+-- caller's own is the team's, or theirs alone again. It needs no role: a session is its owner's to
+-- share, and what teammates may do with it is what their roles give on the whole team. A session
+-- is in one team at a time, so one that is another's already stays there.
+create or replace function public.sf_permission_session(team_name text, session text, machine uuid, share boolean default true) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare t public.sf_teams; s public.sf_sessions;
+begin
+  perform public.sf_check_machine(machine);
+  if public.sf_token_scope() is not null then raise exception 'sf_denied: this token may not share sessions' using errcode = '42501'; end if;
+  t := public.sf_change_team(team_name);
+  select * into s from public.sf_sessions x where x.id = session and x.owner_id = (select auth.uid()) and x.deleted_at is null;
+  if s.id is null then raise exception 'sf_not_found: no session % of yours in Supabase (only its owner shares a session)', session using errcode = 'P0002'; end if;
+  if share then
+    if s.team_id <> t.id then
+      raise exception 'sf_invalid: this session is in the team % already, and a session is in one team at a time', (select name from public.sf_teams where id = s.team_id);
+    end if;
+    insert into public.sf_shares (session_id, team_id) values (s.id, t.id) on conflict (session_id) do update set team_id = excluded.team_id;
+  else
+    delete from public.sf_shares where session_id = s.id and team_id = t.id;
+    if not found then
+      raise exception 'sf_not_found: this session was not shared with % by itself%', t.name,
+        case when s.team_id = t.id then ': it is there for its folder or its machine' else '' end using errcode = 'P0002';
+    end if;
+  end if;
+  perform public.sf_place(array[s.id]);
+  perform public.sf_log(t.id, 'sf:ReadSession', 'sfn:' || t.name || ':session/' || s.id, 'ALLOW',
+    jsonb_build_object('change', case when share then 'shared' else 'no longer shared' end));
+  -- Where it is now: a folder or machine that is the team's keeps it there.
+  select * into s from public.sf_sessions x where x.id = s.id;
+  return jsonb_build_object('session', s.id, 'team', (select name from public.sf_teams where id = s.team_id), 'project', s.project);
+end $$;
+
 -- How long the caller holds every action of a role in a scope: for good (infinity), until the
 -- first of their own grants for it ends, or not at all (-infinity). Nobody gives, takes back or
 -- writes more than they hold, or for longer: a grant that ends would live on in what was made with it.
@@ -1995,11 +2038,12 @@ $$;
 
 -- A member's own grants go with the member, however the row went: removed, or with a deleted
 -- account. Grants name people by address, and one left behind would be waiting for whoever has
--- that address next.
+-- that address next. The sessions they shared one by one go too: joining again shares none of them.
 create or replace function public.sf_member_gone() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   delete from public.sf_bindings where team_id = old.team_id and principal = 'user:' || old.email;
+  delete from public.sf_shares h using public.sf_sessions s where h.team_id = old.team_id and s.id = h.session_id and s.owner_id = old.user_id;
   return null;
 end $$;
 drop trigger if exists sf_member_gone on public.sf_members;
@@ -2615,6 +2659,10 @@ begin
           and (see_all or s.owner_id = me.id or s.id in (select public.sf_team_sessions('sf:ListSessions')))
         group by s.project) n on n.project = p.name
       where p.team_id = t.id), '[]'),
+    -- The caller's own that they shared one by one; the others' are in sf ls like every team session.
+    'shared', coalesce((select jsonb_agg(jsonb_build_object('session', s.id, 'title', case when s.meta like 'p1.%' then public.sf_json(s.meta) ->> 'title' end) order by s.updated_at desc)
+      from public.sf_shares h join public.sf_sessions s on s.id = h.session_id
+      where h.team_id = t.id and s.owner_id = me.id and s.deleted_at is null), '[]'),
     'grants', coalesce((select jsonb_agg(jsonb_build_object('who', b.principal, 'role', b.role, 'on', b.scope, 'since', b.created_at)
         || case when b.expires_at is not null then jsonb_build_object('until', b.expires_at) else '{}' end order by b.scope, b.principal, b.role)
       from public.sf_bindings b where b.team_id = t.id and (b.expires_at is null or b.expires_at > now())
@@ -2674,7 +2722,7 @@ begin
     'sf_permission_team(text, uuid, text, boolean, text)', 'sf_permission_team_rm(text, uuid)', 'sf_permission_member(text, text, uuid)',
     'sf_permission_member_rm(text, text, uuid)', 'sf_permission_group(text, text, uuid, text, text[], text[])',
     'sf_permission_group_rm(text, text, uuid)', 'sf_permission_role(text, jsonb, uuid)', 'sf_permission_role_rm(text, text, uuid)',
-    'sf_permission_project(text, text, uuid, text[], text[])', 'sf_permission_project_rm(text, text, uuid)',
+    'sf_permission_session(text, text, uuid, boolean)', 'sf_permission_project(text, text, uuid, text[], text[])', 'sf_permission_project_rm(text, text, uuid)',
     'sf_permission_grant(text, text, text, text, uuid, boolean, timestamptz)', 'sf_permission_check(text, text, text)',
     'sf_permission_ls(text)', 'sf_permission_log(text, integer)', 'sf_directory()'] loop
     execute format('revoke execute on function public.%s from public, anon', f);
