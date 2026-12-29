@@ -1,4 +1,4 @@
-// sf-pair: signs a new machine in with a one-time code from `sf machines add` or
+// sf-pair: signs a new machine in with a one-time code from `sf trust machine` or
 // the web app, instead of an emailed one.
 //
 // POST { id, auth } from a machine that has no session yet: the name of the
@@ -10,7 +10,7 @@
 // admin API, which sends no email, and returns its hash. The machine then
 // signs in with it as it would with the link from an email, so the session
 // it gets is its own and nothing long-lived passes through here.
-// Also returned: the owner's email and, for a code from `sf machines add`, that
+// Also returned: the owner's email and, for a code from `sf trust machine`, that
 // machine and the content key wrapped for the code (only the code opens it).
 //
 // Deployed with --no-verify-jwt, since the new machine has no token yet.

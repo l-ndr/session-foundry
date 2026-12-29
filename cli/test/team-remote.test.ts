@@ -197,7 +197,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   assert.equal(fake.tables.sf_machines.find((m) => m.id === BEN).seal_key, sealBen.publicKey, 'Ben published his seal key');
   fake.team.sender = 'user-1';
 
-  // Carol ran sf permission put machine --commands on: her machine agreed to the offer its row holds.
+  // Carol ran sf team put machine --commands on: her machine agreed to the offer its row holds.
   savePolicy({ enabled: true, team: agreed() });
   const logs: string[] = [];
   const svc = new RemoteService(sb(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
@@ -367,7 +367,7 @@ test("a teammate's command is taken only where the machine itself agreed, whatev
   savePolicy({ enabled: true, start: true, team: undefined });
   const said = await answer(await ben.send(entry, (ref) => ({ kind: 'send', text: 'run it', ...ref })));
   assert.equal(said.status, 'rejected');
-  assert.match(said.message, /has not agreed to take commands from the team: its owner runs sf permission put machine with --commands on, on one of their own machines/);
+  assert.match(said.message, /has not agreed to take commands from the team: its owner runs sf team put machine with --commands on, on one of their own machines/);
   assert.match((await answer(await attach())).message, /has not agreed to take commands/);
   assert.match((await answer(await start())).message, /has not agreed to take new sessions from the team.*--start on/);
   assert.equal(fake.tables.sf_live.length, 0, 'nothing ran, nothing was followed');
@@ -497,7 +497,7 @@ test('sf remote says whom the machine lets in, and off stops them with everyone 
   assert.ok(!/acme|[Tt]eammates|Members/.test(remoteText(remoteStatus())), 'nothing about teams where none is let in');
   savePolicy({ team: agreed({ start: true }) });
   assert.deepEqual(remoteStatus().team, { name: 'acme', commands: true, start: true });
-  assert.match(remoteText(remoteStatus()), /Members of acme with the grant may send to, approve, stop and attach to sessions here and start sessions here \(sf permission rm machine <this machine> ends that\)\./);
+  assert.match(remoteText(remoteStatus()), /Members of acme with the grant may send to, approve, stop and attach to sessions here and start sessions here \(sf team rm machine <this machine> ends that\)\./);
   // A machine that lets nobody start sessions lets no teammate either.
   savePolicy({ start: false });
   assert.deepEqual(remoteStatus().team, { name: 'acme', commands: true, start: false });
@@ -508,10 +508,10 @@ test('sf remote says whom the machine lets in, and off stops them with everyone 
   assert.ok(!/acme/.test(await remoteOff()));
   assert.equal(remoteStatus().team, null);
   assert.ok(!/acme/.test(remoteText(remoteStatus())));
-  assert.match(remoteOn(), /Remote control is on[\s\S]*Members of acme with the grant may send to, approve, stop and attach to sessions here \(sf permission rm machine/);
+  assert.match(remoteOn().said, /Remote control is on[\s\S]*Members of acme with the grant may send to, approve, stop and attach to sessions here \(sf team rm machine/);
   assert.deepEqual(loadPolicy().team, agreed());
   await remoteOff();
   savePolicy({ team: undefined });
-  assert.ok(!/acme|Members/.test(remoteOn()));
+  assert.ok(!/acme|Members/.test(remoteOn().said));
   await remoteOff();
 });

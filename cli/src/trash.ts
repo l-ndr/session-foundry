@@ -89,13 +89,13 @@ export function listTrash(): (TrashMeta & { slot: string })[] {
 }
 
 export function restoreSession(idOrPrefix: string): TrashMeta {
-  if (!idOrPrefix.trim()) throw new Error('Run sf trash to pick a session to restore.');
+  if (!idOrPrefix.trim()) throw new Error('Which session? sf restore lists what is in the trash.');
   const q = idOrPrefix.toLowerCase();
   // A session trashed again after its agent wrote it anew: the newest of the two.
   const hits = listTrash()
     .filter((t) => t.id.startsWith(q) || t.info.nativeId.toLowerCase().startsWith(q))
     .filter((t, i, all) => all.findIndex((x) => x.info.path === t.info.path) === i);
-  if (!hits.length) throw new Error(`Nothing in the trash matches "${idOrPrefix}". Run "sf trash" to list it.`);
+  if (!hits.length) throw new Error(`Nothing in the trash matches "${idOrPrefix}". sf restore lists what is there.`);
   if (hits.length > 1) throw new Error(`"${idOrPrefix}" matches ${hits.length} trashed sessions; use more of the id.`);
   const t = hits[0];
   if (existsSync(t.info.path)) throw new Error(`${t.info.path} exists again; not overwriting it.`);

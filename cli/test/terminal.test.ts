@@ -367,18 +367,23 @@ test('a reply from a hook is redacted with its folder\'s .env, and kept until Su
 });
 
 test('sf remote on is one switch: the policy and the hooks, and off takes both back', async () => {
-  const { refreshHooks, remoteOff, remoteOn, remoteStatus } = await import('../src/remote/switch.js');
+  const { refreshAgents, remoteOff, remoteOn, remoteStatus } = await import('../src/remote/switch.js');
   mkdirSync(path.join(process.env.SF_HOME_OVERRIDE!, '.codex', 'sessions'), { recursive: true });
-  assert.match(remoteOn(false), /also to those open in a terminal\./);
-  assert.deepEqual(remoteStatus(), { ...remoteStatus(), enabled: true, start: false, terminals: true, missingHooks: [] });
+  const on = remoteOn();
+  assert.match(on.said, /also to those open in a terminal/);
+  assert.match(on.left!, /\/hooks/);
+  const skill = path.join(process.env.SF_HOME_OVERRIDE!, '.agents', 'skills', 'sf-control');
+  assert.ok(existsSync(skill), 'the agents here learn to use sf with it');
+  assert.deepEqual(remoteStatus(), { ...remoteStatus(), enabled: true, start: true, terminals: true, skill: true, missingHooks: [] });
   // An update puts missing hooks back, but only where remote control is on.
   uninstallHooks();
   assert.ok(remoteStatus().missingHooks.length);
-  assert.match(refreshHooks()!, /\/hooks/, 'Codex asks before it runs changed hooks');
+  assert.match(refreshAgents()!, /\/hooks/, 'Codex asks before it runs changed hooks');
   assert.deepEqual(remoteStatus().missingHooks, []);
-  assert.equal(refreshHooks(), undefined);
+  assert.equal(refreshAgents(), undefined);
   await remoteOff();
-  refreshHooks();
+  refreshAgents();
+  assert.equal(existsSync(skill), false);
   assert.ok(hooksStatus().every((h) => !h.installed));
   assert.deepEqual([remoteStatus().enabled, remoteStatus().start, remoteStatus().terminals], [false, false, false]);
 });

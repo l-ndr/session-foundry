@@ -1,5 +1,5 @@
 // Teams, through sf's own database functions (setup/supabase/schema.sql,
-// sf_permission_*), the ones `sf permission` calls. They
+// sf_permission_*), the ones `sf team` calls. They
 // decide who may do what and write the team's log; nothing is decided here,
 // and a refusal comes back as its own words.
 

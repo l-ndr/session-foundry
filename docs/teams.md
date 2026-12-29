@@ -7,14 +7,14 @@ nothing changes: your sessions stay yours.
 ## Set up a team
 
 ```sh
-sf permission put team acme                             # make a team; you are its Owner
-sf permission put member dan@example.com                # invite someone, for 7 days
-sf permission join acme                                 # Dan runs this, to accept
-sf permission put project payments --repo 'payments*'   # share sessions in these folders
-sf permission grant dan@example.com Member --on project:payments
+sf team put team acme                            # make a team; you are its Owner
+sf team invite dan@example.com                   # invite someone, for 7 days
+sf team join acme                                # Dan runs this, to accept
+sf team put project payments --repo 'payments*'  # share sessions in these folders
+sf team grant dan@example.com Member --on project:payments
 ```
 
-`sf permission ls` shows who has what. `sf permission log` shows every change
+`sf team` shows who has what. `sf team log` shows every change
 and every refusal.
 
 Sign-up to your Supabase project is closed to addresses you didn't let in. An
@@ -27,7 +27,7 @@ contain part of a name, so `*` alone or `*/*` is refused.
 
 Owners and Admins choose the folders, for everyone and at any time, and nobody is
 asked again when they change. So join a team only if you trust them with that. Every
-member sees the folders in `sf permission ls`, and leaving takes your sessions with you.
+member sees the folders in `sf team`, and leaving takes your sessions with you.
 
 Teammates' sessions then show up in `sf ls`, `sf search` and `sf show`, with
 whose they are. You can read them, and `sf fork` makes your own copy to go on
@@ -47,15 +47,15 @@ Give a role to a person or a group, on the whole team, one project or one group.
 | Owner | everything |
 
 Every member starts as a Viewer of the team's projects. To give new members
-nothing, use `sf permission put team acme --base none`.
+nothing, use `sf team put team acme --base none`.
 
 ```sh
-sf permission put group backend --member dan@example.com        # people who get the same access
-sf permission grant group:backend Member --on project:payments
-sf permission grant fay@example.com Member --on project:payments --until 7d   # ends by itself
-sf permission check --as dan@example.com ReadTranscript project/payments      # would this be allowed?
-sf permission ls --unused 90                                    # who hasn't used it in 90 days
-sf permission rm member dan@example.com                         # takes everything away at once
+sf team put group backend --member dan@example.com                     # people who get the same access
+sf team grant group:backend Member --on project:payments
+sf team grant fay@example.com Member --on project:payments --until 7d  # ends by itself
+sf team check --as dan@example.com ReadTranscript project/payments     # would this be allowed?
+sf team --unused 90                                                    # who hasn't used it in 90 days
+sf team rm member dan@example.com                                      # takes everything away at once
 ```
 
 Nobody can give more than they have, give it for longer than they have it, or
@@ -82,7 +82,7 @@ must be true:
 
 1. You may put machines in the team. That takes the action `sf:ManageMachine`,
    which Owners and Admins have. Taking your own machine out again takes nothing.
-2. The machine agreed to it: `sf permission put machine mini --commands on`,
+2. The machine agreed to it: `sf team put machine mini --commands on`,
    run on that machine or on another of yours. Its sessions then belong to the
    team. Add `--start on` to let teammates start sessions there too. A flag you
    leave out is off. Machine names must be unambiguous even when ignoring
@@ -109,7 +109,7 @@ Supabase login can make a machine take a team's commands.
 - `sf remote` on the machine shows what it agreed to.
 - Each change is a new offer, and the machine agreed to the one before. After a
   change in the web app, which can offer but not agree, run the command again.
-- `sf permission rm machine mini` takes the machine out of the team and ends it.
+- `sf team rm machine mini` takes the machine out of the team and ends it.
 - A machine that agreed trusts the team's Owners and Admins: whoever they let
   in, with the roles they give, can send to it.
 
@@ -122,7 +122,7 @@ A role is a JSON file. This one is a Member who may also send messages:
 ```
 
 ```sh
-sf permission put role lead lead.json
+sf team put role lead lead.json
 ```
 
 For finer rules, add a `Statement` list, written as in AWS IAM: `Effect` (`Allow`
@@ -168,7 +168,7 @@ included, such as reading transcripts from `secret-*` folders:
 ```
 
 ```sh
-sf permission put policy no-secrets guard.json
+sf team put policy no-secrets guard.json
 ```
 
 Neither a guardrail nor a role can forbid managing the team's rules, so nobody gets
@@ -179,7 +179,7 @@ locked out.
 An agent that needs only one project can have a token for just that:
 
 ```sh
-sf tokens create ci --project payments --action sf:ReadSession
+sf trust token ci --project payments --action sf:ReadSession
 ```
 
 It lists that project's sessions and reads their messages, and nothing else: a

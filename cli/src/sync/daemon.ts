@@ -3,6 +3,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rm
 import path from 'node:path';
 import { alive, homeDir, makeStateDir, nodePath, oldNode, PACKAGE_ROOT, sfStateDir } from '../util.js';
 import { CHECK_EVERY_MS, checkedFile } from './check.js';
+import { loadProject } from './supabase.js';
 
 /**
  * Has the system's own scheduler start a check every minute (check.ts): a
@@ -83,7 +84,7 @@ function nativeBin(name: string): string | undefined {
  * over from before an update counts as missing until npm run native, so it
  * never uploads with older rules. cli/test/native-sync.test.ts keeps the two equal.
  */
-export const NATIVE_VERSION = '2.21.1';
+export const NATIVE_VERSION = '2.21.2';
 
 let found: string | undefined;
 
@@ -269,24 +270,42 @@ function writeRunner(native: string) {
   writeFileSync(runnerFile(), runnerLines(native).join('\n') + '\n', { mode: 0o600 });
 }
 
+/** This machine has no scheduler that sf can use. */
+class NoScheduler extends Error {}
+
+/** `sf sync on`: through the system's scheduler, or where there is none in this process, until it is stopped. Resolves with the exit code. */
+export async function syncOn(): Promise<number> {
+  const say = (s?: string) => s && process.stdout.write(`${s}\n`);
+  try {
+    say(installService());
+    say(oldNode());
+    if (!loadProject()?.machineId) say('Nothing uploads until this machine is signed in: sf login');
+    return 0;
+  } catch (err) {
+    if (!(err instanceof NoScheduler)) throw err;
+    say('This machine has no scheduler sf can use, so sync keeps running here. Ctrl-C ends it.');
+    return runDaemon();
+  }
+}
+
 /**
- * `sf daemon run`: the same checks in a process that stays open, for machines
+ * The same checks in a process that stays open, for machines
  * without a scheduler sf can use (containers, for example). The native program
  * runs the check every minute itself (sf-check --loop).
  */
-export function runDaemon(): Promise<number> {
+function runDaemon(): Promise<number> {
   const native = nativeCheck();
   if (!native) throw new Error(NEEDS_NATIVE);
   writeRunner(native);
   const logFile = path.join(sfStateDir(), 'daemon.log');
-  process.stdout.write(`sf daemon started (pid ${process.pid}). Logs: ${logFile}\n`);
+  process.stdout.write(`Logs: ${logFile}\n`);
   const log = openSync(logFile, 'a', 0o600);
   const child = spawn(native, ['--loop', sfStateDir()], { stdio: ['ignore', log, log], env: { ...process.env, SF_SERVICE: '1' } });
   for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => child.kill(sig));
   return new Promise((resolve) => child.on('close', (code) => resolve(code ?? 0)));
 }
 
-const UNCHANGED = 'The daemon is set up already; nothing changed.';
+const UNCHANGED = 'Background sync is set up already; nothing changed.';
 
 function readOr(file: string, encoding: BufferEncoding = 'utf8'): string {
   try {
@@ -298,12 +317,12 @@ function readOr(file: string, encoding: BufferEncoding = 'utf8'): string {
 
 /**
  * With SF_INSTALL_IF_CHANGED (sf upgrade): true when the service's files are
- * already what this install would write. Reloading the service ends the run in
+ * already what this install would write, and it runs. Reloading the service ends the run in
  * progress, with any session it hosts and the update that asked, for nothing.
  */
 function unchanged(files: [string, string][], encoding: BufferEncoding = 'utf8'): boolean {
   if (process.env.SF_INSTALL_IF_CHANGED !== '1') return false;
-  return files.every(([f, text]) => readOr(f, encoding) === text);
+  return files.every(([f, text]) => readOr(f, encoding) === text) && serviceStatus().running;
 }
 
 export function installService(): string {
@@ -350,11 +369,12 @@ WantedBy=timers.target
     writeFileSync(systemdUnit('timer'), timer);
     const reload = spawnSync('systemctl', ['--user', 'daemon-reload'], { encoding: 'utf8' });
     if (reload.error || reload.status !== 0) {
-      const why = "systemctl --user isn't available here, so nothing starts sf every minute. Keep this running some other way: sf daemon run";
+      const why = "systemctl --user isn't available here, so nothing starts sf every minute. Run sf sync on and leave it running";
       if (process.env.SF_INSTALL_IF_CHANGED === '1') return why; // an sf upgrade: that is how it runs here already
       // One set up earlier may only be out of reach from here (su, cron).
-      if (!before) for (const kind of ['service', 'timer'] as const) rmSync(systemdUnit(kind), { force: true });
-      throw new Error(why);
+      if (before) throw new Error("systemctl --user can't be reached from here. Run this in a terminal you are signed in to on this machine.");
+      for (const kind of ['service', 'timer'] as const) rmSync(systemdUnit(kind), { force: true });
+      throw new NoScheduler(why);
     }
     const r = spawnSync('systemctl', ['--user', 'enable', '--now', 'session-foundry.timer'], { encoding: 'utf8' });
     if (r.status !== 0) {
@@ -382,7 +402,7 @@ WantedBy=timers.target
     spawnSync('schtasks', ['/Run', '/TN', 'SessionFoundry'], { stdio: 'ignore' });
     return `Installed scheduled task "SessionFoundry". It checks every minute and exits. Logs: ${logFile}`;
   }
-  throw new Error(`No service manager support for ${process.platform}; run "sf daemon run" yourself.`);
+  throw new NoScheduler(`sf can't use this system's scheduler (${process.platform}). Run sf sync on and leave it running`);
 }
 
 export function uninstallService(): string {

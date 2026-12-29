@@ -90,7 +90,7 @@ export type Command =
   | { kind: 'upgrade' }
   /**
    * What the target takes from a team's members from now on (TeamConsent in
-   * policy.ts), or nothing any more without `team`. sf permission put machine
+   * policy.ts), or nothing any more without `team`. sf team put machine
    * and rm machine send it when they are run on another of the person's
    * machines: the yes is the target's own, and only a command made with the
    * person's keys may give it, never the database. So it is no teammate's or

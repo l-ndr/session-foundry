@@ -105,13 +105,6 @@ export const TOOLS: Record<string, Tool> = {
     input: { wait: { type: 'integer', description: 'Wait up to this many minutes for the next new one (default: answer at once).' } },
     readOnly: true,
   },
-  unsend: {
-    app: true,
-    description: "Takes back a command sent from this chat (send, new, approve...) that its machine hasn't picked up: one that is offline, say. An error if it was too late; a note says when it may have started all the same.",
-    args: ['message'],
-    input: { message: { type: 'string', description: 'The message id that send, new or replies gave.' } },
-    required: ['message'],
-  },
   inbox: {
     app: true,
     description:
@@ -133,7 +126,13 @@ export const TOOLS: Record<string, Tool> = {
     input: { id, request, why: { type: 'string', description: 'What to tell the agent.' } },
     required: ['id', 'request'],
   },
-  stop: { app: true, description: `Interrupts a session's current turn. ${REPLY}`, args: ['id'], input: { id }, required: ['id'] },
+  stop: {
+    app: true,
+    description: `Interrupts a session's current turn. ${REPLY} With the message id that send, new or replies gave, it takes back that message instead, at once, if its machine hasn't picked it up (one that is offline, say): an error if it was too late, and a note when it may have started all the same.`,
+    args: ['id'],
+    input: { id: { type: 'string', description: 'The session, or the message to take back.' } },
+    required: ['id'],
+  },
   rm: {
     app: true,
     description: 'Trashes a local file for 7 days or hides a cloud session until restored. Only when the user asked for it.',
@@ -144,12 +143,16 @@ export const TOOLS: Record<string, Tool> = {
   },
   restore: {
     app: true,
-    description: 'Restores a local file or unhides a cloud session using its full id from trash.',
+    description: 'Brings a session back from the trash. Without an id it only lists what is there: local files and hidden cloud sessions.',
     args: ['id'],
-    input: { id: { type: 'string', description: 'Its id, as trash gives it.' } },
-    required: ['id'],
+    input: { id: { type: 'string', description: 'Its full id, as the list gives it.' } },
   },
-  trash: { app: true, description: "Local trash and your hidden cloud sessions.", input: {}, readOnly: true },
+  trust: {
+    description:
+      "Everything that has access to the user's sessions: machines (full), browsers and apps they let in (control: they act on sessions) and tokens (read), who let each in and when it was last used. Only the user lets something in or removes it, in their own terminal: sf trust --help has the commands to give them.",
+    input: {},
+    readOnly: true,
+  },
   upgrade: {
     description: `Updates sf on another machine. Only when the user asked for it. ${REPLY}`,
     input: { on: { type: 'string', description: 'The machine.' } },
@@ -175,10 +178,9 @@ export const TOOLS: Record<string, Tool> = {
   },
   skills_restore: {
     manager: true,
-    description: 'Brings a removed skill back.',
+    description: 'Brings a removed skill back. Without a name it only lists the removed ones.',
     args: ['name'],
     input: { name: { type: 'string', description: 'The skill name.' } },
-    required: ['name'],
   },
 };
 

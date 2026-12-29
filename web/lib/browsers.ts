@@ -1,4 +1,4 @@
-// The browsers a person let write to their sessions and attach (sf machines add --browser).
+// The browsers a person let write to their sessions and attach (sf trust browser).
 
 import 'server-only';
 import { DEMO, DEMO_BROWSERS } from './demo';

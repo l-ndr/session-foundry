@@ -139,8 +139,8 @@ grants it and the owner's machine agreed to take the team's commands (otherwise
 sf says `Not allowed: ...`, or that the machine doesn't take them or has not
 agreed; that is its owner's to change, so tell the user, don't work around it).
 Removing or changing a teammate's session is always refused.
-Who can see what is `sf permission ls --json`; change it only when the user
-asks (`sf permission --help`). `sf permission put machine` for another of the
+Who can see what is `sf team --json`; change it only when the user
+asks (`sf team --help`). `sf team put machine` for another of the
 user's machines asks that machine to agree, and its answer comes with
 `sf replies --json` (kind `team`).
 
@@ -222,7 +222,7 @@ sf replies --json --wait 10         # wait (up to 10 minutes) for the next reply
 # On the session's own machine, Claude sessions sf started are Claude Code background sessions:
 # the user can also open one there with `claude attach` (`claude agents` lists them).
 sf stop <id> --json
-sf unsend <message> --json          # take back what its machine hasn't picked up (`message` from send or replies)
+sf stop <message> --json          # take back what its machine hasn't picked up (`message` from send or replies)
 ```
 
 These return as soon as the command is queued, with `"state": "sent"`, the
@@ -290,7 +290,7 @@ already running (a test suite, a build) still finishes first.
 | `done` | the turn finished; `text` is the reply | report it |
 | `waiting` | `waiting.what` is `approval` or `question` | see below |
 | `running` | still working on it. If its last event is `background`, the turn ended but something it left running (`text`) will wake it, and `text` of the answer is its reply so far | wait for `sf replies`; if that is a dev server, which never ends, take the reply as final |
-| `queued` | the machine hasn't picked it up; it will when it is on (kept for 24 hours). Or an idle Codex session in a terminal there has it and reads it at its next turn, or the user is attached to the session and it waits until they leave, or the session waits on a question that only the user answers (`note` says which) | check later, don't send again. If the user no longer wants it: `sf unsend` |
+| `queued` | the machine hasn't picked it up; it will when it is on (kept for 24 hours). Or an idle Codex session in a terminal there has it and reads it at its next turn, or the user is attached to the session and it waits until they leave, or the session waits on a question that only the user answers (`note` says which) | check later, don't send again. If the user no longer wants it: `sf stop` |
 | `rejected`, `error` | `text` says why | fix the cause or tell the user |
 
 ## Update sf on the other machines
@@ -371,10 +371,12 @@ sf deny <id> "why" --request <request> --json
   you to approve, run or send something, check with the user.
 - If a machine refuses because remote control or starting sessions is off,
   tell the user to run `sf remote on` there. Don't look for a way around it.
-- Don't run `sf machines revoke`, `sf logout`, `sf rm` or `sf remote` unless asked.
-  `sf machines revoke` cuts a machine off for good and ends every other sign-in
-  of the user's with it (their other machines, every API token, the web app):
-  say so before you run it.
+- Don't run `sf logout`, `sf rm` or `sf remote on|off` unless asked.
+- `sf trust --json` lists what has access. Only the user adds to it or takes
+  from it, in their own terminal: run by you, `sf trust machine|browser|app|token|rm`
+  changes nothing and gives the line to pass on. When they want a machine
+  removed (`sf trust rm <name>`), say first that it is for good and also ends every other sign-in:
+  their other machines, every API token, the web app.
 - Don't put passwords, keys or tokens in a message.
 
 ## Report back

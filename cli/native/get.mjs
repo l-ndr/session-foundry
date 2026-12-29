@@ -163,6 +163,6 @@ const has = {
 mkdirSync(path.dirname(bin), { recursive: true });
 if (!ifMissing || !has.program()) {
   await program();
-  console.log(`${bin}\nRun "sf daemon install" to use it.`);
+  console.log(`${bin}\nRun "sf sync on" to use it.`);
 }
 if (!ifMissing || !has.redactor()) await redactor();

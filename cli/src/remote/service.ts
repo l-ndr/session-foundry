@@ -1275,7 +1275,7 @@ export class RemoteService {
   }
 
   /**
-   * sf permission put machine or rm machine, run on another of this person's
+   * sf team put machine or rm machine, run on another of this person's
    * machines: what this machine takes from a team's members from now on. It
    * came the way their own commands do (content key, device signature), which
    * is what makes it this machine's own yes.

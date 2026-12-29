@@ -1,6 +1,6 @@
 /**
  * This machine and the others: accounts and their sign-ins, sf upgrade --on,
- * machines revoke, what uploads include (sf sync set, allow) and the
+ * what uploads include (sf sync set, allow) and the
  * manager's skills.
  */
 import { spawnSync } from 'node:child_process';
@@ -13,7 +13,7 @@ import { listSessions, type Entry } from '../catalog.js';
 import type { AgentName } from '../model.js';
 import { bold, dim, green, shortPath, table, yellow } from '../render.js';
 import { cliFile, oneLine as oneLineCut, relativeTime, stripControl as safe } from '../util.js';
-import { connect, type Connection } from '../sync/connect.js';
+import { connect } from '../sync/connect.js';
 import { machineNames } from '../remote/device.js';
 import { loadProject, saveProject, type UploadSettings } from '../sync/supabase.js';
 import { isOnline } from '../sync/check.js';
@@ -88,18 +88,20 @@ export async function skillsCommand(rest: string[], v: Flags) {
   const names = () => machineNames(conn.sb, conn.keys);
   const [sub, ...args] = rest;
   const one = () => args[0] ?? die(`usage: sf skills ${sub} <name>`);
-  switch (sub) {
-    case undefined: {
-      const [list, machines] = await Promise.all([sk.listSkills(conn.sb, { deleted: v.removed }), names()]);
-      const rows = list.map((s) => ({ ...s, machine: s.machine_id ? (machines.get(s.machine_id) ?? null) : null }));
-      if (v.json) return printJson(rows);
-      if (!rows.length) {
-        return void process.stdout.write(v.removed ? 'No removed skills.\n' : 'No skills yet. sf skills save <SKILL.md> saves one; the manager session (sf mcp --manager) saves its own.\n');
-      }
-      process.stdout.write(table(rows.map((s) => [s.name, `v${s.version}`, relativeTime(s.updated_at), s.machine ?? '', dim(oneLineCut(safe(s.description), 70))])) + '\n');
-      if (!v.removed) process.stdout.write(dim('sf skills show <name> prints one. The manager session (sf mcp --manager) gets this list when it starts.\n'));
-      return;
+  /** The saved ones, or (sf skills restore alone) the removed ones. */
+  const list = async (removed?: boolean) => {
+    const [found, machines] = await Promise.all([sk.listSkills(conn.sb, { deleted: removed }), names()]);
+    const rows = found.map((s) => ({ ...s, machine: s.machine_id ? (machines.get(s.machine_id) ?? null) : null }));
+    if (v.json) return printJson(rows);
+    if (!rows.length) {
+      return void process.stdout.write(removed ? 'No removed skills.\n' : 'No skills yet. sf skills save <SKILL.md> saves one; the manager session (sf mcp --manager) saves its own.\n');
     }
+    process.stdout.write(table(rows.map((s) => [s.name, `v${s.version}`, relativeTime(s.updated_at), s.machine ?? '', dim(oneLineCut(safe(s.description), 70))])) + '\n');
+    if (!removed) process.stdout.write(dim('sf skills show <name> prints one. The manager session (sf mcp --manager) gets this list when it starts.\n'));
+  };
+  switch (sub) {
+    case undefined:
+      return list();
     case 'show': {
       const version = args[1] === undefined ? undefined : Number(args[1].replace(/^v/, ''));
       if (version !== undefined && !(Number.isInteger(version) && version > 0)) die('usage: sf skills show <name> [<version number>]');
@@ -142,12 +144,13 @@ export async function skillsCommand(rest: string[], v: Flags) {
       return void process.stdout.write(`Removed ${one()}. sf skills restore ${one()} brings it back.\n`);
     }
     case 'restore': {
+      if (args[0] === undefined) return list(true);
       await sk.restoreSkill(conn.sb, conn.cfg.machineId, one());
       if (v.json) return printJson({ name: one(), restored: true });
       return void process.stdout.write(`Restored ${one()}.\n`);
     }
     default:
-      die('usage: sf skills [show|save|rm|restore] <name>  (the sf-control skill: sf teach)');
+      die('usage: sf skills [show|save|rm|restore] <name>  (the sf-control skill comes with sf remote on)');
   }
 }
 
@@ -266,7 +269,6 @@ export async function accountsChange(agent: AgentName, name: string, to: string 
  * (each answers through sf replies); --all then updates this machine too.
  */
 export async function upgradeOn(v: Flags) {
-  if (v['no-update']) die('--no-update goes with sf upgrade here, not --on or --all.');
   if (v.on && v.all) die('Give --on <machine> or --all, not both.');
   const conn = requireConnection();
   const client = await remoteFor(conn);
@@ -290,36 +292,4 @@ export async function upgradeOn(v: Flags) {
   }
   if (v.waitMs) return printReplies(await replies(client, conn, { waitMs: v.waitMs, only: sent.map((s) => s.message) }), v.json);
   if (!v.json && sent.length) process.stdout.write(dim('How each went: sf replies --wait 15\n'));
-}
-
-/** What sf machines revoke ends besides the machine, since Supabase can't end one sign-in alone. */
-const EVERY_OTHER = 'every other sign-in of yours: your other machines, every API token (sf tokens) and the web app';
-
-/**
- * sf machines revoke: the machine is cut off for good, and every other sign-in ends, at once
- * (the database asks whether a sign-in is still there, sf_session_live). By the name sf machines
- * shows: the one the machine signed, or the start of its id.
- */
-export async function revokeMachine(conn: Connection, name: string | undefined, yes?: boolean) {
-  if (!name) die('usage: sf machines revoke <name>');
-  const [names, mine] = await Promise.all([
-    machineNames(conn.sb, conn.keys),
-    conn.sb.selectAll<{ id: string; revoked_at: string | null }>('sf_machines', `select=id,revoked_at&owner_id=eq.${await conn.sb.userId()}&order=id.asc`),
-  ]);
-  const found = mine.filter((m) => names.get(m.id) === name);
-  if (!found.length) die(`No machine named "${name}". See: sf machines`);
-  const rows = found.filter((m) => !m.revoked_at);
-  // A guess could cut off the wrong one, and revoking can't be undone.
-  if (rows.length > 1) die(`${rows.length} machines are named "${name}". Run sf machines rename <name> on the one you keep, then this again.`);
-  if (rows[0]?.id === conn.cfg.machineId) die('That is this machine; use sf logout here instead.');
-  if (!yes && !(await confirm(`Revoke "${name}"? It is cut off for good, and this ends ${EVERY_OTHER}. Afterwards, run sf login on the machines you keep and make new tokens.`))) die('cancelled (use -y to skip the question)');
-  if (rows[0]) await conn.sb.update('sf_machines', `id=eq.${rows[0].id}`, { revoked_at: new Date().toISOString() });
-  // Supabase can't end one specific machine's sign-in, so end all others; signing in again needs your email.
-  // If this fails, the same command does it again, for a machine revoked already.
-  await conn.sb.signOutOthers().catch((err) => die(`"${name}" is revoked, but it and your other sign-ins are not ended yet (${(err as Error).message}). Run this again.`));
-  process.stdout.write(
-    `Revoked "${name}" and ended ${EVERY_OTHER}.\n` +
-      `Run sf login on the machines you keep, and make new tokens (sf tokens create).\n` +
-      `The revoked machine still holds what it downloaded and a copy of your content key. If whoever has it can also sign in as you, revoking doesn't keep them out: only a new key would, and sf can't change the key yet (SECURITY.md).\n`,
-  );
 }

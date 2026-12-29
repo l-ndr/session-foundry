@@ -72,27 +72,25 @@ Harnesses without skill support can read the file directly.
 - `sf-setup`: install `sf` on a machine and set up sync, the daemon and remote
   control, leaving only sign-ins and secrets to the user. Use it when asked to
   install or set up Session Foundry.
-- `sf-control`: drive sessions on all the user's machines with `sf`. Users add
-  it to every session with `sf teach`.
+- `sf-control`: drive sessions on all the user's machines with `sf`. `sf remote on` adds
+  it to every session, and `sf remote off` takes it out.
 - `sf-peers`: before starting, branching or pushing, the agent uses existing
   sf commands to find the active sessions and works out overlaps itself.
   Users copy it into any project's `.claude/skills/` and `.agents/skills/`.
 
-Keep skills in step with the CLI: if you change `sf-setup`, `login`,
-`daemon` or `doctor` behaviour, update `sf-setup` too; for the remote commands
+Keep skills in step with the CLI: if you change `sf-setup`, `login`, `trust`,
+`sync on` or `doctor` behaviour, update `sf-setup` too; for the remote commands
 and their `--json` output, `sf-control`.
 
 Adding a machine is described in three places that must agree: `README.md`
 (Install and "Every other machine"), the `sf-setup` skill, and `inviteText()` in
-`cli/src/invite.ts` (what `sf machines add` prints). Write them with placeholders
+`cli/src/invite.ts` (what `sf trust machine` prints). Write them with placeholders
 only (`<project-ref>`, `<publishable key>`, `<your email>`), never a real
-project, key, email or machine name. All three say: install with npm, or from a
-clone with `npm link`, which puts `sf` on the PATH; then the user runs
-`sf login --url ... --anon-key ...` in their own terminal and types the pairing code
-there, or presses Enter for their email, an emailed code and the passphrase. (A machine that joined through a
-website says `sf login <website>` instead, which takes only a code.) README and
-the skill, which the invite points to, also say: a new terminal after `npm link`, or `sf` is
-"command not found"; on macOS, Full Disk Access for `sf-check`; `/hooks` in Codex once
+project, key, email or machine name. All three say: install with npm; then the user runs
+`sf login --url ... --anon-key ...` in their own terminal and types the one-time code
+there. README and the skill add: or press Enter for their email, an emailed code and the passphrase. (A machine that joined through a
+website says `sf login <website>` instead, which takes only a code.) They also say: from a clone, `npm link`
+puts `sf` on the PATH, in a new terminal, or it is "command not found"; on macOS, Full Disk Access for `sf-check`; `/hooks` in Codex once
 per account after `sf remote on`.
 
 ## Layout
@@ -122,25 +120,25 @@ Each module starts with a comment on what it does and why; this is the map.
 
 | Path | What it does |
 | --- | --- |
-| `cli/src/cli.ts`, `cli/src/commands.ts`, `cli/src/help.ts`, `cli/src/cli/` | Entry (Node's compile cache, then the rest); `commands.ts` parses the arguments and runs each command, loading what only some commands need when they run; `help.ts` has `OVERVIEW` (`sf --help`, one screen), `HELP` (the command reference), `COMMAND_FLAGS`, `SUBCOMMAND_FLAGS` and `OPTIONS`; `cli/` the commands' parts by kind: `sessions.ts` (ls, search, show, status, fork, rm), `remote.ts` (queuing, `expect`, `--wait`, replies), `machine.ts` (accounts, upgrade --on, sync settings, skills), `common.ts` (`die`, prompts). |
+| `cli/src/cli.ts`, `cli/src/commands.ts`, `cli/src/help.ts`, `cli/src/cli/` | Entry (Node's compile cache, then the rest); `commands.ts` parses the arguments and runs each command, loading what only some commands need when they run; `help.ts` has `OVERVIEW` (`sf --help`, one screen), `HELP` (the command reference), `COMMAND_FLAGS`, `SUBCOMMAND_FLAGS` and `OPTIONS`; `cli/` the commands' parts by kind: `sessions.ts` (ls, search, show, status, fork, rm), `remote.ts` (queuing, `expect`, `--wait`, replies), `trust.ts` (who has access, letting something in, removing it: for a person at a terminal only), `machine.ts` (accounts, upgrade --on, sync settings, skills), `common.ts` (`die`, prompts). |
 | `cli/src/model.ts` | The shared session format (`SfSession`, `SfEvent`, `SessionInfo`). |
 | `cli/src/agents/` | One adapter per agent (`claude.ts`, `codex.ts`) implementing `AgentAdapter` in `index.ts`: find, read, write, fork, resume, start, login. |
 | `cli/src/translate.ts`, `cli/src/fork.ts` | `sf fork`: always a new session (fork, translation into the other agent, or handoff), never the original continued (`sf send` and `sf attach` do that). |
 | `cli/src/catalog.ts`, `cli/src/accounts.ts` | Sessions across accounts, short ids, local search; accounts = agent config folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), adopted in place. |
 | `cli/src/auth.ts` | Whether each account is signed in (the agents' own status commands); the encrypted report on `sf_machines.accounts`, hourly and after sign-ins. |
-| `cli/src/update.ts` | `sf upgrade` updating sf itself: npm, or `git pull --ff-only` on a clean `main` and a rebuild; then the new build's `sf upgrade --no-update` (hooks, and whether the project is behind), and the daemon only if its service files changed. |
-| `cli/src/invite.ts`, `cli/src/skills.ts` | The text of `sf machines add`; `sf teach`. |
+| `cli/src/update.ts` | `sf upgrade` updating sf itself: npm, or `git pull --ff-only` on a clean `main` and a rebuild; then the new build repairs the hooks and the skill, says whether the project is behind, and restarts background sync only if it changed or doesn't run. The two command lines it does that with (`HANDOVER` there) are what released versions run on the new build, so they stay as they are, though no one types them. |
+| `cli/src/invite.ts`, `cli/src/skills.ts` | The text of `sf trust machine`; the `sf-control` skill that `sf remote on` puts in each agent. |
 | `cli/src/overview.ts`, `cli/src/sync/progress.ts`, `cli/native/src/progress.rs` | What is going on (`sf inbox`, plain `sf`, the plan in `sf status`): `progress.rs` reads each transcript's plan or latest step, and Claude Code's `sessions/<pid>.json` for sessions that wait on something they left running, and writes `sf_sessions.progress` at most once a minute; `progress.ts` reads it back. |
 | `cli/src/program.ts` | How to start claude or codex without a shell; on Windows, what npm's `.cmd` starts. Start an agent only through it: arguments can be anyone's text. |
 | `cli/src/trash.ts`, `picker.ts`, `render.ts`, `prompt.ts`, `doctor.ts`, `util.ts` | `sf rm` / `restore` (7-day trash), terminal UI, prompts, `sf doctor`, helpers. |
 | `cli/src/sync/` | `supabase.ts` (small REST client, no SDK; `isBehind` and `projectBehind` are the "run sf-setup" rules), `crypto.ts` (key wrap, remote-control encryption, readable `p1.`/`c0.` content), `redact.ts` (Node's way to the native redactor), `engine.ts` (`nativePush`; pull, readers, prune), `daemon.ts` (the schedulers; `NATIVE_VERSION`), `check.ts`, `work.ts` (Node's part of the background work: commands and the hourly account report), `signin.ts` (`login`, which makes the key on the first machine / `logout` / pairing), `credstore.ts`, `shellenv.ts` (the login shell's variables, through `sf-check --shell-env`), `http.ts`. |
 | `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `files.rs`), heartbeat, `peek` and the Realtime listener (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
 | `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `realtime.ts`, `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted Realtime channel), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
-| `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save` and the web app's `skills_save`, `skills_rm` and `skills_restore`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf tokens`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
+| `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save` and the web app's `skills_save`, `skills_rm` and `skills_restore`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf trust`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
 | `setup/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`), or the web app's server for one from Add a machine (`web/lib/machine-code.ts`, `app_pair_create`), which brings no key. |
 | `cli/src/sync/search.ts`, `setup/supabase/functions/sf-embed/` | `sf search`: `sf_hybrid_search` (Postgres full text + pgvector, reciprocal rank fusion) and vectors from Supabase's `gte-small`; full text in `sf_chunks`; `setup/supabase/auto-embed.sql` has pg_cron embed new messages. |
 | `cli/src/sync/files.ts` | `sf files`: documents sessions wrote, uploaded by `files.rs` (document types only, redacted). |
-| `cli/src/permission.ts` | `sf permission` (teams, IAM-style). A front end only: every check and change is a database function in `setup/supabase/schema.sql` (`sf_authorize_for`, `sf_compile`, `sf_team_command`, `sf_audit`). Tested in Postgres by `cli/test/teams.test.ts` (`cli/test/pg.ts`; skipped without Postgres + pgvector, or as root). The one thing it does itself: `put machine` and `rm machine` carry the machine's own yes to teammates' commands to that machine (`remote.json` here, or a signed `team` command to another of the person's machines). |
+| `cli/src/team.ts` | `sf team` (teams, IAM-style). A front end only: every check and change is a database function in `setup/supabase/schema.sql` (`sf_authorize_for`, `sf_compile`, `sf_team_command`, `sf_audit`). Tested in Postgres by `cli/test/teams.test.ts` (`cli/test/pg.ts`; skipped without Postgres + pgvector, or as root). The one thing it does itself: `put machine` and `rm machine` carry the machine's own yes to teammates' commands to that machine (`remote.json` here, or a signed `team` command to another of the person's machines). |
 | `cli/src/load.ts` | How busy each machine is (`cli/native/src/load.rs` with the heartbeat), the busy rule and suggestions for `sf new`. |
 | `cli/src/sync/skills.ts` | `sf skills`: the manager session's SKILL.md files, in Supabase only (`sf_skill_save`, last 20 versions); of the agents only `sf mcp --manager` sees them. The web app's Skills page writes them through sf-api, for someone signed in and never with a token. What a SKILL.md must be (`checkSkill`) is in `tools.ts`, for both. |
 | `cli/src/remote/switch.ts`, `cli/src/hooks.ts` | `sf remote on/off`: the policy, and sf's hooks in each account's Claude `settings.json` / Codex `hooks.json`, touching only sf's entries. |
@@ -264,7 +262,7 @@ Each module starts with a comment on what it does and why; this is the map.
   command's name (`sf skills show` is `skills_show`) and takes its arguments
   and flags by their names. What only reads the cloud goes in `OPS`; what needs
   a machine's keys goes in `TOOLS`, which runs the command itself. Commands for a person at a terminal, and those that set up a
-  machine or decide access, have neither. The one endpoint without a command
+  machine or decide access, have neither (`sf trust` alone, the list, has a tool that only reads). The one endpoint without a command
   is `save` (`app` in `OPS`), since only an app's chat can save itself. `cli/test/commands.test.ts` checks it.
 - **`sf --help` stays on one screen** (`OVERVIEW` in `help.ts`: a line a command);
   everything else is in `HELP`, the command reference, for people and agents.
@@ -360,7 +358,7 @@ private code. Treat them as secret.
   `sf_` table with a policy, so a new one has it. A security-definer function runs without the policies: one that reads
   or writes for its caller asks `sf_session_live()` itself, as `sf_check_machine` does. Nothing in the database can tell
   which machine is asking, so "the row's machine isn't revoked" keeps no machine out: ending its sign-in does, which is
-  why `sf machines revoke` ends every other one. A revoked machine's row is never deleted through the API, nor changed
+  why `sf trust rm` ends every other one. A revoked machine's row is never deleted through the API, nor changed
   but in its team settings, and no other row takes its key (`sf_keep_revoked`).
 - A machine's name is believed only when that machine signed it: `name_tag` on its row, made with the content key
   over the id and the name (`nameTag` in `cli/src/remote/device.ts`), as `device_key_tag` vouches for its key. Take a
@@ -374,12 +372,14 @@ private code. Treat them as secret.
   keys, passphrases, recovery codes, access tokens or decrypted content.
 - Remote/destructive operations (revoke, delete, remote send) must be
   explicit commands, never side effects.
+- Only a person at a terminal lets something in or removes it (`byPerson` in `cli/src/cli/trust.ts`): an agent gets
+  the line to pass on. A code or token printed in an agent's chat would be saved and uploaded with it.
 - An agent approves only what it showed: `sf approve` and `sf deny` with `--json`
   or run in an agent's chat (`chatId`) need `--request` (`requestId` in
   `protocol.ts`), and refuse when the session
   waits on something else. Keep it required for every way in but a person at a
   terminal, who sees what they allow.
-- A browser is let in only with a code from a machine (`sf machines add --browser`), and gets a
+- A browser is let in only with a code from a machine (`sf trust browser`), and gets a
   key of its own (`browserKey`), never the content key. Keep its commands to `BROWSER_KINDS`, all of which need
   `sf remote on` there, the sign-ins (`login`, `login-code`) too, though they are in `MANAGE`. Its half of
   the format is `web/lib/wire.ts`; change both together. That machine signs the browser's id with its
@@ -387,7 +387,7 @@ private code. Treat them as secret.
   for it (`letInBy` in `browser.ts`): the content key and a sign-in must not be enough to let one in.
   Its row (`sf_browsers`) is never deleted: removing sets `removed_at`, for good (`app_browser_remove`), and
   the read policy shows only rows without it, so whatever lists or trusts browsers finds a removed one gone.
-- An app (the Claude app, over sf-api's MCP) acts only once a machine let it in (`sf machines add --app`), the same
+- An app (the Claude app, over sf-api's MCP) acts only once a machine let it in (`sf trust app`), the same
   way but with a kind of its own: its code, key and signature pass for no browser's, nor a browser's for its. It sends one
   kind of command, `tool`, only to the machine that let it in, which runs the sf command itself (`askedByApp` in
   `service.ts`) and only one marked `app` in `tools.ts`. Mark none that signs an agent in, updates a machine or decides
@@ -409,7 +409,7 @@ private code. Treat them as secret.
   teammate's command only when its own policy agrees to that team, that kind and
   the offer its row holds now (`team_offer`, new with every change;
   `agreed` in `service.ts`), and it still needs `sf remote on`. Only the owner's
-  keys write that yes: `sf permission put machine` on the machine itself, or a
+  keys write that yes: `sf team put machine` on the machine itself, or a
   `team` command from another of their machines, which is never a teammate's or
   a browser's to send. Write it nowhere else: what the database says is an offer, never a yes. A teammate's command has
   no content key behind it: its body is sealed to the machine's seal key and
@@ -445,7 +445,7 @@ only), desktop notifications, git state
 travelling with a session, `sf key rotate`, browser OAuth login (login is an
 emailed code, or a one-time code from the web app or a machine that is set up), a Gemini adapter.
 
-`sf machines revoke` ends every other sign-in too (Supabase can't end one
+`sf trust rm` ends every other sign-in too (Supabase can't end one
 machine's session): the other machines, every API token and the web app, so
 the kept machines run `sf login` again and tokens are made again. The revoked
 machine keeps the content key, so if whoever holds it can also sign in to the

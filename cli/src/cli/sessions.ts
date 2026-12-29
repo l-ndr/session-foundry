@@ -446,6 +446,6 @@ export async function remove(e: Entry, json?: boolean) {
   }
   trashSession(e);
   if (conn) await markDeleted(conn.sb, inCloud(conn, e), true).catch(() =>
-    process.stderr.write('Moved the local file, but could not hide the cloud copy. Check sf trash and run sf rm there if needed.\n'));
+    process.stderr.write('Moved the local file, but could not hide the cloud copy. Check whether sf restore lists it, and run sf rm again if not.\n'));
   say(`Trashed ${e.id}. It is purged after ${TRASH_DAYS} days; sf restore ${e.id} brings it back.\n`);
 }

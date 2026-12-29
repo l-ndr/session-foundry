@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,8 @@ import { cliFile, shellQuote } from '../src/util.js';
 // under its name and with its arguments and flags. And each command does one
 // job, with flags that all work.
 
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-commands-'));
+// As an agent records its folder: macOS's temporary folder is a link.
+const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'sf-commands-')));
 const state = path.join(tmp, 'state');
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js');
 const env = { ...process.env, SF_STATE_DIR: state, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file', NO_COLOR: '1' };
@@ -30,7 +31,7 @@ test('an empty target cannot select a session, account or machine by default', (
   }
   assert.match(sf('new', 'codex', '--on=', '--dir', 'repo', 'work').stderr, /--on needs a value/);
   assert.match(sf('fork', '--account', ' ').stderr, /--account needs a value/);
-  assert.match(sf('tokens', 'create', 'limited', '--project=').stderr, /--project needs a value/);
+  assert.match(sf('trust', 'token', 'limited', '--project=').stderr, /--project needs a value/);
 });
 
 test('rejects inherited object names and non-finite or unsafe counts before running commands', () => {
@@ -81,7 +82,7 @@ test('every API operation and MCP tool is a command, with its arguments and flag
 test('the API names the commands that need a machine, and sf mcp has each of them', () => {
   // sf mcp --local has one machine, so no tool or input is about another, and new starts there.
   const here = localTools('mini');
-  assert.deepEqual(Object.keys(TOOLS).filter((t) => !here[t]), ['accounts', 'accounts_add', 'accounts_login', 'accounts_rename', 'accounts_rm', 'upgrade']);
+  assert.deepEqual(Object.keys(TOOLS).filter((t) => !here[t]), ['accounts', 'accounts_add', 'accounts_login', 'accounts_rename', 'accounts_rm', 'trust', 'upgrade']);
   assert.ok(Object.values(here).every((t) => !('on' in t.input)));
   assert.ok(commandLine('new', { agent: 'claude', prompt: 'hi', dir: '/w' }, here).argv.includes('--on=mini'));
   assert.throws(() => commandLine('new', { agent: 'claude', prompt: 'hi', dir: '/w', on: 'other' }, here), /takes no on/);
@@ -102,7 +103,7 @@ test('a tool call becomes its command line, values never read as flags', () => {
 
 test('a tool runs the command: its JSON, or its reason', async () => {
   Object.assign(process.env, { SF_STATE_DIR: state, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file' });
-  assert.deepEqual(await runCommand(commandLine('trash', {}).argv), []);
+  assert.deepEqual(await runCommand(commandLine('restore', {}).argv), []);
   await assert.rejects(runCommand(commandLine('restore', { id: '--zz' }).argv), /^Error: (?!sf: ).*--zz/);
   await assert.rejects(runCommand(commandLine('inbox', {}).argv), /sf login/);
 });
@@ -120,7 +121,7 @@ test('a flag sf does not have, or one without its value, names the help of the c
 
 test('--on goes where its help says', () => {
   // Each stops at the sign-in or the empty catalog, not at the flag.
-  for (const args of [['search', 'x', '--on', 'mini', '--local'], ['permission', 'grant', 'dan@example.test', 'Viewer', '--on', 'team'], ['ls', '--on', 'mini']]) {
+  for (const args of [['search', 'x', '--on', 'mini', '--local'], ['team', 'grant', 'dan@example.test', 'Viewer', '--on', 'team'], ['ls', '--on', 'mini']]) {
     assert.doesNotMatch(sf(...args).stderr, /--on/, args.join(' '));
   }
   assert.match(sf('send', 'k3f9', 'x', '--on', 'mini').stderr, /--on doesn't go with sf send/);
@@ -151,7 +152,7 @@ test('trash keeps the original when the agent recreates its file before restore'
   const running = sf('rm', id, '-y', '--json');
   assert.deepEqual([running.status, running.stdout], [1, '']);
   assert.match(running.stderr, /^sf: \w+ is running, or was a moment ago\. Stop it first \(sf stop (\w+), or in its own terminal\), then remove it once sf ls no longer shows it as running\.\n$/);
-  assert.ok(existsSync(file) && sf('trash', '--json').stdout.trim() === '[]', 'nothing was moved');
+  assert.ok(existsSync(file) && sf('restore', '--json').stdout.trim() === '[]', 'nothing was moved');
   const before = new Date(Date.now() - 10 * 60_000);
   utimesSync(file, before, before);
   const removed = JSON.parse(sf('rm', id, '-y', '--json').stdout);
@@ -194,7 +195,7 @@ test('sf rm takes what Claude keeps beside a transcript with it, and sf restore 
   writeFileSync(output, 'newer');
   assert.equal(sf('restore', second).status, 0);
   assert.deepEqual([readFileSync(output, 'utf8'), readFileSync(agent, 'utf8')], ['newer', '{}\n']);
-  assert.deepEqual(JSON.parse(sf('trash', '--json').stdout).filter((t: any) => t.nativeId === id), []);
+  assert.deepEqual(JSON.parse(sf('restore', '--json').stdout).filter((t: any) => t.nativeId === id), []);
 });
 
 test('a new user: what sf says with no sessions, with one in another folder, and not signed in', () => {
@@ -253,6 +254,15 @@ test('--json and --wait are refused where the command does its work in this term
   assert.deepEqual(said('accounts', 'add', 'claude', 'second', '--wait', '5'), [1, refused('--wait', '; here the sign-in opens in this terminal.')]);
   assert.equal(existsSync(path.join(tmp, 'home', '.claude-second')), false);
   assert.deepEqual(said('upgrade', '--json'), [1, refused('--json', ' or --all; here sf upgrade says what it does as it goes.')]);
+});
+
+test('sf fork takes its prompt after the id, or alone for the latest session here', () => {
+  const dir = path.join(tmp, 'home', '.claude', 'projects', '-fork');
+  mkdirSync(dir, { recursive: true });
+  const id = 'cccccccc-2222-4333-8444-555555555555';
+  writeFileSync(path.join(dir, `${id}.jsonl`), JSON.stringify({ sessionId: id, cwd: tmp, type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'first' } }) + '\n');
+  for (const args of [[id, 'go on'], ['go on'], [id, 'go', 'on']]) assert.match(sf('fork', ...args, '--print').stdout, /claude.*'go on'/, args.join(' '));
+  assert.doesNotMatch(sf('fork', id, '--print').stdout, /go on/);
 });
 
 test('a document or a skill is shown in a terminal without its control sequences, and piped as it was saved', () => {

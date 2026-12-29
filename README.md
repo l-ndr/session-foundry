@@ -61,11 +61,11 @@ sf ls [--all]               # this repo's sessions; --all: every repo and machin
 sf search login bug         # find sessions by what was said; "in quotes": those exact words
 sf status [id]              # where one stands: its plan, your last message, its last reply
 sf show [id]                # read it
-sf fork [id]                # start a new session from it, with its history
+sf fork [id] ["prompt"]     # start a new session from it, with its history
 sf fork [id] --agent codex  # the same, in the other agent; --account work: another account
 sf new claude "fix the flaky test"
 sf rm <id>                  # trash a local file for 7 days or hide a cloud session
-sf trash                    # use the listed id with sf restore <id>
+sf restore [id]             # bring it back; alone, it lists the trash
 ```
 
 **In a browser.** `sf local` opens the same sessions as a web page: read and
@@ -117,24 +117,29 @@ members of your Supabase organization, so use the address you signed up with.
 
 **Every other machine.**
 
-1. On a machine that is set up, run `sf machines add`. It prints a message and
-   a pairing code (one use, 10 minutes).
-2. Paste the message into Claude Code or Codex on the new machine; it installs
-   sf. By hand: [install](#install) sf there.
-3. Sign in there, in your own terminal, and type the pairing code:
+1. On a machine that is set up, run `sf trust machine`. It shows a one-time code
+   (10 minutes) and the two commands for the new machine.
+2. On the new machine, run them, in your own terminal, and type the code:
 
    ```sh
+   npm install -g session-foundry
    sf login --url https://<project-ref>.supabase.co --anon-key <publishable key>
    ```
 
-   A code from **Add a machine** in the [web app](docs/web-app.md) works too, with your
-   passphrase. Without a code, press Enter: it asks for your email, the emailed code and
-   your passphrase (`sf login --recovery` if you forgot it).
+   Or paste the line it also prints into Claude Code or Codex there, which does
+   everything but the sign-in.
 
-It then starts syncing, and asks whether your other machines may use the
-sessions there. If you say yes, type `/hooks` in Codex once per account, so that
-Codex trusts sf's hooks. `sf machines` should show the machine online within a
-minute.
+`sf login` asks one more thing: whether your other machines and your agents may
+use sf there. Then it starts syncing and lists what is left for you, such as
+typing `/hooks` in Codex once per account, so that Codex trusts sf's hooks.
+`sf machines` should show the machine online within a minute.
+
+A code from **Add a machine** in the [web app](docs/web-app.md) works too, with your
+passphrase. Without a code, press Enter: it asks for your email, the emailed code and
+your passphrase (`sf login --recovery` if you forgot it).
+
+**Who has access.** `sf trust` lists every machine, browser, app and token that can
+reach your sessions. `sf trust rm <name>` removes one, such as a machine you lost.
 
 **On a Mac,** sessions under `~/Documents`, `~/Desktop`, `~/Downloads` or iCloud
 Drive wait until you give sf's background program, `sf-check`, Full Disk Access.
@@ -145,7 +150,7 @@ and documents the agent wrote. That is enough to read, search and fork any
 session from any machine, even when the other one is off.
 [You can send more or less](docs/how-it-works.md#what-goes-up).
 
-**Update** with `sf upgrade` here, or `sf upgrade --all` for every machine
+**Update** with `sf upgrade` here, which also repairs sf's hooks and background sync, or `sf upgrade --all` for every machine
 (`sf replies --wait 15` shows how each went). When an update also needs a newer
 Supabase project, sf says so: run `sf-setup` again, once, on any machine.
 
@@ -157,7 +162,7 @@ sf new claude --on studio --dir shop --name "Update dependencies" "update the de
 sf send k3f9 "run the tests and fix what fails"
 sf send k3f9 --now "stop, use the staging db"      # interrupts, then it carries on
 sf replies --wait 10       # wait for the next answer to anything you sent
-sf unsend <message>        # take back what its machine hasn't picked up yet
+sf stop <message>          # take back what its machine hasn't picked up yet
 sf approve k3f9            # allow what it asks to run
 sf deny k3f9 "not on main" # refuse, and say why
 sf attach k3f9             # its own screen, live, to watch and type in
@@ -173,8 +178,8 @@ ACTIVE
   a8c4  Team invites   mini    3 of 5 · now: write the tests    24 min, moved 1 min ago
 ```
 
-`sf remote on` lets your other machines do this to the sessions here, including
-those open in a terminal. `sf remote off` stops it. Agents keep their normal
+`sf login` asks whether your other machines may do this to the sessions here, including
+those open in a terminal. `sf remote on` and `sf remote off` change it later. Agents keep their normal
 permission prompts, and no other machine can loosen them. Commands return at
 once; add `--wait` to wait for the answer.
 
@@ -195,7 +200,7 @@ can open on any device. Claude then shows a code: send it back with the same
 command and `--code`. Or use Accounts on the Machines page of the [web app](docs/web-app.md).
 The login itself never leaves that machine.
 
-**From one chat.** `sf teach` teaches Claude Code and Codex here to run
+**From one chat.** With remote control on, Claude Code and Codex here know how to run
 sf for you, so you can ask any session what the others are doing.
 
 ## Remove sf

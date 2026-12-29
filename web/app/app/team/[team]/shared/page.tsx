@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: 'Shared' };
 // What the team sees of each person: sessions in the shared folders, and all
 // of them on a machine its owner links. Nothing else ever leaves them.
 // What teammates may do on a linked machine is only offered here. The machine
-// takes their commands once its owner ran sf permission put machine, which
+// takes their commands once its owner ran sf team put machine, which
 // needs their keys, so the page gives that command and never says it is on.
 
 export default kept(async function Shared({ params, searchParams }: { params: Promise<{ team: string }>; searchParams: Promise<{ error?: string; done?: string }> }) {
@@ -69,7 +69,7 @@ export default kept(async function Shared({ params, searchParams }: { params: Pr
                         <label><input type="checkbox" name="commands" defaultChecked={on.commands} /> Offer teammates with a role that allows it to answer and message its sessions</label>
                         <label><input type="checkbox" name="start" defaultChecked={on.start} /> Offer teammates with a role that allows it to start sessions on it</label>
                         <button className="button sm">Save</button>
-                        {flags && <p>This page can only offer it. {m.name} takes their commands once you have run this on one of your own machines, and again after each change here: <code>sf permission put machine {shellWord(m.name)}{flags} --team {name}</code></p>}
+                        {flags && <p>This page can only offer it. {m.name} takes their commands once you have run this on one of your own machines, and again after each change here: <code>sf team put machine {shellWord(m.name)}{flags} --team {name}</code></p>}
                       </form>
                     )}
                   </>

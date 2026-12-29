@@ -14,7 +14,7 @@ import { makeStateDir, sfStateDir, writeJson } from '../util.js';
  * (sf_machines.team_commands, team_start), so it can refuse early and say why.
  * That is an offer only, which a sign-in alone can make: a teammate's command
  * is taken when `team` here agrees to it, and `team` is written only with the
- * owner's keys, by sf permission put machine on this machine or through a
+ * owner's keys, by sf team put machine on this machine or through a
  * signed, encrypted command from another of their machines.
  *
  * sf-check reads this file as text, for "enabled":true and "terminals":true
@@ -110,7 +110,7 @@ export function teamRefusal(p: Policy, team: unknown, offer: unknown, kind: stri
   const start = kind === 'start';
   const none =
     `this machine has not agreed to take ${start ? 'new sessions' : 'commands'} from the team: its owner runs ` +
-    `sf permission put machine with ${start ? '--start' : '--commands'} on, on one of their own machines`;
+    `sf team put machine with ${start ? '--start' : '--commands'} on, on one of their own machines`;
   if (!t || typeof offer !== 'string' || offer.toLowerCase() !== t.offer) return none;
   if (typeof team !== 'string' || team.toLowerCase() !== t.id) return 'this machine agreed to take commands from another team, not from this one';
   return (start ? t.start : t.commands) === true ? undefined : none;

@@ -15,7 +15,7 @@ export const metadata: Metadata = { title: 'People' };
 
 // Who is in the team and what each may do. One role for the whole team, and
 // more on one project where it is needed, for a while or for good. Groups,
-// custom roles and guardrails stay with sf permission.
+// custom roles and guardrails stay with sf team.
 
 const SAYS: Record<string, string> = {
   Owner: 'Everything, and may remove the team',
@@ -139,7 +139,7 @@ export default kept(async function People({ params, searchParams }: { params: Pr
           </div>
         </section>
       )}
-      <p className="faint">Groups, your own roles, rules that deny and the log of every change are in <a className="link sm" href={`${DOCS}/teams.html`}>sf permission <Icon name="external" /></a></p>
+      <p className="faint">Groups, your own roles, rules that deny and the log of every change are in <a className="link sm" href={`${DOCS}/teams.html`}>sf team <Icon name="external" /></a></p>
     </>
   );
 });

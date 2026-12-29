@@ -10,22 +10,22 @@ if (!process.env.CI) throw new Error('This installs a service; it is meant for C
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const sf = (...args) => execFileSync(process.execPath, [path.join(root, 'dist/cli/src/cli.js'), ...args], { encoding: 'utf8' });
 const { sfStateDir } = await import('../../dist/cli/src/util.js');
-const { nativeCheck, serviceThrottle } = await import('../../dist/cli/src/sync/daemon.js');
+const { nativeCheck, serviceStatus, serviceThrottle } = await import('../../dist/cli/src/sync/daemon.js');
 if (!nativeCheck()) throw new Error('the native check was not built');
 
 const checked = path.join(sfStateDir(), 'checked');
 const wait = async (what, ok, seconds) => {
   const end = Date.now() + seconds * 1000;
   while (!ok()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}\n${sf('daemon', 'status')}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}\n${serviceStatus().detail}`);
     await new Promise((r) => setTimeout(r, 1000));
   }
   console.log(`ok: ${what}`);
 };
-console.log(sf('daemon', 'install'));
+console.log(sf('sync', 'on'));
 try {
   await wait('the first check', () => existsSync(checked), 90);
-  await wait('the work', () => /not signed in/.test(sf('daemon', 'status')), 60);
+  await wait('the work', () => /not signed in/.test(serviceStatus().detail), 60);
   // Sessions sf starts inherit the service's priority, so the real scheduler must not lower it.
   const throttle = serviceThrottle();
   if (throttle) throw new Error(throttle);
@@ -49,5 +49,5 @@ try {
 } finally {
   const log = path.join(sfStateDir(), 'daemon.log');
   if (existsSync(log)) console.log(readFileSync(log, 'utf8'));
-  console.log(sf('daemon', 'uninstall'));
+  console.log(sf('sync', 'off'));
 }

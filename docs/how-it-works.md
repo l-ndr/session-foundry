@@ -35,14 +35,14 @@ copies that are no longer kept up to date.
 subagents Claude Code keeps beside it, to the trash for seven days, unless its
 session is still running: stop that first (`sf stop`). On a remote session it
 hides your cloud copy until you restore it.
-`sf trash` lists both. Use `sf restore <id>` with the full cloud id to unhide
+`sf restore` alone lists both. Use `sf restore <id>` with the full cloud id to unhide
 a remote session. While a local file is in the trash, a single entry restores
 both copies. After seven days, only the cloud entry remains. Restoring it
 does not recreate a purged local file.
 
 **Accounts.** Every account's sessions are listed and uploaded. `sf accounts rm` takes one off: its
 sessions are no longer uploaded, and those already in Supabase stay. After `sf accounts rename`, the
-next sync saves its sessions under the new name and hides the copies under the old one (`sf trash`).
+next sync saves its sessions under the new name and hides the copies under the old one (`sf restore`).
 
 **Documents** are Markdown, text, reStructuredText, AsciiDoc, Org, TeX, HTML and
 CSV files, up to 1 MB each and 100 per session. Code stays in git. Some files
@@ -78,8 +78,8 @@ All of it connects to your Supabase project directly, on port 443. sf does not
 use a proxy (`HTTPS_PROXY`), so a network that lets nothing out without one
 needs an exception for your project's address.
 
-`sf daemon status` shows how it is doing. On a machine without a scheduler,
-`sf daemon run` does the same work from a terminal, and says where its log is. In a clone of the
+`sf doctor` shows how it is doing. On a machine without a scheduler,
+`sf sync on` does the same work from a terminal, and says where its log is. In a clone of the
 repository, `npm run native` makes the native program first.
 
 ### When a session waits for redaction
@@ -112,7 +112,7 @@ To allow it:
 1. Open System Settings > Privacy & Security > Full Disk Access.
 2. Add sf's native program, `sf-check`. `sf doctor` prints its path on the line
    "Native program". In the window that chooses the file, Cmd-Shift-G takes a path.
-3. Run `sf daemon install` again.
+3. Run `sf sync on`.
 
 macOS may ask again after an update, because `sf-check` isn't code-signed. Allow
 Node only if sf's log names `node`: that permission covers every Node program.
@@ -160,8 +160,8 @@ two sessions share a native ID.
 - **`sf send`** is read after the current step. An idle session wakes up.
 - **`sf send --now`** is like pressing Esc: the session handles your message
   first, then carries on.
-- **`sf stop`** makes it stop and wait.
-- **`sf unsend`** takes back what the machine hasn't picked up yet, such as a message to one that is
+- **`sf stop <id>`** makes it stop and wait.
+- **`sf stop <message>`** takes back what the machine hasn't picked up yet, such as a message to one that is
   off, by the id `sf replies` shows. Once the machine has answered it, it is too late. A machine that is on takes a command within
   seconds, so sf then says to check whether it started.
 
@@ -261,7 +261,7 @@ machine with `sf remote on` allows attach from your own machines. Teammates neve
 get the session's own screen.
 
 **In a browser.** Open a session in the [web app](web-app.md) and write to it, or press Attach.
-The first time, it asks for a code: run `sf machines add --browser` on any of your machines and type
+The first time, it asks for a code: run `sf trust browser` on any of your machines and type
 the code it shows. After that, this browser can message your sessions and open their own screens, and
 asks you the same before it moves a session out of a terminal window. Where there is no
 screen to share, a message may still reach it. To take the access away,
@@ -313,15 +313,15 @@ what you typed yourself is passed on as yours.
 
 ## Pairing a machine
 
-No part of the code from `sf machines add` reaches Supabase. Each machine turns the
+No part of the code from `sf trust machine` reaches Supabase. Each machine turns the
 whole code into three values. One names what the first machine left in Supabase for it.
 One proves that you know the code; Supabase keeps only a hash of
 it. The last locks the key your machines share, so that only the new machine can
 open it. A code works once, for 10 minutes, and one with a single character wrong finds nothing. A browser's
-code (`sf machines add --browser`) works the same way, but brings that browser a key
+code (`sf trust browser`) works the same way, but brings that browser a key
 of its own, never the one your machines share, and the signature of the machine that made the
 code. Your machines check that signature before they take anything from the browser. So does an app's
-(`sf machines add --app`), for the one machine that made it: that machine runs what the app asks for.
+(`sf trust app`), for the one machine that made it: that machine runs what the app asks for.
 
 The web app makes codes too, on its **Add a machine** page, for whoever is signed in there. Such a
 code signs a machine in, but brings no key, because the web app never has it: the new
@@ -345,7 +345,7 @@ It always takes a code there, never an email.
 - **The key for that** is stored in Supabase only locked with your passphrase and
   with your recovery code. If you lose both, no new machine can join remote
   control, but your history stays readable.
-- **A machine you lose** is cut off with `sf machines revoke <name>`, at once and
+- **A machine you lose** is cut off with `sf trust rm <name>`, at once and
   for good. Supabase can't end one sign-in alone, so every other one of yours ends
   with it: your other machines, every API token and the web app. Run `sf login`
   again on the machines you keep, and make new tokens. The lost machine still has
