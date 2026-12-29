@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
 import { kept, PageHead } from '@/components/dash';
 import { Group, Row } from '@/components/rows';
 import { signOut } from '@/app/login/actions';

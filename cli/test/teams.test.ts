@@ -179,6 +179,12 @@ test('the base role: every member sees team sessions, never personal ones', { sk
   assert.deepEqual(dashboard.map((s: any) => s.id).sort(), ['carol-pay', 'dan-pay', 'dan-pay2']);
   assert.equal(dashboard.find((s: any) => s.id === 'carol-pay').owner, email('carol'));
   assert.equal(pg.as(id('solo'), "select public.app_now('acme')"), '[]');
+  // A session's page shows a teammate's words, and no way to attach nor its files; to someone else there is no such session.
+  const page = (p: Who, s: string) => JSON.parse(pg.as(id(p), `select public.app_session('${s}')`) || 'null');
+  const theirs = page('fay', 'dan-pay');
+  assert.deepEqual([theirs.session.owner, theirs.session.team, theirs.session.project, theirs.session.attach, theirs.files], [email('dan'), 'acme', 'payments', null, []]);
+  assert.match(theirs.messages[0].text, /refund/);
+  assert.deepEqual([page('solo', 'dan-pay'), page('fay', 'dan-side')], [null, null]);
   // One damaged progress shows nothing, and the rest of the page stays.
   for (const [bad, shown] of [['p1.{"plan', null], ['p1.{"plan": {}}', null], ['p1.{"last": "building"}', { last: 'building' }]] as const) {
     pg.sql(`update public.sf_sessions set progress = '${bad}' where id = 'dan-pay'`);
@@ -197,6 +203,7 @@ test('the base role: every member sees team sessions, never personal ones', { sk
   // Contractors shouldn't see everything: base role none, and Viewer for staff instead.
   rpc('alice', 'sf_permission_team', { team_name: 'acme', base: 'none' });
   assert.deepEqual(sees('fay', 'select id from public.sf_sessions order by id'), ['fay-web']);
+  assert.equal(page('fay', 'dan-pay'), null);
 });
 
 test('groups and grants, as in the design\'s example', { skip }, () => {
@@ -1562,6 +1569,15 @@ test('filters and deletion apply before search limits, and dashboard reads stay 
   assert.equal(latest.attach, 'sf attach bulk-0');
   assert.equal(now.filter((s: any) => s.state === 'idle').length <= 6, true);
   assert.doesNotMatch(pg.as(id('fay'), 'select public.app_now()'), /bulk-/);
+  // A session's page: the last messages, oldest first, and those before them.
+  as(`insert into public.sf_messages (session_id,seq,body) values ('bulk-2',304,'p1.' || jsonb_build_object('role','assistant','text',repeat('a',5000) || repeat('b',5000))::text);
+    update public.sf_sessions set progress='p1.{"last":"building"}', progress_at=now(), synced_at=now() where id='bulk-2';`);
+  const page = (rest: string) => JSON.parse(as(`select public.app_session('bulk-2'${rest})`));
+  const last = page(', 3');
+  assert.deepEqual([last.messages.map((m: any) => m.seq), last.more, last.session.attach, last.session.progress, last.online], [[302, 303, 304], true, 'sf attach bulk-2', { last: 'building' }, true]);
+  assert.match(last.messages[2].text, /^a{4000}\n\[\.\.\. 2000 characters left out \.\.\.\]\nb{4000}$/);
+  assert.deepEqual([page(', 3, 4').messages.map((m: any) => m.seq), page(', 3, 4').more], [[2, 3], false]);
+  assert.equal(as("select public.app_session('bulk-1')"), '', 'a deleted one is not there');
   as(`insert into public.sf_live (id,session_id,machine_id,body,sig)
     select gen_random_uuid(),'bulk-0','${machine('solo')}','x','y' from generate_series(1,45)`);
   const recent = `select count(*) from public.sf_recent_live(array['bulk-0'],'${machine('solo')}')`;

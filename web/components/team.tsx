@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { Link } from './link';
 import { PageHead } from './dash';
 import { TeamTag } from '@/edition';
 import { hueOf } from '@/lib/access';

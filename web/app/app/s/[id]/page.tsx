@@ -1,52 +1,61 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
 import { Chat } from '@/components/attach';
 import type { Item } from '@/components/chat';
 import { ChatHere, Delete } from '@/components/here';
 import { CopyButton } from '@/components/copy';
-import { Empty, kept } from '@/components/dash';
+import { Ago } from '@/components/ago';
+import { Empty, kept, shownSession } from '@/components/dash';
 import { AgentMark } from '@/components/agent-mark';
 import { Icon } from '@/components/icons';
 import { Prose } from '@/components/prose';
-import { agentName, ago, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
+import { agentName, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
 import { DEMO, demoScreen } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
 import { personName } from '@/lib/overlap';
-import { sf, sfOr } from '@/lib/sf';
+import { sfOr, type FileRow } from '@/lib/sf';
 import { myTeams, teamOf } from '@/lib/team';
 import { Said } from '@/components/team';
 import { shareSession } from '../../team/actions';
 
-export const metadata: Metadata = { title: 'Session' };
-
-// One session: the conversation as a chat (sf show), ending in what it asks or
-// is doing (sf status); beside it the documents it wrote (sf files) and what
-// a terminal can do with it.
+// One session: the conversation as a chat, ending in what it asks or is doing; beside it the
+// documents it wrote and what a terminal can do with it. All of it is one read (app_session).
 // A session of your own can be written to and attached to (components/attach.tsx), or in sf local written to, stopped
 // and deleted (components/here.tsx); the rest that acts is a command to copy.
 
-const PAGE = 20;
+const FEW = 5; // documents shown before the rest is asked for
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const download = (id: string, path: string) => `/app/s/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
 
-export default kept(async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string; error?: string }> }) {
+type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string; error?: string }> };
+
+/** The same read as the page's own, once for both. */
+const shownBy = (id: string, before?: string) => shownSession(id, Number(before) || undefined);
+
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const [{ id }, { before, doc }] = await Promise.all([params, searchParams]);
+  if (doc) return { title: fileName(doc) };
+  // The page says what went wrong.
+  return { title: (await shownBy(id, before).catch(() => null))?.session.title || 'Session' };
+}
+
+export default kept(async function SessionPage({ params, searchParams }: Props) {
   const { id } = await params;
   const { before, doc, from, error } = await searchParams;
   // Called here, not placed as an element, so that its read is this page's own (kept).
   if (doc) return Document({ id, path: doc, from: Number(from) || 0 });
 
-  const shown = await sfOr('show', { id, n: PAGE, ...(before && { before: Number(before) }) });
-  const back = 'error' in shown || stateOf(shown.session.state).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
-  if ('error' in shown) {
+  const shown = await shownBy(id, before);
+  const back = !shown || stateOf(shown.session.state).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
+  if (!shown) {
     return (
       <>
         <Link href={back[0]} className="link back"><Icon name="back" />{back[1]}</Link>
-        <Empty title="Session not found" icon="find"><p>{shown.error}</p></Empty>
+        <Empty title="Session not found" icon="find"><p>It may have been deleted, or it is not shared with you.</p></Empty>
       </>
     );
   }
-  const [status, { files }] = await Promise.all([sf('status', { id }), sf('files', { id })]);
-  const s = shown.session;
+  const { session: s, files, online } = shown;
   const st = stateOf(s.state);
   const attach = attachCommand(s);
   const ref = shellWord(s.ref ?? s.id);
@@ -56,7 +65,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
   const person = s.owner ? personName(s.owner) : 'You';
   const waits = st.group === 'you' && !before;
   const works = st.group === 'work' && !before;
-  const { plan, count, step } = progressOf(status.progress);
+  const { plan, count, step } = progressOf(s.progress);
   const last = shown.messages.at(-1);
 
   const items: Item[] = shown.messages.map((m) => {
@@ -64,13 +73,13 @@ export default kept(async function SessionPage({ params, searchParams }: { param
     const at = Date.parse(m.ts ?? s.updated_at);
     return m.role === 'user' ? {
       key: m.seq, at, mine: m.text,
-      node: <li key={m.seq} className="mine"><div className="text" dir="auto">{m.text}</div><div className="said-by">{s.owner && `${person} · `}{ago(m.ts)}</div></li>,
+      node: <li key={m.seq} className="mine"><div className="text" dir="auto">{m.text}</div><div className="said-by">{s.owner && `${person} · `}<Ago at={m.ts} /></div></li>,
     } : {
       key: m.seq, at,
       node: (
         <li key={m.seq} className={`theirs${asks ? ' waits' : ''}`}>
           <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
-          <div>{added ? <div className="text" dir="auto">{m.text}</div> : <Prose text={m.text} />}<div className="said-by">{ago(m.ts)}{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
+          <div>{added ? <div className="text" dir="auto">{m.text}</div> : <Prose text={m.text} />}<div className="said-by"><Ago at={m.ts} />{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
         </li>
       ),
     };
@@ -103,7 +112,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
               <h1 dir="auto">{s.title || 'Untitled session'}</h1>
               <p className="where">
                 <span className={`agent ${s.agent}`}><AgentMark agent={s.agent} />{agent}</span>
-                <span>{s.machine}{status.online === false && ', offline'}</span>
+                <span>{s.machine}{online === false && ', offline'}</span>
                 {s.folder && <span title={s.folder}>{repoOf(s.folder)}{s.branch && s.branch !== 'main' && `, ${s.branch}`}</span>}
                 {s.owner && <span>{person}</span>}
               </p>
@@ -113,9 +122,9 @@ export default kept(async function SessionPage({ params, searchParams }: { param
           </header>
           {/* Only your own sessions, on a machine of yours: a teammate's or a cloud session is for reading. */}
           {LOCAL && !before && !added ? (
-            <ChatHere key={s.id} s={status.session} agent={agent} items={items} more={more} working={working} />
+            <ChatHere key={s.id} s={s} agent={agent} items={items} more={more} working={working} />
           ) : attach && !before ? (
-            <Chat key={s.id} session={s.id} machine={s.machine} offline={status.online === false} agent={agent} waits={waits} sample={DEMO ? demoScreen(s) : undefined}
+            <Chat key={s.id} session={s.id} machine={s.machine} offline={online === false} agent={agent} waits={waits} sample={DEMO ? demoScreen(s) : undefined}
               items={items} more={more} working={working} />
           ) : (
             <>
@@ -134,25 +143,16 @@ export default kept(async function SessionPage({ params, searchParams }: { param
               </ol>
             </section>
           ) : null}
-          {st.group !== 'done' && (status.age_seconds ?? 0) > 180 && <p className="faint">This session last synced {ago(status.as_of)}, so this may have moved on.</p>}
+          {st.group !== 'done' && shown.synced_at && Date.now() - Date.parse(shown.synced_at) > 180_000 && <p className="faint">This session last synced <Ago at={shown.synced_at} />, so this may have moved on.</p>}
 
           {!added && (
             <section className="part">
               <h2>Artifacts {files.length > 0 && <span>{files.length}</span>}</h2>
               {files.length ? (
-                <ul className="arts">
-                  {files.map((f) => (
-                    <li key={f.path}>
-                      <div className="art">
-                        <Link href={`?doc=${encodeURIComponent(f.path)}`} title={f.path}>
-                          <span className="mark-box"><Icon name="doc" /></span>
-                          <span className="grow"><span className="t">{fileName(f.path)}</span><span className="m">{size(f.size_bytes)} · {ago(f.updated_at)}</span></span>
-                        </Link>
-                        <a href={download(s.id, f.path)} download className="copy" aria-label={`Download ${fileName(f.path)}`} title="Download"><Icon name="download" /></a>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div>
+                  <Docs id={s.id} files={files.slice(0, FEW)} />
+                  {files.length > FEW && <details className="more-docs"><summary className="link sm">{files.length - FEW} more<Icon name="chevron" className="icon go" /></summary><Docs id={s.id} files={files.slice(FEW)} /></details>}
+                </div>
               ) : <p className="faint">None yet. Specs, reports and notes it writes show up here.</p>}
             </section>
           )}
@@ -182,6 +182,20 @@ export default kept(async function SessionPage({ params, searchParams }: { param
       </div>
   );
 });
+
+const Docs = ({ id, files }: { id: string; files: FileRow[] }) => (
+  <ul className="arts">
+    {files.map((f) => (
+      <li key={f.path}>
+        <Link href={`?doc=${encodeURIComponent(f.path)}`} title={f.path}>
+          <Icon name="doc" />
+          <span className="grow"><span className="t">{fileName(f.path)}</span><span className="m">{size(f.size_bytes)} · <Ago at={f.updated_at} /></span></span>
+        </Link>
+        <a href={download(id, f.path)} download className="copy" aria-label={`Download ${fileName(f.path)}`} title="Download"><Icon name="download" /></a>
+      </li>
+    ))}
+  </ul>
+);
 
 const Copyable = ({ name, text }: { name: string; text: string }) => <div><span>{name}</span><code>{text}</code><CopyButton text={text} label={`Copy: ${name}`} className="copy" iconOnly /></div>;
 

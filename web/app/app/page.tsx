@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
 import { Empty, kept, needsMe, PageHead, personal } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { NowRow, TurnCard } from '@/components/now-row';
 import { stateOf } from '@/lib/format';
 import { LOCAL } from '@/lib/local';
-import { sf, type Session } from '@/lib/sf';
+import type { Session } from '@/lib/sf';
+import { myMachines } from '@/lib/team';
 
 export const metadata: Metadata = { title: 'Now' };
 
@@ -17,12 +18,13 @@ const RECENT = 6;
 const start = <Link href="/app/new" className="button primary">New session</Link>;
 
 export default kept(async function Now() {
-  const [{ machines }, list] = await Promise.all([sf('machines', {}), personal()]);
+  const list = await personal();
   if (!list.length) {
+    const connected = LOCAL || (await myMachines()).length > 0;
     return (
       <>
-        <PageHead title={machines.length ? <>All <em>quiet.</em></> : <>Let&apos;s <em>connect.</em></>}>{LOCAL && start}</PageHead>
-        {machines.length ? (
+        <PageHead title={connected ? <>All <em>quiet.</em></> : <>Let&apos;s <em>connect.</em></>}>{LOCAL && start}</PageHead>
+        {connected ? (
           <Empty title="No sessions yet"><p>Start Claude Code or Codex on {LOCAL ? 'this computer' : 'a connected machine'}, and it shows up here within a minute.</p></Empty>
         ) : (
           <Empty title="Connect your first machine" icon="laptop">

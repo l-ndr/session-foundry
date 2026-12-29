@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import Link from 'next/link';
+import { Link } from '@/components/link';
 import { Command } from '@/components/copy';
 import { PageHead } from '@/components/dash';
 import { Icon } from '@/components/icons';

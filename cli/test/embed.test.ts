@@ -6,10 +6,10 @@ import { test } from 'node:test';
 
 const vars: Record<string, string> = { SUPABASE_URL: 'http://sb.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service', SF_CALLS_PER_MINUTE: '2' };
 const served: ((req: Request) => Promise<Response>)[] = [];
-const seen = { runs: 0, counted: [] as (string | null)[], count: 0, countingWorks: true, waiting: 0 };
+const seen = { runs: 0, counted: [] as (string | null)[], count: 0, countingWorks: true, waiting: 0, asked: 0, slow: 0 };
 Object.assign(globalThis, {
   Deno: { env: { get: (k: string) => vars[k] }, serve: (h: (req: Request) => Promise<Response>) => served.push(h) },
-  Supabase: { ai: { Session: class { async run() { seen.runs++; return new Float32Array(384); } } } },
+  Supabase: { ai: { Session: class { async run() { seen.runs++; await new Promise((ok) => setTimeout(ok, seen.slow)); return new Float32Array(384); } } } },
 });
 globalThis.fetch = (async (input: any, init: any = {}) => {
   const url = new URL(String(input));
@@ -20,7 +20,10 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return seen.countingWorks ? Response.json(++seen.count) : Response.json({ message: 'no such function' }, { status: 404 });
   }
   // The database's own job: nothing waits, or one message does.
-  if (url.pathname === '/rest/v1/rpc/sf_auto_unembedded') return Response.json(Array.from({ length: seen.waiting }, (_, i) => ({ session_id: 's', seq: i, text: 'hello', part: 0, revision: 'r' })));
+  if (url.pathname === '/rest/v1/rpc/sf_auto_unembedded') {
+    seen.asked++;
+    return Response.json(Array.from({ length: seen.waiting }, (_, i) => ({ session_id: 's', seq: i, text: 'hello', part: 0, revision: 'r' })));
+  }
   if (url.pathname === '/rest/v1/rpc/sf_auto_set_embeddings') return Response.json(JSON.parse(init.body).items.length);
   return Response.json({}, { status: 404 });
 }) as typeof fetch;
@@ -65,4 +68,11 @@ test('the database\'s own job is nobody\'s call, and without a limit nothing is 
   for (let i = 0; i < 5; i++) assert.equal((await ask(unlimited, { query: 'login bug' })).status, 200);
   assert.equal(seen.counted.length, before);
   assert.equal((await ask(unlimited, { query: ' ' })).status, 400);
+});
+
+test('the calls one worker gets at once share its time: they take turns, and those that find it spent ask for nothing', async () => {
+  Object.assign(seen, { waiting: 3, asked: 0, slow: 400 });
+  const jobs = await Promise.all([0, 1, 2].map((auto) => ask(unlimited, { auto, of: 3 }, { 'x-sf-embed-secret': 'secret' })));
+  assert.deepEqual(await Promise.all(jobs.map((r) => r.json())), [{ embedded: 2 }, { embedded: 0 }, { embedded: 0 }]);
+  assert.equal(seen.asked, 1);
 });

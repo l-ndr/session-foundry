@@ -24,15 +24,25 @@ const model = new Supabase.ai.Session('gte-small');
 // gte-small reads 512 tokens at most, and its cost grows faster than the
 // text; the start of a message says what it is about.
 const MAX_CHARS = 1200;
-const BATCH = 25;
-// A worker gets 2 s of CPU (Supabase, Edge Functions limits) and is stopped
-// past it ("not enough compute resources"). Embedding is nearly all CPU, so
-// a call stops starting new ones after this much time spent embedding; the
-// next minute's call takes the rest.
+const BATCH = 10;
+// A worker gets 2 s of CPU (Supabase, Edge Functions limits) and is stopped past it, with all it
+// had not stored yet. Embedding is nearly all CPU, and a worker may be given several of the
+// minute's calls at once. So those take turns, and together start no new text after this much time
+// spent embedding: the calls that find it spent ask the database for nothing, and the next minute's
+// take the rest.
 const BUDGET_MS = 700;
+const TOGETHER_MS = 30_000;
+let spent = 0;
+let since = 0;
+let turn: Promise<unknown> = Promise.resolve();
 
 async function embed(text: string): Promise<number[]> {
-  return Array.from(await model.run(text.slice(0, MAX_CHARS), { mean_pool: true, normalize: true }) as number[]);
+  const t = performance.now();
+  try {
+    return Array.from(await model.run(text.slice(0, MAX_CHARS), { mean_pool: true, normalize: true }) as number[]);
+  } finally {
+    spent += performance.now() - t;
+  }
 }
 
 /**
@@ -79,14 +89,12 @@ async function rpc(fn: string, args: unknown) {
 
 /** Embeds what `list` returns and stores it with `store`. */
 async function fill(list: () => Promise<{ session_id: string; seq: number; text: string; part: number; revision: string }[]>, store: (items: unknown[]) => Promise<number>) {
-  const rows = await list();
+  if (performance.now() - since > TOGETHER_MS) [spent, since] = [0, performance.now()];
+  if (spent > BUDGET_MS) return { embedded: 0 };
   const items = [];
-  let spent = 0;
-  for (const r of rows) {
+  for (const r of await list()) {
     if (spent > BUDGET_MS) break;
-    const t = performance.now();
     items.push({ s: r.session_id, q: r.seq, p: r.part, revision: r.revision, e: await embed(r.text ?? '') });
-    spent += performance.now() - t;
   }
   return { embedded: items.length ? await store(items) : 0 };
 }
@@ -97,10 +105,12 @@ Deno.serve(async (req: Request) => {
     const secret = req.headers.get('x-sf-embed-secret');
     if (secret) {
       const [share, shares] = [Number(body.auto) || 0, Number(body.of) || 1];
-      return Response.json(await fill(
+      const mine = turn.then(() => fill(
         () => rpc('sf_auto_unembedded', { secret, share, shares, n: BATCH }),
         (items) => rpc('sf_auto_set_embeddings', { secret, items }),
       ));
+      turn = mine.catch(() => {}); // one that failed is no reason to keep the next from its turn
+      return Response.json(await mine);
     }
     // A user: only a valid sign-in gets any work done.
     const auth = req.headers.get('Authorization') ?? '';

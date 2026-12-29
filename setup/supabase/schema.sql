@@ -3413,20 +3413,22 @@ end $$;
 -- (sf_place_changed), and must not reach a team's pages before.
 create or replace function public.app_session_moved() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare owners uuid[]; teams uuid[];
+declare changed jsonb;
 begin
   begin
     if tg_op = 'UPDATE' then
-      select array_agg(p.owner_id), array_agg(p.team_id) into owners, teams
-      from (select distinct m.owner_id, m.team_id from moved m join was w on w.id = m.id where w.* is distinct from m.*) p;
+      select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed
+      from moved m join was w on w.id = m.id where w.* is distinct from m.*;
     else
-      select array_agg(p.owner_id), array_agg(p.team_id) into owners, teams from (select distinct m.owner_id, m.team_id from moved m) p;
+      select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed from moved m;
     end if;
-    perform realtime.send('{}'::jsonb, 'moved', x.topic, true)
-    from (select 'app:' || p.owner::text as topic from unnest(owners, teams) p(owner, team)
-      union
-      select 'app-team:' || p.team::text from unnest(owners, teams) p(owner, team)
-      where exists (select 1 from public.sf_members mm where mm.team_id = p.team and mm.user_id = p.owner and mm.joined_at is not null)) x;
+    -- Which ones goes only to their owner: a teammate may not be allowed to see them all.
+    perform realtime.send(x.said, 'moved', x.topic, true)
+    from (select 'app:' || c.owner as topic, jsonb_build_object('sessions', jsonb_agg(c.id)) as said
+        from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid) group by c.owner
+      union all
+      select distinct 'app-team:' || c.team, '{}'::jsonb from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid)
+      where exists (select 1 from public.sf_members mm where mm.team_id = c.team and mm.user_id = c.owner and mm.joined_at is not null)) x;
   exception when others then
     null; -- never let a nudge stop an upload
   end;
@@ -3621,6 +3623,48 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke execute on function public.app_now(text,text) from public, anon;
 grant execute on function public.app_now(text,text) to authenticated;
+
+-- One session as its page shows it, in one read: the last n messages (or those before a seq), the
+-- documents it wrote and whether its machine is online. Null when there is none the caller may see.
+create or replace function public.app_session(session text, n integer default 20, before integer default null) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  with s as materialized (
+    select * from public.sf_sessions x where x.id = session and x.deleted_at is null
+  ), found as materialized (
+    select m.seq, m.body from public.sf_messages m
+    where m.session_id = session and (before is null or m.seq < before)
+    order by m.seq desc limit least(greatest(n, 1), 200) + 1
+  ), page as (
+    select f.seq, b.body ->> 'role' as role, b.body ->> 'text' as text, b.body ->> 'ts' as ts
+    from (select * from found order by seq desc limit least(greatest(n, 1), 200)) f
+      cross join lateral (select case when f.body like 'p1.%' then public.sf_json(f.body) end as body) b
+  ), directory as materialized (
+    select public.sf_directory() as names from s where s.team_id is not null or s.owner_id <> (select auth.uid())
+  )
+  select jsonb_build_object(
+    'session', jsonb_build_object(
+      'id', s.id, 'agent', s.agent, 'account', s.account, 'machine', coalesce(m.name, 'unknown'),
+      'state', public.app_state(s.state, s.state_at, s.progress_at), 'updated_at', s.updated_at,
+      'title', meta.v ->> 'title', 'folder', meta.v ->> 'cwd', 'branch', meta.v ->> 'gitBranch',
+      'team', (select names -> 'teams' from directory) ->> s.team_id::text, 'project', s.project,
+      'owner', case when s.owner_id <> (select auth.uid()) then (select names -> 'people' from directory) ->> s.owner_id::text end,
+      'attach', case when s.owner_id = (select auth.uid()) and s.agent in ('claude', 'codex') and m.platform <> 'web' then 'sf attach ' || s.id end,
+      -- Its plan is part of what was said: only with a message the caller could read.
+      'progress', case when exists (select 1 from found) then public.app_progress(s.progress) end),
+    -- A very long message is cut in the middle, as sf-api cuts it.
+    'messages', coalesce((select jsonb_agg(jsonb_build_object('seq', p.seq, 'role', p.role, 'ts', p.ts, 'text',
+        case when length(p.text) > 8000 then left(p.text, 4000) || E'\n[... ' || length(p.text) - 8000 || E' characters left out ...]\n' || right(p.text, 4000)
+          else coalesce(p.text, '') end) order by p.seq) from page p), '[]'),
+    'more', (select count(*) from found) > least(greatest(n, 1), 200),
+    'files', coalesce((select jsonb_agg(to_jsonb(f) order by f.updated_at desc, f.path) from (
+      select x.path, x.size_bytes, x.updated_at from public.sf_files x where x.session_id = session order by x.updated_at desc, x.path limit 30) f), '[]'),
+    'online', m.last_seen > now() - interval '10 minutes',
+    'synced_at', s.synced_at)
+  from s left join public.sf_machines m on m.id = s.machine_id
+    cross join lateral (select case when s.meta like 'p1.%' then public.sf_json(s.meta) end as v) meta
+$$;
+revoke execute on function public.app_session(text, integer, integer) from public, anon;
+grant execute on function public.app_session(text, integer, integer) to authenticated;
 
 -- Count every session but only send the marks shown on the 24-hour chart.
 create or replace function public.app_machine_activity() returns jsonb

@@ -45,7 +45,7 @@ export interface Machine {
   load: { cpus: number; load1: number; mem_free_pct: number } | null;
 }
 export interface Hit { session: Session; seq: number; role: string | null; snippet: string }
-export interface FileRow { session_id: string; path: string; size_bytes: number; updated_at: string }
+export interface FileRow { path: string; size_bytes: number; updated_at: string }
 /** A saved skill: its SKILL.md is only in skills_show. */
 export interface Skill { name: string; description: string; version: number; updated_at: string }
 /** The turn a session is in: the agent's plan, or its latest step when it keeps none. */
@@ -53,14 +53,14 @@ export interface Progress {
   plan?: { text: string; state: 'done' | 'doing' | 'todo' }[] | null;
   last?: string | null;
 }
-export interface Status {
+/** A session as its page shows it (app_session), with the last of its messages or those before one. */
+export interface Shown {
   session: Session;
-  progress?: Progress | null;
-  last_input: { text: string; ts: string | null } | null;
-  last_reply: { text: string; ts: string | null } | null;
+  messages: Message[];
+  more: boolean;
+  files: FileRow[];
   online: boolean | null;
-  as_of: string | null;
-  age_seconds: number | null;
+  synced_at: string | null;
 }
 
 type Filters = { agent?: string; account?: string; on?: string };
@@ -68,10 +68,7 @@ export interface Ops {
   machines: [Record<string, never>, { machines: Machine[] }];
   ls: [Filters & { n?: number; before?: string }, { sessions: Session[]; next?: string }];
   search: [Filters & { text: string; n?: number }, { mode: string; hits: Hit[] }];
-  status: [{ id: string }, Status];
-  show: [{ id: string; n?: number; before?: number }, { session: Session; messages: Message[]; more: boolean }];
-  files: [{ id?: string; n?: number }, { files: FileRow[] }];
-  /** files with a path: the text of that document, a part at a time. */
+  /** sf files with a path: the text of that document, a part at a time. */
   read: [{ id: string; path: string; offset?: number }, { path: string; size: number; text: string; next_offset: number | null }];
   skills: [Record<string, never>, { skills: Skill[] }];
   /** current_version comes only with an older version. */

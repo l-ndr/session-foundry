@@ -145,7 +145,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
       if (!who) return no('Not signed in', 401);
       const out = await rest.handle({ method: req.method ?? 'GET', target: parts.join('/'), query: url.searchParams, body, prefer: String(req.headers.prefer ?? ''), claims: who });
       if (req.method === 'POST' && out.status < 300) self.machine?.wrote(parts[0]);
-      if (parts.join('/') === 'rpc/app_now') await here(out.body);
+      if (['rpc/app_now', 'rpc/app_session'].includes(parts.join('/'))) await here(out.body);
       return out;
     }
     if (area === 'functions' && parts[0] === 'sf-api') {

@@ -1,6 +1,7 @@
-import Link from 'next/link';
+import { Link } from './link';
+import { Ago } from './ago';
 import { AgentMark } from './agent-mark';
-import { agentName, ago, repoOf, stateOf } from '@/lib/format';
+import { agentName, repoOf, stateOf } from '@/lib/format';
 import { plainLine } from '@/lib/markdown';
 import { personName } from '@/lib/overlap';
 import type { Session } from '@/lib/sf';
@@ -12,12 +13,12 @@ export function SessionRow({ s, said, find }: { s: Session; said?: string | null
     <Link href={`/app/s/${encodeURIComponent(s.id)}`} className="item">
       <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
       <div className="grow">
-        <div className="t" dir="auto">{s.title || 'Untitled session'}</div>
+        <div className="t" dir="auto" title={s.title ?? undefined}>{s.title || 'Untitled session'}</div>
         {said && <p className="said" dir="auto">{mark(plainLine(said), find)}</p>}
       </div>
       {st.group !== 'done' && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
-      <span className="m">{[s.owner && personName(s.owner), s.machine, repoOf(s.folder)].filter(Boolean).join(' · ')}</span>
-      <span className="when">{ago(s.updated_at)}</span>
+      <span className="m">{[s.owner && personName(s.owner), repoOf(s.folder), s.machine].filter(Boolean).join(' · ')}</span>
+      <span className="when"><Ago at={s.updated_at} /></span>
     </Link>
   );
 }

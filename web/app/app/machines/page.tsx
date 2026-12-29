@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
+import { Ago } from '@/components/ago';
 import { DayLine } from '@/components/day-line';
 import { Empty, kept, PageHead, machineActivity } from '@/components/dash';
 import { Icon, type IconName } from '@/components/icons';
 import { SignIns } from '@/components/sign-ins';
 import { DEMO, DEMO_ACCOUNTS } from '@/lib/demo';
-import { ago, PLATFORMS, stateOf } from '@/lib/format';
+import { PLATFORMS, stateOf } from '@/lib/format';
 import { sf, type Machine } from '@/lib/sf';
 
 export const metadata: Metadata = { title: 'Machines' };
@@ -37,12 +38,13 @@ export default kept(async function Machines() {
           {machines.map((m) => {
             const { recent, count } = activity[m.id] ?? { recent: [], count: 0 };
             const busy = load(m);
+            const [system] = m.platform.split('-'); // darwin-arm64
             return (
               <article key={m.id} className={`machine-row${m.online ? '' : ' off'}`}>
-                <span className="mark-box"><Icon name={ICON[m.platform] ?? 'server'} /></span>
+                <span className="mark-box"><Icon name={ICON[system] ?? 'server'} /></span>
                 <div>
                   <h2 className="t">{m.name}</h2>
-                  <p className="m" title={PLATFORMS[m.platform] ?? m.platform}><span className={`dot${m.online ? ' s-work' : ''}`} /> {m.online ? `Online${busy && `, ${busy}`}` : `Last seen ${ago(m.last_seen)}`}</p>
+                  <p className="m"><span className={`dot${m.online ? ' s-work' : ''}`} /> {m.online ? `Online${busy && `, ${busy}`}` : <>Last seen <Ago at={m.last_seen} /></>} · {PLATFORMS[system] ?? system}</p>
                 </div>
                 <DayLine sessions={recent} />
                 <Link href={`/app/all?on=${encodeURIComponent(m.name)}`} className="link sm">{count} {count === 1 ? 'session' : 'sessions'}<Icon name="chevron" className="icon go" /></Link>

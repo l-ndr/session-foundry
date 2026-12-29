@@ -84,6 +84,8 @@ test('the uploader fills it, and the app reads it back with secrets removed', as
   assert.doesNotMatch(JSON.stringify(messages), new RegExp(secret));
   assert.equal((await api('status', { id: s.id })).online, true);
   assert.equal((await (await ask('/rest/v1/rpc/app_now', { body: { team_name: null, project_name: null } })).json())[0].ref, id);
+  const page = await (await ask('/rest/v1/rpc/app_session', { body: { session: s.id, before: null } })).json() as any;
+  assert.deepEqual([page.session.ref, page.session.attach, page.messages.length, page.files.length, page.more, page.online], [id, null, 2, 1, false, true]);
 
   const found = await api('search', { text: 'zebra' });
   assert.deepEqual([found.mode, found.hits.map((h: any) => h.session.id)], ['keyword', [s.id]]);

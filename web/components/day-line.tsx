@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { Link } from './link';
 import { stateOf } from '@/lib/format';
 import type { Session } from '@/lib/sf';
 
