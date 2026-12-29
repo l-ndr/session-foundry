@@ -21,6 +21,7 @@ import { record, remember, replies } from '../remote/replies.js';
 import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, confirm, readStdin, onScreen } from './common.js';
 import { everySession, findSession } from './sessions.js';
 import { remoteFor, printReplies, queuedFollow, pickup } from './remote.js';
+import { parseSkill } from '../../../setup/supabase/functions/sf-api/tools.js';
 
 /**
  * sf sync allow: whole transcripts of these sessions go up, whatever sf sync
@@ -123,7 +124,7 @@ export async function skillsCommand(rest: string[], v: Flags) {
       const file = existsSync(given) && statSync(given).isDirectory() ? path.join(given, 'SKILL.md') : given;
       if (!existsSync(file)) die(`No ${file}.`);
       const text = readFileSync(file, 'utf8');
-      const fm = sk.parseSkill(text);
+      const fm = parseSkill(text);
       // A folder's name is the skill's name when the frontmatter has none, as Claude Code reads it.
       const inFolder = path.basename(file) === 'SKILL.md';
       const name = fm.name || !inFolder ? undefined : path.basename(path.dirname(path.resolve(file)));

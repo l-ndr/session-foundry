@@ -169,8 +169,11 @@ sf skills save ./deploy         # save a SKILL.md, or the folder that has it
 sf skills rm deploy             # remove it; sf skills restore deploy brings it back
 ```
 
+The **Skills** page of the web app does the same, and lets you write one there. A
+secret in the text is taken out before it is stored, as in everything sf uploads.
+
 The last 20 versions of each are kept. If someone saved a newer version in the
-meantime, the manager's save is refused. With a token, the skills can be read at
+meantime, a save on top of the older one is refused. With a token, the skills can be read at
 `.../sf-api/mcp/manager`.
 
 ## Keeping agents out of each other's way

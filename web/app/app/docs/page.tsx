@@ -46,6 +46,7 @@ export default async function Docs() {
             <p>Run the line for your agent on a machine you <Link href="/app/machines/add" className="link">added</Link>. It can find any session, start new ones and send them messages.</p>
             <Command text="claude mcp add sf --scope user -- sf mcp" />
             <Command text="codex mcp add sf -- sf mcp" />
+            <p>One session that looks after the others can also use your <Link href="/app/skills" className="link">skills</Link>. Connect that one with <code>--manager</code>.</p>
             <WebAgents site={origin} />
           </section>
 

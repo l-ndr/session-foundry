@@ -46,6 +46,8 @@ export interface Machine {
 }
 export interface Hit { session: Session; seq: number; role: string | null; snippet: string }
 export interface FileRow { session_id: string; path: string; size_bytes: number; updated_at: string }
+/** A saved skill: its SKILL.md is only in skills_show. */
+export interface Skill { name: string; description: string; version: number; updated_at: string }
 /** The turn a session is in: the agent's plan, or its latest step when it keeps none. */
 export interface Progress {
   plan?: { text: string; state: 'done' | 'doing' | 'todo' }[] | null;
@@ -71,6 +73,12 @@ export interface Ops {
   files: [{ id?: string; n?: number }, { files: FileRow[] }];
   /** files with a path: the text of that document, a part at a time. */
   read: [{ id: string; path: string; offset?: number }, { path: string; size: number; text: string; next_offset: number | null }];
+  skills: [{ removed?: boolean }, { skills: Skill[] }];
+  /** current_version comes only with an older version. */
+  skills_show: [{ name: string; version?: number }, Skill & { body: string; versions: number[]; current_version?: number }];
+  skills_save: [{ text: string; name?: string; base: number }, { name: string; version: number; redacted: boolean }];
+  skills_rm: [{ name: string }, { name: string }];
+  skills_restore: [{ name: string }, { name: string }];
   /** Links to a document in Storage, by the name sf_files gives it; good for a minute. */
   storage_links: [{ id: string; file: string }, { links: string[] }];
 }
