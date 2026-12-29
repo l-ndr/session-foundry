@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ago, toldOf } from '@/lib/format';
+import { toldOf } from '@/lib/format';
 import { message, notShown, outcome, sentTo, takeBack, whereIs, whoAmI, type Sent } from '@/lib/live';
 import type { Me } from '@/lib/wire';
+import { Ago } from './ago';
 import { Icon } from './icons';
 import { LetIn } from './let-in';
 
@@ -28,10 +29,11 @@ export interface SentBox {
   far: boolean;
 }
 
+/** What became of a message is asked soon at first, then ever less often: a machine that is there answers in a second or two. */
 const ASK_MS = 1000;
-/** A machine that has not answered by now is asleep or away, so it is asked less often. */
-const SOON_MS = 75_000;
 const SLOW_MS = 15_000;
+/** A machine that has not answered by now is asleep or away. */
+const LATE_MS = 75_000;
 
 /**
  * Messages sent from this browser that the transcript doesn't show. Most turn up
@@ -53,12 +55,12 @@ export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | un
   const lost = useRef(new Map<string, Pick<Note, 'id' | 'at'>>());
   const put = useCallback((id: string, now: Partial<Note>) => setNotes((l) => l.map((n) => (n.id === id ? { ...n, ...now } : n))), []);
 
-  const follow = useCallback(async (me: Me, id: string, at: number, signal: AbortSignal) => {
-    while (!signal.aborted) {
+  const follow = useCallback(async (me: Me, id: string, signal: AbortSignal) => {
+    for (let wait = ASK_MS; !signal.aborted; wait = Math.min(wait * 1.5, SLOW_MS)) {
       const now = await outcome(me, id).catch(() => undefined); // a dropped connection: asked again
       if (signal.aborted) return;
       if (now) return put(id, now);
-      await new Promise((ok) => setTimeout(ok, Date.now() - at < SOON_MS ? ASK_MS : SLOW_MS));
+      await new Promise((ok) => setTimeout(ok, wait));
     }
   }, [put]);
 
@@ -71,7 +73,7 @@ export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | un
       const before = (await sentTo(me, await whereIs(session))).filter((n) => n.state === 'waiting' || (list && n.state === 'taken'));
       if (signal.aborted) return;
       setNotes((l) => [...before.filter((b) => !l.some((n) => n.id === b.id)), ...l]);
-      for (const n of before) if (n.state === 'waiting') void follow(me, n.id, n.at, signal);
+      for (const n of before) if (n.state === 'waiting') void follow(me, n.id, signal);
     })().catch(() => {});
     return () => gone.current?.abort();
   }, [session, far, list, follow]);
@@ -89,10 +91,9 @@ export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | un
         setNotes((l) => l.filter((n) => n.id !== id));
         return setHeld(words);
       }
-      const asked = Date.now();
       await message(me, await whereIs(session), words, id);
       put(id, { state: 'waiting' });
-      await follow(me, id, asked, signal);
+      await follow(me, id, signal);
     })().catch((err: Error) => {
       lost.current.set(words, { id, at });
       put(id, { state: 'failed', says: err.message });
@@ -128,7 +129,7 @@ export function Fate({ n, sent, machine, offline }: { n: Note; sent: SentBox; ma
   const open = n.state === 'sending' || n.state === 'waiting';
   useEffect(() => {
     if (!open) return;
-    const t = setTimeout(() => setLate(true), Math.max(0, n.at + SOON_MS - Date.now()));
+    const t = setTimeout(() => setLate(true), Math.max(0, n.at + LATE_MS - Date.now()));
     return () => clearTimeout(t);
   }, [open, n.at]);
   if (open) {
@@ -142,7 +143,7 @@ export function Fate({ n, sent, machine, offline }: { n: Note; sent: SentBox; ma
   }
   if (n.state !== 'taken') return <div className="said-by bad" role="alert">Not delivered: {n.says ?? 'no reason given'} <button type="button" className="link" onClick={() => sent.send(n.text)}>Try again</button></div>;
   const { text, soft } = toldOf(n.says);
-  return <div className="said-by" role="status">{text}{Date.now() - n.at > 60_000 && ` · ${ago(new Date(n.at).toISOString())}`}{soft && sent.far && '. To approve something, attach and say so there.'}</div>;
+  return <div className="said-by" role="status">{text}{Date.now() - n.at > 60_000 && <> · <Ago at={new Date(n.at).toISOString()} /></>}{soft && sent.far && '. To approve something, attach and say so there.'}</div>;
 }
 
 /** The box to write in. Enter sends; on a touch keyboard it is a new line, as in any chat. */

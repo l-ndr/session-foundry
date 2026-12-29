@@ -27,11 +27,15 @@ page, once each is switched on in Supabase Auth.
 
 - **Starting**: `start.mjs` finds the project in sf's own file, builds when
   something changed, and listens on this computer only.
-- **Reads** go through sf's `sf-api` Edge Function with the signed-in person's
-  token, so the dashboard sees exactly what `sf` and agents see, under
-  row-level security. Operations have their sf command's name, in `lib/sf.ts`.
+- **Reads** run with the signed-in person's token, so the dashboard sees exactly what `sf` and
+  agents see, under row-level security. The pages that stay open are one database function each
+  (`app_now`, `app_session`, `app_machine_activity`, in `components/dash.tsx`); the rest goes through sf's
+  `sf-api` Edge Function, where operations have their sf command's name (`lib/sf.ts`).
 - **Open pages follow along**: a trigger in the database (`app_session_moved`)
-  nudges the person's Realtime channel when a session moves, and the page reads again.
+  nudges the person's Realtime channel when a session moves, and the page reads again. While
+  they keep moving it reads every 4 s when it is the open session, every 10 s on Now and Team, and every
+  30 s elsewhere; when nothing moves, every 5 minutes, and never in a tab that is hidden (`components/refresh.tsx`).
+- **A link fetches its page when it is followed**, not before (`components/link.tsx`), and times count on by themselves (`components/ago.tsx`).
 - **Messages** to a session go the way of `sf send`: an encrypted command in `sf_commands`
   (`components/chat.tsx`). One the machine has taken shows here until the transcript has it.
 - **Attach** goes from the browser to the session's machine: an encrypted command in

@@ -44,8 +44,8 @@ export const myTeams = cache(() => rpc<Teams>('sf_permission_ls'));
 
 /** Team shows only to people it is for: in one, invited to one, or free to start one. Everyone else has no sign of it. */
 export const teamNav = cache(async () => {
-  const [{ teams, invites }, mayStart] = await Promise.all([myTeams(), mayStartTeam()]);
-  return { show: teams.length > 0 || invites.length > 0 || mayStart, invites: invites.length };
+  const { teams, invites } = await myTeams();
+  return { show: teams.length > 0 || invites.length > 0 || await mayStartTeam(), invites: invites.length };
 });
 
 /** One team, as much of it as this person may see. Not theirs and no such team look the same. */

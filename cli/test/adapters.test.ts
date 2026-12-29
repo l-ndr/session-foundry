@@ -48,6 +48,9 @@ test('claude: a session started from a project thread is titled with the message
     JSON.stringify({ type, uuid: type, cwd: '/a', timestamp: '2026-01-01T00:00:00Z', message: { role: type, content } });
   writeFileSync(file, [entry('user', wake), entry('assistant', 'done')].join('\n') + '\n');
   assert.equal(claudeInfo(file, 'me')!.title, 'fix the <b> tag & ship');
+  const notice = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+  writeFileSync(file, [entry('user', notice), entry('assistant', 'done'), entry('user', 'Carry on'), entry('user', notice)].join('\n') + '\n');
+  assert.deepEqual([claudeInfo(file, 'me')!.title, claudeInfo(file, 'me')!.lastMessage], ['Carry on', 'Carry on'], 'nor the notice that a background task ended');
 });
 
 test('claude: a message sent with sf that a hook passed on reads as the message it is', () => {

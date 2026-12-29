@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import { Link } from './link';
 
 // The logo is public/logo.svg (and app/icon.svg for the browser tab).
 

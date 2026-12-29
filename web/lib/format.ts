@@ -2,7 +2,7 @@
 
 import type { Progress } from './sf';
 
-/** app_now sends the plan itself. Derive the same labels for dashboard and session pages. */
+/** app_now and app_session send the plan itself. Derive the same labels for dashboard and session pages. */
 export function progressOf(progress?: Progress | null) {
   const plan = progress?.plan;
   const count = plan?.length ? `${plan.filter((p) => p.state === 'done').length} of ${plan.length}` : undefined;

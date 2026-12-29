@@ -4,7 +4,7 @@
 
 import { inProject, SHARED, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
 import type { Account } from './live';
-import type { FileRow, Machine, Message, Ops, Progress, Session } from './sf';
+import type { FileRow, Machine, Message, Ops, Progress, Session, Shown } from './sf';
 
 export const DEMO = ['1', 'team', 'invited', 'new-team'].includes(process.env.SF_DEMO ?? '');
 
@@ -27,9 +27,9 @@ const SESSIONS: Session[] = [
 ];
 
 const MACHINES: Machine[] = [
-  { id: 'm1', name: 'laptop', platform: 'darwin', online: true, last_seen: ago(0.5), load: { cpus: 10, load1: 3.1, mem_free_pct: 41 } },
-  { id: 'm2', name: 'workstation', platform: 'linux', online: true, last_seen: ago(1), load: { cpus: 16, load1: 12.8, mem_free_pct: 22 } },
-  { id: 'm3', name: 'build-server', platform: 'linux', online: true, last_seen: ago(0.5), load: { cpus: 32, load1: 30.2, mem_free_pct: 18 } },
+  { id: 'm1', name: 'laptop', platform: 'darwin-arm64', online: true, last_seen: ago(0.5), load: { cpus: 10, load1: 3.1, mem_free_pct: 41 } },
+  { id: 'm2', name: 'workstation', platform: 'linux-x64', online: true, last_seen: ago(1), load: { cpus: 16, load1: 12.8, mem_free_pct: 22 } },
+  { id: 'm3', name: 'build-server', platform: 'linux-x64', online: true, last_seen: ago(0.5), load: { cpus: 32, load1: 30.2, mem_free_pct: 18 } },
 ];
 
 export function demoActivity() {
@@ -92,14 +92,19 @@ const TALK: Record<string, Turn[]> = {
 };
 const said = (id: string): Message[] => (TALK[id] ?? []).map(([min, role, text], seq) => ({ seq, role, text, ts: ago(min) }));
 
-const FILES: FileRow[] = [
-  { session_id: 'k3f9a1c2', path: '/home/you/code/sf-cli/docs/upload-limits.md', size_bytes: 3120, updated_at: ago(30) },
-  { session_id: 's4n1b9a3', path: '/home/you/code/api/docs/index-migration.md', size_bytes: 5480, updated_at: ago(44) },
-  { session_id: 'd2r7f1a4', path: '/home/you/code/docs/windows-setup.md', size_bytes: 7900, updated_at: ago(380) },
-];
+const F = (path: string, size_bytes: number, min: number): FileRow => ({ path: `/home/you/code/${path}`, size_bytes, updated_at: ago(min) });
+const FILES: Record<string, FileRow[]> = {
+  k3f9a1c2: [F('sf-cli/docs/upload-limits.md', 3120, 30)],
+  s4n1b9a3: [F('api/docs/index-migration.md', 5480, 44)],
+  d2r7f1a4: [F('docs/windows-setup.md', 7900, 380)],
+};
+
+export function demoShown(id: string): Shown | null {
+  const s = SESSIONS.find((x) => x.id === id);
+  return s ? { session: { ...s, progress: PROGRESS[id] }, messages: said(id), more: false, files: FILES[id] ?? [], online: true, synced_at: ago(0.5) } : null;
+}
 
 export function demo(op: keyof Ops, input: any): unknown {
-  const find = (id: string) => SESSIONS.find((s) => s.id.startsWith(id)) ?? SESSIONS[0];
   switch (op) {
     case 'machines': return { machines: MACHINES };
     case 'ls': return { sessions: SESSIONS.filter((s) => !input?.on || s.machine === input.on).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, input?.n ?? 20)
@@ -112,14 +117,6 @@ export function demo(op: keyof Ops, input: any): unknown {
         return m ? [{ session: s, seq: m.seq, role: m.role, snippet: m.text }] : [];
       });
       return { mode: 'hybrid', hits };
-    }
-    case 'status': {
-      const s = find(input.id);
-      return { session: s, progress: PROGRESS[s.id] ?? null, last_input: said(s.id).findLast((m) => m.role === 'user'), last_reply: said(s.id).at(-1), online: true, as_of: ago(0.5), age_seconds: 30 };
-    }
-    case 'show': {
-      const s = find(input.id);
-      return { session: { ...s, last_message: said(s.id).at(-1)?.text }, messages: said(s.id), more: false };
     }
     case 'read': {
       const text = DOCS[String(input.path).split('/').pop() ?? ''] ?? '';
@@ -134,7 +131,6 @@ export function demo(op: keyof Ops, input: any): unknown {
     case 'skills_save': return { name: input.name ?? SKILLS[0].name, version: 1, redacted: false };
     case 'skills_rm': return { name: input.name };
     case 'skills_restore': return { skills: [] };
-    case 'files': return { files: input?.id ? FILES.filter((f) => find(input.id).id === f.session_id) : FILES };
   }
 }
 

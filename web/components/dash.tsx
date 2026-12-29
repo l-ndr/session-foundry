@@ -1,11 +1,11 @@
 import { unstable_rethrow } from 'next/navigation';
 import { cache } from 'react';
-import { DEMO, demoActivity } from '@/lib/demo';
+import { DEMO, demoActivity, demoShown } from '@/lib/demo';
 import { supabase } from '@/lib/supabase';
 import { Icon, type IconName } from './icons';
 import { Keep } from './keep';
 import { stateOf } from '@/lib/format';
-import { sf, SfError, unanswered, type Session } from '@/lib/sf';
+import { sf, SfError, unanswered, type Session, type Shown } from '@/lib/sf';
 
 // Pieces every dashboard page uses.
 
@@ -24,8 +24,12 @@ export const kept = <P,>(Page: (props: P) => Promise<React.ReactNode>) => async 
   }
 };
 
-/** A database function that failed: its own words, unless nothing answered. */
-const failed = (error: { message: string }, status: number) => (status && status < 500 ? new Error(error.message) : unanswered());
+/** What a database function gives. One that failed: its own words, unless nothing answered. */
+async function read<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
+  const { data, error, status } = await (await supabase()).rpc(fn, args);
+  if (error) throw status && status < 500 ? new Error(error.message) : unanswered();
+  return data;
+}
 
 /** The database selects active and recent sessions before fetching their details. */
 async function dashboard(team?: string, project?: string): Promise<Session[]> {
@@ -33,21 +37,21 @@ async function dashboard(team?: string, project?: string): Promise<Session[]> {
     const { sessions } = await sf('ls', { n: 100 });
     return sessions.filter((s) => team ? s.team === team && (!project || s.project === project) : !s.owner);
   }
-  const { data, error, status } = await (await supabase()).rpc('app_now', { team_name: team ?? null, project_name: project || null });
-  if (error) throw failed(error, status);
-  return data;
+  return read('app_now', { team_name: team ?? null, project_name: project || null });
 }
 
 export const personal = cache(() => dashboard());
 export const teamSessions = dashboard;
 
+/** All that a session's page shows of it, in one read, or null when there is none this person may see. */
+export const shownSession = cache(async (session: string, before?: number): Promise<Shown | null> =>
+  DEMO ? demoShown(session) : read('app_session', { session, before: before ?? null }));
+
 type Activity = { count: number; recent: Pick<Session, 'id' | 'agent' | 'state' | 'title' | 'updated_at'>[] };
 
 export async function machineActivity(): Promise<Record<string, Activity>> {
   if (DEMO) return demoActivity();
-  const { data, error, status } = await (await supabase()).rpc('app_machine_activity');
-  if (error) throw failed(error, status);
-  return data;
+  return read('app_machine_activity');
 }
 
 /** Waits on the person who is signed in, not on a teammate. */

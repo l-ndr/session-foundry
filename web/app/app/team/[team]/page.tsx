@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
+import { Ago } from '@/components/ago';
 import { Chain } from '@/components/chain';
 import { Empty, kept, teamSessions } from '@/components/dash';
 import { AgentMark } from '@/components/agent-mark';
 import { Icon } from '@/components/icons';
 import { Face, Said, TeamHead } from '@/components/team';
-import { agentName, ago, progressOf, repoOf, stateOf } from '@/lib/format';
+import { agentName, progressOf, repoOf, stateOf } from '@/lib/format';
 import { overlaps, personName } from '@/lib/overlap';
 import { me, type Session } from '@/lib/sf';
 import { myTeams, teamOf } from '@/lib/team';
@@ -72,7 +73,7 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
                 <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className={`lane-row ${s.agent}${waits ? ' waits' : ''}`}>
                   <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
                   <span className="t">{s.title || 'Untitled session'}</span>
-                  <span className="when">{waits ? 'Waiting' : progress.count ?? ago(s.updated_at)}</span>
+                  <span className="when">{waits ? 'Waiting' : progress.count ?? <Ago at={s.updated_at} />}</span>
                   {!waits && <Chain {...progress} />}
                   <span className="m">{!waits && <b>{progress.step}</b>}{[repoOf(s.folder), s.branch].filter(Boolean).join(' · ')}</span>
                 </Link>
@@ -81,7 +82,7 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
             {late.map((s) => (
               <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className="late-row">
                 <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
-                <span className="t">{s.title || 'Untitled session'}</span><span className="when">{ago(s.updated_at)}</span>
+                <span className="t">{s.title || 'Untitled session'}</span><span className="when"><Ago at={s.updated_at} /></span>
               </Link>
             ))}
           </div>

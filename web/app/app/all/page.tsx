@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { Link } from '@/components/link';
 import { Empty, kept, PageHead } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { Trash } from '@/components/here';
 import { SessionRow } from '@/components/session-row';
 import { LOCAL } from '@/lib/local';
 import { sf, sfOr } from '@/lib/sf';
+import { myMachines } from '@/lib/team';
 
 export const metadata: Metadata = { title: 'Sessions' };
 
@@ -17,7 +18,7 @@ const DAY = 24 * 3600_000;
 export default kept(async function All({ searchParams }: { searchParams: Promise<{ q?: string; on?: string; before?: string }> }) {
   const { q: typed, on, before } = await searchParams;
   const q = typed?.trim();
-  const { machines } = await sf('machines', {});
+  const machines = LOCAL ? [] : await myMachines();
   const link = (p: Record<string, string | undefined>) => {
     const s = new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => Boolean(e[1]))).toString();
     return s ? `/app/all?${s}` : '/app/all';

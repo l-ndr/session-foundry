@@ -58,17 +58,25 @@ begin
   if not exists (select 1 from sf_private.embed e where e.secret = sf_auto_unembedded.secret) then
     raise exception 'not allowed';
   end if;
+  -- Which ones first, then their texts: one message can be many parts, and reading its body is the costly step.
   return query
-    (select m.session_id, m.seq, public.sf_part_text(public.sf_text(m.body), 0), 0, md5(m.body)
-     from public.sf_messages m
-     where m.embedding is null and m.body like 'p1.%' and abs(hashtext(m.session_id || ':' || m.seq)::bigint) % greatest(shares, 1) = share
-     limit least(n, 100))
-    union all
-    (select c.session_id, c.seq, public.sf_part_text(public.sf_text(m.body), c.part), c.part, md5(m.body)
-     from public.sf_chunks c join public.sf_messages m on m.session_id = c.session_id and m.seq = c.seq
-     where c.embedding is null and abs(hashtext(c.session_id || ':' || c.seq || ':' || c.part)::bigint) % greatest(shares, 1) = share
-     limit least(n, 100))
-    limit least(n, 100);
+    with picked as materialized (
+      (select m.session_id, m.seq, 0 as part
+       from public.sf_messages m
+       where m.embedding is null and m.body like 'p1.%' and abs(hashtext(m.session_id || ':' || m.seq)::bigint) % greatest(shares, 1) = share
+       limit least(n, 100))
+      union all
+      (select c.session_id, c.seq, c.part
+       from public.sf_chunks c
+       where c.embedding is null and abs(hashtext(c.session_id || ':' || c.seq || ':' || c.part)::bigint) % greatest(shares, 1) = share
+       limit least(n, 100))
+      limit least(n, 100)
+    ), said as materialized (
+      select m.session_id, m.seq, public.sf_text(m.body) as text, md5(m.body) as revision
+      from (select distinct p.session_id, p.seq from picked p) x join public.sf_messages m on m.session_id = x.session_id and m.seq = x.seq
+    )
+    select p.session_id, p.seq, public.sf_part_text(s.text, p.part), p.part, s.revision
+    from picked p join said s on s.session_id = p.session_id and s.seq = p.seq;
 end $$;
 create or replace function public.sf_auto_set_embeddings(secret text, items jsonb) returns integer
 language plpgsql volatile security definer set search_path = '' as $$

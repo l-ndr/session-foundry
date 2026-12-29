@@ -33,7 +33,7 @@ const proved = (auth: string) => createHash('sha256').update(auth).digest('hex')
 /** The shape of a device key's signature. Whether it is one, only a machine can tell (cli/test/browser.test.ts). */
 const SIG = Buffer.alloc(64, 7).toString('base64');
 const nudges = () => {
-  const topics = pg.sql('select topic from realtime.sent').split('\n').filter(Boolean).sort();
+  const topics = pg.sql('select topic || payload::text from realtime.sent').split('\n').filter(Boolean).sort();
   pg.sql('truncate realtime.sent');
   return topics;
 };
@@ -50,8 +50,8 @@ const setUp = () => pg.sql(schemaSql());
 
 /** Supabase's Realtime, as far as the policies and nudges use it. */
 const REALTIME = `
-  create table realtime.sent (topic text);
-  create or replace function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql as $$ insert into realtime.sent values (topic) $$;
+  create table realtime.sent (topic text, payload jsonb);
+  create or replace function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql as $$ insert into realtime.sent values (topic, payload) $$;
   create table realtime.messages (extension text);
   alter table realtime.messages enable row level security;
   grant usage on schema realtime to authenticated; grant select on realtime.messages to authenticated;
@@ -166,10 +166,10 @@ test('a session that moves nudges its owner, and its team if it has one; others 
   const add = (sid: string, p: Who, cwd: string) => pg.sql(`insert into public.sf_sessions (id, owner_id, machine_id, agent, account, native_id, meta, updated_at)
     values ('${sid}', '${id(p)}', '${machine(p)}', 'claude', 'default', '${sid}', 'p1.${JSON.stringify({ cwd })}', now())`);
   add('own', 'ann', '/code/diary');
-  assert.deepEqual(nudges(), [`app:${id('ann')}`]);
+  assert.deepEqual(nudges(), [`app:${id('ann')}{"sessions": ["own"]}`]);
   add('shared', 'ann', '/code/shop');
   const team = pg.sql(`select id from public.sf_teams where name = 'acme'`);
-  assert.deepEqual(nudges(), [`app-team:${team}`, `app:${id('ann')}`].sort());
+  assert.deepEqual(nudges(), [`app-team:${team}{}`, `app:${id('ann')}{"sessions": ["shared"]}`].sort(), 'which one it was is for its owner alone to know');
   pg.sql(`update public.sf_sessions set line_count = line_count where id = 'own'`);
   assert.deepEqual(nudges(), [], 'nothing changed');
 

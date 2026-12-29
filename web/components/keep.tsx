@@ -1,12 +1,14 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { Icon } from './icons';
 
 // A page whose read failed (kept in dash.tsx). A new page would take the open one's place, and with it what
 // was typed there and its live screen. So the server sends no page then, only what went wrong, and the open
-// one stays exactly as it is until a read works again; the frame around it keeps asking (refresh.tsx).
+// one stays exactly as it is, and asks again until a read works.
+
+const AGAIN_MS = 30_000;
 
 /** The value, or while there is none (a read that failed) the last one there was. */
 export function useLast<T>(value: T | undefined): T | undefined {
@@ -41,6 +43,11 @@ export function Keep({ failed, children }: { failed?: string; children?: ReactNo
   if (failed === undefined && (last?.page !== children || last?.at !== here)) setLast({ at: here, page: children });
   const again = () => start(() => router.refresh());
   const open = failed !== undefined && last?.at === here;
+  useEffect(() => {
+    if (failed === undefined) return;
+    const t = setInterval(() => document.visibilityState === 'visible' && router.refresh(), AGAIN_MS);
+    return () => clearInterval(t);
+  }, [router, failed]);
   // The page is the second of the two either way, and when kept the same elements, so React leaves everything in it alone.
   return (
     <>
