@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -157,4 +158,22 @@ test('a failed bucket check cannot report private storage', async () => {
   assert.equal(await check(new Response('file')), true);
   await assert.rejects(check(new Response('unavailable', { status: 503 })), /Could not verify/);
   await assert.rejects(check(Response.json({ message: 'Not found' }, { status: 404 })), /Could not verify/);
+});
+
+test('commands that run at once replace and read the same secret, and none is refused', async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-at-once-'));
+  const store = new URL('../src/sync/credstore.js', import.meta.url).href;
+  const script = `
+    const { getSecret, setSecret } = await import(${JSON.stringify(store)});
+    const wrong = {};
+    const count = (what) => (wrong[what] = (wrong[what] ?? 0) + 1);
+    setSecret('refresh-token', 'rt');
+    for (let i = 0; i < 300; i++) {
+      try { setSecret('refresh-token', 'rt'); } catch (err) { count('write ' + err.code); }
+      try { if (getSecret('refresh-token') !== 'rt') count('read nothing'); } catch (err) { count('read ' + err.code); }
+    }
+    console.log(JSON.stringify(wrong));`;
+  const run = () => new Promise<string>((ok) => execFile(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, SF_STATE_DIR: dir, SF_CREDSTORE: 'file' }, encoding: 'utf8' }, (_e, out, err) => ok(err + out.trim())));
+  assert.deepEqual(await Promise.all([run(), run(), run(), run()]), ['{}', '{}', '{}', '{}']);
+  rmSync(dir, { recursive: true, force: true });
 });
