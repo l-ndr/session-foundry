@@ -427,13 +427,28 @@ test('sf-check --pty: leaving ends what the program started too, even if it igno
   assert.equal(left(), '');
 });
 
+test('a screen nobody uses closes, however much it draws; a key keeps it open', { skip }, async () => {
+  const { v, m } = await pair(hub());
+  let ended = '';
+  v.onEnd = (why) => (ended = why);
+  const served = serve(m, { mode: 'pty', native: NATIVE!, program: 'sh', args: ['-c', 'while :; do echo busy; sleep 0.05; done'], env: process.env, cwd: tmp, cols: 80, rows: 24, idleMs: 1500 });
+  await v.ready;
+  for (let i = 0; i < 12; i++) {
+    v.send('i', Buffer.from('k'));
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  assert.equal(ended, '', 'in use for longer than that');
+  assert.match(await served, /nobody used it/);
+  await until('the viewer hearing why', () => /nobody used it/.test(ended));
+});
+
 test("Codex: the viewer's own Codex talks to the machine's server through a socket", { skip }, async () => {
   const h = hub();
   const { v, m } = await pair(h);
   // The machine's side: Codex's proxy, here a program that answers each line in capitals.
   const proxy = path.join(tmp, 'proxy.mjs');
   writeFileSync(proxy, "process.stdin.on('data', (d) => process.stdout.write(String(d).toUpperCase()));");
-  const served = serve(m, { mode: 'codex', native: NATIVE!, program: process.execPath, args: [proxy], env: process.env, cwd: tmp, cols: 80, rows: 24 });
+  const served = serve(m, { mode: 'codex', native: NATIVE!, program: process.execPath, args: [proxy], env: process.env, cwd: tmp, cols: 80, rows: 24, idleMs: 1 });
   await v.ready;
   // The viewer's Codex: connects where --remote says, sends a line, writes the answer down, and quits.
   const codex = path.join(tmp, 'codex.mjs');

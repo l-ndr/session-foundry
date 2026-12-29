@@ -275,8 +275,12 @@ Selecting text in the agent's screen copies it, and pasting works as in any page
 The screen travels encrypted between the two machines and is never stored. For
 Claude, a key takes about 0.1 to 0.3 seconds to show; in Codex, typing is
 instant. Watching Claude work uses about 6 Supabase Realtime messages a second,
-so the free plan's 2 million a month last about 40 hours. A whole Codex attach
-uses about 60.
+so the free plan's 2 million a month last about 40 hours. A whole Codex attach from
+a terminal with Codex on it uses about 60.
+
+So a screen doesn't stay open for nobody: it closes after 5 minutes without a key, the mouse or a
+file, and in a browser when you leave the page or its tab is out of sight for a minute. The session
+keeps running, and you can attach again. Codex drawn by your own Codex stays open until you quit it.
 
 ## Sessions open in a terminal
 
