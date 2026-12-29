@@ -18,7 +18,7 @@ sf team grant dan@example.com Member --on project:payments
 and every refusal.
 
 Sign-up to your Supabase project is closed to addresses you didn't let in. An
-invite lets its address make an account there, so invite only people you mean to.
+invite lets its address make an account there, for the same 7 days, so invite only people you mean to.
 
 **A project decides what is shared.** Each member's sessions in a matching folder
 belong to the team. All their other sessions stay private, unless their owner shares one. A pattern without a slash
@@ -87,8 +87,6 @@ A role or grant names people by the address they joined with, even if they chang
 their account's address later. Someone who may not read the team's permissions sees
 only their own part of them, and the names of people whose sessions they can see.
 
-An invite also lets its address make an account, for the same 7 days.
-
 ## Working in a teammate's session
 
 To let teammates send to your sessions on one of your machines, all of these
@@ -155,7 +153,7 @@ was said: a session is listed with the start of its last message and its latest 
   isn't started yet (`sf:StartSession`) only the machine and its owner are known.
 - **Conditions on the request:** `sf:Principal`, `sf:CurrentTime`,
   `sf:MultiFactorAuth`, `sf:SourceIp`.
-- **Operators:** `StringEquals`, `StringLike`, `StringNotEquals`,
+- **Operators:** `StringEquals`, `StringNotEquals`, `StringEqualsIgnoreCase`, `StringLike`,
   `StringNotLike`, `Bool`, `DateLessThan`, `DateGreaterThan`, `IpAddress`,
   `NotIpAddress`.
 

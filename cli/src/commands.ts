@@ -14,9 +14,9 @@ import { bold, cyan, dim, green, renderTranscript, sessionRows, shortPath, table
 import { listTrash, purgeTrash, restoreSession } from './trash.js';
 import { LOG_SAYS_WHY, oneLine as oneLineCut, relativeTime, stripControl as safe } from './util.js';
 import { connect, type Connection } from './sync/connect.js';
-import { cloudTrash, machineName, markDeleted, nativePush, prune, remoteMessages, BUCKET, MAX_MB } from './sync/engine.js';
+import { cloudTrash, machineName, markDeleted, nativePush, prune, remoteMessages, MAX_MB } from './sync/engine.js';
 import { isOnline } from './sync/check.js';
-import { projectBehind, signInEnded } from './sync/supabase.js';
+import { signInEnded } from './sync/supabase.js';
 import { progressLine, progressTime } from './sync/progress.js';
 import { describeLoad, fetchLoads, loadJson, suggestInstead, type MachineLoad } from './load.js';
 import { installService, serviceStatus, syncOn, uninstallService } from './sync/daemon.js';
@@ -281,26 +281,6 @@ async function main(argv: string[]) {
     case 'doctor': {
       const { allOk, printChecks, runChecks } = await import('./doctor.js');
       const checks = await runChecks();
-      const conn = connect();
-      if (conn) {
-        try {
-          await conn.sb.userId();
-          const m = await conn.sb.select<{ revoked_at: string | null }>('sf_machines', `select=revoked_at&id=eq.${conn.cfg.machineId}`);
-          if (!m[0] || m[0].revoked_at) {
-            checks.push({ ok: false, label: m[0] ? 'This machine was revoked' : 'This machine is missing from the project', fix: 'Run sf login to register it again.', who: 'user' });
-          } else checks.push({ ok: true, label: 'Supabase reachable, session valid' });
-          if (await projectBehind(conn.sb)) checks.push({ ok: false, label: 'Your Supabase project is older than this sf', fix: 'Run: sf-setup (once, on any machine)', who: 'user' });
-          // The one setting that opens every file, whatever the policies say: a switch in Supabase's dashboard.
-          checks.push((await conn.sb.isPublic(BUCKET)) ? { ok: false, label: `Files in Supabase can be downloaded by anyone: the ${BUCKET} bucket is public`, fix: `In Supabase, Storage > ${BUCKET} > Edit bucket, turn off "Public bucket".`, who: 'user' } : { ok: true, label: 'Files in Supabase are private' });
-        } catch (err) {
-          const ended = signInEnded(err);
-          // "Signed in as" above is what this machine has saved; Supabase no longer takes it.
-          const said = ended ? checks.findIndex((c) => c.label.startsWith('Signed in as ')) : -1;
-          checks.splice(said < 0 ? checks.length : said, said < 0 ? 0 : 1, ended
-            ? { ok: false, label: "This machine's sign-in has ended", fix: 'Run: sf login', who: 'user' }
-            : { ok: false, label: `Supabase: ${(err as Error).message}`, fix: 'Check the network, or run sf login.', who: 'user' });
-        }
-      }
       if (v.json) {
         const ok = allOk(checks);
         printJson({ ok, checks });
@@ -323,8 +303,8 @@ async function main(argv: string[]) {
 
     case 'login': {
       const { login, webLink } = await import('./sync/signin.js');
-      if (v.web !== undefined) return void process.stdout.write(`${await webLink(v.web)}\n`);
-      if (rest.length > 1) die('usage: sf login [<website>]');
+      if (v.web !== undefined) return void process.stdout.write(`${await webLink(requireConnection(), v.web)}\n`);
+      if (rest.length > 1) die('usage: sf login [<address>]');
       return login({ address: rest[0], email: v.email });
     }
 
@@ -414,12 +394,11 @@ async function main(argv: string[]) {
 
     case 'team': {
       const conn = requireConnection();
-      return (await import('./team.js')).teamCommand(rest, v, conn, die, (q) => confirm(q));
+      return (await import('./team.js')).teamCommand(rest, v, conn, die, confirm);
     }
 
-    case 'skills': {
+    case 'skills':
       return skillsCommand(rest, v);
-    }
 
     case 'machines': {
       const conn = requireConnection();

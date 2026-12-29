@@ -3,14 +3,14 @@
  * makes the key, the others unlock it or are paired), the pairing codes of
  * sf trust machine, sf logout. The project itself is sf-setup's (setup/).
  */
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { listSessions } from '../catalog.js';
 import { ask, askSecret, confirm } from '../prompt.js';
 import { bold, dim } from '../render.js';
 import { deriveKeys, newContentKey, newPairingCode, newRecoveryCode, openFromPairing, pairingSecrets, sealForPairing, unwrapKey, wrapKey, type WrappedKey } from './crypto.js';
 import { deleteSecret, getSecret, setSecret } from './credstore.js';
 import { machineName } from './engine.js';
-import { connect, loadKeys, type Connection } from './connect.js';
+import { loadKeys, type Connection } from './connect.js';
 import { ensureDeviceKey, MACHINE_NAME, nameTag, safeMachineName, trustedMachines } from '../remote/device.js';
 import { remoteOff, remoteOn } from '../remote/switch.js';
 import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus, uninstallService } from './daemon.js';
@@ -178,10 +178,10 @@ export async function newRecovery(conn: Connection): Promise<void> {
  * The code itself stays on this machine and on the screen; Supabase gets the
  * values made from it (pairingSecrets), and the content key sealed for it.
  */
-export async function createPairing(fetchImpl?: Fetch): Promise<{ code: string; expiresAt: string }> {
-  const conn = connect(fetchImpl);
-  if (!conn) throw new Error('This machine is not signed in. Run sf login here first.');
-  return openPairing(conn, Buffer.from(getSecret('content-key')!, 'base64'));
+export async function createPairing(conn: Connection, key = Buffer.from(getSecret('content-key')!, 'base64')): Promise<{ code: string; expiresAt: string }> {
+  const code = newPairingCode();
+  const { id, auth, wrap } = pairingSecrets(code);
+  return { code, expiresAt: await conn.sb.pairCreate({ id, auth, wrappedKey: sealForPairing(key, wrap), machine: conn.cfg.machineId }) };
 }
 
 /**
@@ -191,30 +191,13 @@ export async function createPairing(fetchImpl?: Fetch): Promise<{ code: string; 
  * session of its own. What goes up in the key's place is random: the browser
  * gets no key. Only for this computer: whoever opens the link is signed in.
  */
-export async function webLink(address: string, fetchImpl?: Fetch): Promise<string> {
+export async function webLink(conn: Connection, address: string): Promise<string> {
   const to = URL.canParse(address) ? new URL('/auth/callback', address) : undefined;
   if (to?.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(to.hostname)) throw new Error('--web is for the web app on this computer, such as http://127.0.0.1:3000.');
-  const conn = connect(fetchImpl);
-  if (!conn) throw new Error('This machine is not signed in. Run sf login here first.');
-  const { id, auth } = pairingSecrets((await openPairing(conn, randomBytes(32))).code);
+  const { id, auth } = pairingSecrets((await createPairing(conn, randomBytes(32))).code);
   const claim = await conn.sb.pairClaim(id, auth);
   to.search = new URLSearchParams({ token_hash: claim.token_hash, type: claim.type }).toString();
   return to.href;
-}
-
-async function openPairing(conn: Connection, key: Buffer): Promise<{ code: string; expiresAt: string }> {
-  const code = newPairingCode();
-  const { id, auth, wrap } = pairingSecrets(code);
-  // Every argument by name, so a project whose function takes fewer says that it is older (isBehind in supabase.ts).
-  const expiresAt = await conn.sb.rpc<string>('sf_pair_create', {
-    p_id: id,
-    p_auth_hash: createHash('sha256').update(auth).digest('hex'),
-    p_wrapped_key: sealForPairing(key, wrap),
-    p_machine: conn.cfg.machineId,
-    p_browser: null,
-    p_browser_sig: null,
-  });
-  return { code, expiresAt };
 }
 
 /**
@@ -380,11 +363,7 @@ export async function logout() {
       /* offline: still forget local secrets */
     }
   }
-  deleteSecret('refresh-token');
-  deleteSecret('access-token');
-  deleteSecret('content-key');
-  deleteSecret('device-key');
-  deleteSecret('seal-key');
+  for (const s of ['refresh-token', 'access-token', 'content-key', 'device-key', 'seal-key']) deleteSecret(s);
   if (cfg) saveProject(cfg); // an sf sync on that stays open looks again when this file changes
   // Last: run in a session that the service hosts, this ends with it.
   await undo('Background sync', uninstallService);

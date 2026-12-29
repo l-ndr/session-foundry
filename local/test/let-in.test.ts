@@ -115,7 +115,7 @@ test('a browser goes when the machine that let it in gets another device key', a
 });
 
 test('a machine\'s code, as sf makes it, is spent once and opens the content key', async () => {
-  const { code } = await createPairing();
+  const { code } = await createPairing(conn);
   // The sf-pair function's call, which only the service role may make.
   const spend = async (s: { id: string; auth: string }) =>
     (await db.query('select * from public.sf_pair_claim($1, $2)', [s.id, s.auth])).rows;

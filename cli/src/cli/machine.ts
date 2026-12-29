@@ -18,7 +18,7 @@ import { machineNames } from '../remote/device.js';
 import { loadProject, saveProject, type UploadSettings } from '../sync/supabase.js';
 import { isOnline } from '../sync/check.js';
 import { record, remember, replies } from '../remote/replies.js';
-import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, confirm, readStdin, onScreen } from './common.js';
+import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, readStdin, onScreen } from './common.js';
 import { everySession, findSession } from './sessions.js';
 import { remoteFor, printReplies, queuedFollow, pickup } from './remote.js';
 import { parseSkill } from '../../../setup/supabase/functions/sf-api/tools.js';

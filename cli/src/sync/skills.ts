@@ -23,13 +23,12 @@ export interface Skill {
   version: number;
   updated_at: string;
   machine_id: string | null;
-  session_id: string | null;
   /** The whole SKILL.md (only when asked for). */
   body?: string;
   deleted_at?: string | null;
 }
 
-const COLUMNS = 'select=name,description,version,updated_at,machine_id,session_id';
+const COLUMNS = 'select=name,description,version,updated_at,machine_id';
 
 export async function listSkills(sb: Supabase, o: { deleted?: boolean } = {}): Promise<Skill[]> {
   return sb.selectAll<Skill>('sf_skills', `${COLUMNS},deleted_at&${o.deleted ? 'deleted_at=not.is.null' : 'deleted_at=is.null'}&order=name.asc`);
@@ -41,7 +40,7 @@ export async function getSkill(sb: Supabase, name: string, version?: number): Pr
   const [cur] = await sb.select<Skill>('sf_skills', `${COLUMNS},body,deleted_at&name=eq.${name}`);
   if (!cur || (cur.deleted_at && version === undefined)) throw new Error(`No skill "${name}". sf skills lists them.`);
   if (version === undefined || version === cur.version) return cur;
-  const [old] = await sb.select<Skill>('sf_skill_versions', `select=name,description,version,updated_at,machine_id,session_id,body&name=eq.${name}&version=eq.${version}`);
+  const [old] = await sb.select<Skill>('sf_skill_versions', `${COLUMNS},body&name=eq.${name}&version=eq.${version}`);
   if (!old) throw new Error(`${name} has no version ${version} (it is at ${cur.version}; the last 20 are kept).`);
   return old;
 }
@@ -66,7 +65,7 @@ export async function saveSkill(
   sb: Supabase,
   machineId: string,
   text: string,
-  o: { name?: string; base?: number; session?: string; redactor?: (s: string) => string } = {},
+  o: { name?: string; base?: number; redactor?: (s: string) => string } = {},
 ): Promise<SaveResult> {
   checkSkill(text, o.name);
   const clean = (o.redactor ?? redactText)(text);
@@ -77,7 +76,6 @@ export async function saveSkill(
       skill_description: description,
       skill_body: clean,
       machine: machineId,
-      session: o.session ?? null,
       base: o.base ?? null,
     });
     return { name, version: Number(version), redacted: clean !== text };

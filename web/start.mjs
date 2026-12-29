@@ -80,7 +80,7 @@ function signInLink() {
 
 const link = mode === 'demo' ? undefined : signInLink();
 console.log(`\nOpen http://127.0.0.1:${port}   (Ctrl-C stops it)`);
-if (link) console.log(`\nNot signed in there yet? Open this instead. It works once, within the hour:\n${link}`);
+if (link) console.log(`\nNot signed in there yet? Open this instead. It works once, and only for a few minutes:\n${link}`);
 console.log('');
 const app = spawn(process.execPath, [bin, mode ? 'dev' : 'start', '-H', '127.0.0.1', '-p', port], run);
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => app.kill(signal));

@@ -2250,7 +2250,8 @@ begin
   return jsonb_build_object('removed', addr);
 end $$;
 
--- sf team put group <name> [--parent p] [--add a,b] [--remove c]
+-- sf team put group <name> [--parent <group>] [--member a,b], and with remove_members
+-- sf team rm group <name> --member a,b.
 create or replace function public.sf_permission_group(team_name text, group_name text, machine uuid,
   parent text default null, add_members text[] default '{}', remove_members text[] default '{}') returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2525,7 +2526,7 @@ begin
   pr := case when who like 'group:%' then who else 'user:' || lower(trim(who)) end;
   res := 'sfn:' || t.name || ':' || case when on_scope = 'team' then 'team' else replace(on_scope, ':', '/') end;
   if pr like 'user:%' and not exists (select 1 from public.sf_members where team_id = t.id and email = substr(pr, 6)) then
-    raise exception 'sf_not_found: % is not in % (sf team invite invites)', substr(pr, 6), t.name using errcode = 'P0002';
+    raise exception 'sf_not_found: % is not in % (sf team invite adds them)', substr(pr, 6), t.name using errcode = 'P0002';
   end if;
   if pr like 'group:%' and not exists (select 1 from public.sf_groups where team_id = t.id and name = substr(pr, 7)) then
     raise exception 'sf_not_found: no group %', substr(pr, 7) using errcode = 'P0002';

@@ -29,8 +29,7 @@ page, once each is switched on in Supabase Auth.
   something changed, and listens on this computer only.
 - **Reads** go through sf's `sf-api` Edge Function with the signed-in person's
   token, so the dashboard sees exactly what `sf` and agents see, under
-  row-level security. Operations have their sf command's name (`ls`, `search`, `show`,
-  `status`, `files`, `machines`), in `lib/sf.ts`.
+  row-level security. Operations have their sf command's name, in `lib/sf.ts`.
 - **Open pages follow along**: a trigger in the database (`app_session_moved`)
   nudges the person's Realtime channel when a session moves, and the page reads again.
 - **Messages** to a session go the way of `sf send`: an encrypted command in `sf_commands`

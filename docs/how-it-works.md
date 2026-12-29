@@ -266,7 +266,7 @@ the code it shows. After that, this browser can message your sessions and open t
 asks you the same before it moves a session out of a terminal window. Where there is no
 screen to share, a message may still reach it. To take the access away,
 remove the browser in Settings. That is final: to let it in again, give it a new code.
-A browser also goes when the machine that gave its code is revoked, or signed out (`sf logout`) and in again.
+A browser also goes when the machine that gave its code is removed (`sf trust rm`), or signed out (`sf logout`) and in again.
 
 To give the session a file (up to 20 MB), press Upload, drop it on the screen or paste an image:
 it is saved in a temporary folder on the session's machine and its path is typed into the prompt.
