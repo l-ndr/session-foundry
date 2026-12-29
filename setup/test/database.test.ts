@@ -147,7 +147,7 @@ test('the keyring can be changed, but not emptied or deleted', { skip }, () => {
   const ring = (values: string) => pg.tryAs(id('ann'), `insert into public.sf_keyring (by_passphrase, by_recovery) values (${values})`).error;
   assert.match(ring(`'{}', null`) ?? '', /not-null/);
   assert.equal(ring(`'{}', '{}'`), undefined);
-  assert.match(pg.tryAs(id('ann'), 'update public.sf_keyring set by_passphrase = null').error ?? '', /not-null/);
+  assert.match(pg.tryAs(id('ann'), 'update public.sf_keyring set by_recovery = null').error ?? '', /not-null/);
   assert.equal(pg.tryAs(id('ann'), `update public.sf_keyring set by_passphrase = '{"n": 2}'`).error, undefined);
   for (const wipe of ['delete from', 'truncate']) assert.match(pg.tryAs(id('ann'), `${wipe} public.sf_keyring`).error ?? '', /permission denied/, wipe);
   assert.equal(pg.sql('select count(*) from public.sf_keyring'), '1');
@@ -443,6 +443,18 @@ test('a code from the web app signs one machine in, brings no key, and ends with
   assert.match(pg.tryAs(ann, `select public.app_pair_create('AB12', '${proved('proof')}')`).error ?? '', /not a pairing code/);
   assert.match(pg.tryAs(ann, `select public.app_pair_create('${named('x')}', null)`).error ?? '', /not a pairing code/);
   pg.sql('delete from public.sf_pairings');
+});
+
+test('a code from sf-setup is for an email, brings no key, and only the owner of the database makes one', { skip }, () => {
+  pg.sql('delete from public.sf_pairings');
+  const row = (email: string) => `insert into public.sf_pairings (id, auth_hash, email, expires_at) values ('${named('s')}', '${proved('proof')}', ${email}, now() + interval '10 minutes')`;
+  assert.match(pg.tryAs(id('ann'), row(`'eve@example.com'`)).error ?? '', /permission denied/);
+  assert.throws(() => pg.sql(row('null')), /check constraint/, 'one for nobody');
+  pg.sql(row(`'new@example.com'`));
+  const claim = (auth: string) => pg.sql(`select email || ' ' || (owner_id is null and wrapped_key is null and machine_id is null) from public.sf_pair_claim('${named('s')}', '${auth}')`).trim();
+  assert.equal(claim('guess'), '');
+  assert.equal(claim('proof'), 'new@example.com true');
+  assert.equal(claim('proof'), '', 'once');
 });
 
 test('export can page through its own token metadata without access to owner_id or secrets', { skip }, () => {

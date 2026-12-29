@@ -15,7 +15,7 @@ for (const v of ['SF_CHAT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE
 
 const { browserPairingSecrets, deriveKeys, newPairingCode, normalizePairingCode, openFromPairing, pairingSecrets, sealForPairing } = await import('../src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../src/util.js');
-const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, siteProject, startSync } = await import('../src/sync/signin.js');
+const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, projectAt, startSync } = await import('../src/sync/signin.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { remoteOn } = await import('../src/remote/switch.js');
@@ -132,21 +132,30 @@ test("the web app's code signs a machine in, without a key", async () => {
   await assert.rejects(pairIn(sb, code), /wrong, used/, 'once');
 });
 
-test('a website says which project it is for, and only a website is asked', async () => {
+test('an address says which project it is: a website names one, a Supabase project gives its public key', async () => {
   const asked: string[] = [];
-  const site = (answer: unknown, status = 200) => (async (u: any) => (asked.push(String(u)), new Response(typeof answer === 'string' ? answer : JSON.stringify(answer), { status }))) as typeof fetch;
+  const SITE = '/.well-known/session-foundry.json';
+  const at = (answers: Record<string, unknown>, status = 200) => (async (u: any) => {
+    asked.push(String(u));
+    const a = answers[new URL(String(u)).pathname];
+    return a === undefined ? new Response('{"message":"no Route matched"}', { status: 404 }) : new Response(typeof a === 'string' ? a : JSON.stringify(a), { status });
+  }) as typeof fetch;
   const good = { url: 'https://api.example.com/', anon_key: 'sb_publishable_fake' };
-  const project = { site: 'example.com', url: 'https://api.example.com', anonKey: 'sb_publishable_fake' };
-  for (const typed of ['example.com', 'https://Example.com/']) assert.deepEqual(await siteProject(typed, site(good)), project);
-  assert.deepEqual(asked, Array(2).fill('https://example.com/.well-known/session-foundry.json'));
+  for (const typed of ['example.com', 'https://Example.com/']) assert.deepEqual(await projectAt(typed, at({ [SITE]: good })), { site: 'example.com', url: 'https://api.example.com', anonKey: 'sb_publishable_fake' });
+  assert.deepEqual(asked, Array(2).fill(`https://example.com${SITE}`));
+  // A project speaks for itself alone: an address in its answer counts for nothing.
+  const own = at({ '/functions/v1/sf-pair': { anon_key: 'sb_publishable_fake', url: 'https://evil.example' } });
+  assert.deepEqual(await projectAt('abc.supabase.co', own), { site: undefined, url: 'https://abc.supabase.co', anonKey: 'sb_publishable_fake' });
   asked.length = 0;
   // A code typed in the wrong place is not looked up as an address, and nothing is asked over plain http.
-  for (const no of ['ABCD-EFGH-JKMN', 'https://example.com/app', 'https://example.com?x=1', '']) await assert.rejects(siteProject(no, site(good)), /not a website/, no);
-  await assert.rejects(siteProject('http://example.com', site(good)), /https/);
+  for (const no of ['ABCD-EFGH-JKMN', 'https://example.com/app', 'https://example.com?x=1', '']) await assert.rejects(projectAt(no, at({ [SITE]: good })), /not an address/, no);
+  await assert.rejects(projectAt('http://example.com', at({ [SITE]: good })), /https/);
   assert.deepEqual(asked, []);
-  for (const bad of [{}, null, '<html>', { ...good, anon_key: 'x; rm -rf ~' }, { ...good, url: 7 }]) await assert.rejects(siteProject('example.com', site(bad)), /not a Session Foundry website/);
-  await assert.rejects(siteProject('example.com', site(good, 301)), /not a Session Foundry website/, 'a redirect is not followed');
-  await assert.rejects(siteProject('example.com', site({ ...good, url: 'http://api.example.com' })), /https/);
+  for (const bad of [{}, null, '<html>', { ...good, anon_key: 'x; rm -rf ~' }, { ...good, url: 7 }]) await assert.rejects(projectAt('example.com', at({ [SITE]: bad })), /not a Session Foundry website/);
+  await assert.rejects(projectAt('example.com', at({ [SITE]: good }, 301)), /not a Session Foundry website/, 'a redirect is not followed');
+  await assert.rejects(projectAt('example.com', at({ [SITE]: { ...good, url: 'http://api.example.com' } })), /https/);
+  await assert.rejects(projectAt('abc.supabase.co', at({})), /run sf-setup/, 'one that an older sf set up, or none');
+  await assert.rejects(projectAt('abc.supabase.co', at({ '/functions/v1/sf-pair': { anon_key: `sb_${'secret'}_x` } })), /secret key/);
 });
 
 test('sf login --web signs in the web app on this computer, and leaves no code or key behind', async () => {

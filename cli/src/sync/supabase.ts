@@ -89,7 +89,7 @@ export interface PairClaim {
   token_hash: string;
   type: string;
   email: string;
-  /** With a code from sf trust machine; one from the web app brings no key. */
+  /** With a code from sf trust machine; one from the web app or sf-setup brings no key. */
   wrapped_key: string | null;
   machine_id: string | null;
 }
@@ -165,7 +165,7 @@ function isBehind(pathname: string, status: number, code: unknown, msg: string):
  * or, when newer, the one with the latest security fix in the database: people are told to run
  * sf-setup for either.
  */
-export const NEEDS_SETUP = 17;
+export const NEEDS_SETUP = 21;
 
 /** Whether the project was set up by an sf older than this one needs. */
 export async function projectBehind(sb: Supabase): Promise<boolean> {

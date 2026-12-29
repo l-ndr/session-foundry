@@ -85,11 +85,10 @@ and their `--json` output, `sf-control`.
 Adding a machine is described in three places that must agree: `README.md`
 (Install and "Every other machine"), the `sf-setup` skill, and `inviteText()` in
 `cli/src/invite.ts` (what `sf trust machine` prints). Write them with placeholders
-only (`<project-ref>`, `<publishable key>`, `<your email>`), never a real
+only (`<project-ref>`, `<your email>`), never a real
 project, key, email or machine name. All three say: install with npm; then the user runs
-`sf login --url ... --anon-key ...` in their own terminal and types the one-time code
-there. README and the skill add: or press Enter for their email, an emailed code and the passphrase. (A machine that joined through a
-website says `sf login <website>` instead, which takes only a code.) They also say: from a clone, `npm link`
+`sf login <address>` (a website, or `<project-ref>.supabase.co`) in their own terminal and types the one-time code
+there. README and the skill also say: from a clone, `npm link`
 puts `sf` on the PATH, in a new terminal, or it is "command not found"; on macOS, Full Disk Access for `sf-check`; `/hooks` in Codex once
 per account after `sf remote on`.
 
@@ -367,9 +366,9 @@ private code. Treat them as secret.
   after `--on`. A teammate's can't be checked (no shared key), so it is held only to what a name may be made of,
   which the database enforces too (`sf_machines_name_safe`). The machine writes its name from its own settings
   (`ensureDeviceKey`, `setDeviceName`), never from the row.
-- The content key is only ever stored wrapped (passphrase, recovery code) in
+- The content key is only ever stored wrapped (recovery code) in
   Supabase, and in the OS credential store or a 0600 file locally. Never log
-  keys, passphrases, recovery codes, access tokens or decrypted content.
+  keys, recovery codes, access tokens or decrypted content.
 - Remote/destructive operations (revoke, delete, remote send) must be
   explicit commands, never side effects.
 - Only a person at a terminal lets something in or removes it (`byPerson` in `cli/src/cli/trust.ts`): an agent gets
