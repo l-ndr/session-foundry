@@ -5,10 +5,10 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ADAPTERS, type Launch } from '../agents/index.js';
+import { READERS, type Launch } from '../agents/index.js';
 import { assignShortIds, listSessions, resolveSession, searchSessions, type Entry } from '../catalog.js';
 import { hasConsent, looksRunning, planFork, recordConsent, run, startFolder, type ForkOptions } from '../fork.js';
-import type { Message, SessionInfo, SfEvent, SfSession } from '../model.js';
+import { isAgent, SOURCES, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
 import { dim, sessionRows, table } from '../render.js';
 import { trashSession, TRASH_DAYS } from '../trash.js';
 import { cloudId, isCloudId, makeStateDir, oneLine as oneLineCut, relativeTime, sfStateDir, shellQuote, stripControl as safe, writePrivate } from '../util.js';
@@ -23,7 +23,7 @@ import { requestId } from '../remote/protocol.js';
 import { loadLocalStates } from '../remote/states.js';
 import { overview, Shown } from '../overview.js';
 import { expectReply, type Expect } from '../remote/replies.js';
-import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, asAgent, confirm, countOf, onScreen } from './common.js';
+import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, confirm, countOf, onScreen } from './common.js';
 import { remoteFor } from './remote.js';
 
 /**
@@ -76,7 +76,7 @@ export async function sessionFilesCommand(rest: string[], v: Flags) {
 
 /** What --agent, --account and --on pick out, for sf ls and sf search. */
 export function picked(v: Flags): (e: Entry) => boolean {
-  asAgent(v.agent);
+  if (v.agent !== undefined && !(SOURCES as readonly string[]).includes(v.agent)) die(`Unknown agent "${safe(v.agent)}". Known: ${SOURCES.join(', ')}`);
   const on = v.on?.toLowerCase();
   // This machine's sessions go by the name the other machines know it by, which is the one it publishes (ensureDeviceKey).
   const mine = on ? requireConnection().cfg.machineName : undefined;
@@ -156,7 +156,9 @@ export async function fork(entry: Entry, opts: ForkOptions & { yes?: boolean; pr
   if (plan.crossProvider && !hasConsent(entry.agent, plan.to.agent)) {
     const ok =
       opts.yes ||
-      (await confirm(`This sends the session's history, including code and command output, from ${entry.agent} to ${plan.to.agent}. Continue? (asked once)`));
+      (await confirm(entry.agent === 'whatsapp'
+        ? `This sends the chat, with what others wrote in it, to ${plan.to.agent}'s provider. Continue? (asked once)`
+        : `This sends the session's history, including code and command output, from ${entry.agent} to ${plan.to.agent}. Continue? (asked once)`));
     if (!ok) die(process.stdin.isTTY ? 'cancelled' : 'cancelled: there is no terminal to ask in; add -y once the user agrees to send this history to the other agent');
     recordConsent(entry.agent, plan.to.agent);
   }
@@ -194,7 +196,8 @@ function withStates(entries: Entry[], conn?: Connection): Entry[] {
   const hosted = conn ? loadLocalStates() : {};
   const working = conn ? atWorkHere() : new Map<string, number>();
   for (const e of entries) {
-    if (e.remoteId) continue;
+    // A chat is never at work.
+    if (e.remoteId || !isAgent(e.agent)) continue;
     const h = conn ? hosted[inCloud(conn, e)] : undefined;
     if (h && h.state !== 'idle') e.state = h.state;
     // At work, or written to a moment ago, unless sf saw its turn end after that. Its last lines may come just after the end.
@@ -349,8 +352,8 @@ export interface Status extends Pick<Entry, 'id' | 'machine' | 'agent' | 'accoun
   /** The last successful upload; missing until the first one ends. */
   asOf?: string;
   ageSeconds?: number;
-  /** The command that opens it live in a terminal, for an agent to hand to the person. */
-  attach: string;
+  /** The command that opens it live in a terminal, for an agent to hand to the person. None for a chat, which is only read. */
+  attach?: string;
   /** What a message sent now would meet: how soon it arrives, and whether a turn is in the way. Missing when not signed in, as sf send needs that. */
   expect?: Expect;
 }
@@ -367,7 +370,7 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const out: Status = {
     id: e.id, machine: e.machine, agent: e.agent, account: e.account, title: e.title, cwd: e.cwd, state: e.state ?? 'idle', updatedAt: e.updatedAt,
     source: e.remoteId ? 'cloud' : 'local', ...(!e.remoteId && { asOf: nowIso, ageSeconds: 0 }),
-    attach: `sf attach ${isCloudId(session) ? session : e.id}`,
+    ...(isAgent(e.agent) && { attach: `sf attach ${isCloudId(session) ? session : e.id}` }),
   };
   // Walk back only as far as the last prompt. Any earlier reply was to a different prompt.
   const last = (events: (Message | SfEvent)[]) => {
@@ -398,10 +401,11 @@ export async function sessionStatus(e: Entry): Promise<Status> {
     if (w) out.waiting = { what: w.what, text: w.text, request: requestId(w) };
   };
   if (!e.remoteId) {
-    last(ADAPTERS[e.agent].read(e.path).events);
+    last(READERS[e.agent].read(e.path).events);
     const st = conn ? loadLocalStates()[session] : undefined;
     // The daemon's last word, unless the session went on by itself since (what it left running ended).
     if (st && !(st.state === 'idle' && atWorkHere().has(e.path))) out.state = st.state;
+    if (!isAgent(e.agent)) return out;
     // Known here without Supabase, but for the plan; offline, it is left out.
     if (conn) await turn(conn, session).catch(() => undefined);
     if (conn && out.state === 'waiting') await waits(conn, session);
@@ -419,6 +423,7 @@ export async function sessionStatus(e: Entry): Promise<Status> {
     out.asOf = e.syncedAt;
     out.ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(e.syncedAt)) / 1000));
   }
+  if (!isAgent(e.agent)) return out;
   out.expect = expectReply({ machineName: e.machine, online: out.online, lastSeen: machine?.last_seen, state: e.state, stateAt: e.stateAt, updatedAt: e.updatedAt });
   if (out.state === 'waiting') await waits(conn, e.remoteId);
   return out;

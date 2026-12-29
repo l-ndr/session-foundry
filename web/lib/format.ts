@@ -34,7 +34,9 @@ export function stateOf(state: string | null | undefined): { label: string; grou
   return STATES[state ?? ''] ?? { label: 'Done', group: 'done' };
 }
 
-export const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', whatsapp: 'WhatsApp' };
+/** Not an agent's: a chat between people, which sf only reads. */
+export const isChat = (s: { agent: string }) => s.agent === 'whatsapp';
 export const agentName = (a: string) => AGENTS[a] ?? a;
 
 /** "just now", "4 min ago", "3 h ago", "yesterday", "12 Dec". */

@@ -167,11 +167,14 @@ function isBehind(pathname: string, status: number, code: unknown, msg: string):
  */
 export const NEEDS_SETUP = 17;
 
+/** What WhatsApp chats need: the setup that keeps them out of every team (engine.rs checks it too, before each upload of one). */
+export const NEEDS_SETUP_CHATS = 20;
+
 /** Whether the project was set up by an sf older than this one needs. */
-export async function projectBehind(sb: Supabase): Promise<boolean> {
+export async function projectBehind(sb: Supabase, needs = NEEDS_SETUP): Promise<boolean> {
   try {
     const have = await sb.rpc<string>('sf_setup_version', {});
-    return !(Number(have) >= NEEDS_SETUP);
+    return !(Number(have) >= needs);
   } catch (err) {
     if ((err as SupabaseError).status === 404) return true;
     throw err;

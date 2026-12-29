@@ -6,6 +6,10 @@
 
 export const AGENTS = ['claude', 'codex'] as const;
 export type AgentName = typeof AGENTS[number];
+/** Where a session was read from: an agent, or WhatsApp (whatsapp.ts), whose chats are only read. */
+export type Source = AgentName | 'whatsapp';
+export const SOURCES: readonly Source[] = [...AGENTS, 'whatsapp'];
+export const isAgent = (s: Source): s is AgentName => s !== 'whatsapp';
 
 /** The part of a conversation kept for search and for the last prompt and reply. */
 export interface Message {
@@ -32,7 +36,7 @@ export type SfEvent =
   | { kind: 'tool_result'; callId: string; output: string; isError?: boolean; ts?: string };
 
 interface SessionMetadata {
-  agent: AgentName;
+  agent: Source;
   /** The agent's own session id. */
   nativeId: string;
   cwd?: string;
@@ -93,7 +97,7 @@ const INFO_TIMES = ['createdAt', 'syncedAt', 'stateAt'] as const;
  * sessions apart there is no session. One that is as it should be comes back as it is.
  */
 export function soundInfo(x: any): SessionInfo | undefined {
-  if (!x || typeof x !== 'object' || !AGENTS.includes(x.agent) || !asText(x.nativeId) || typeof x.account !== 'string' || !asText(x.path) || !asTime(x.updatedAt)) return undefined;
+  if (!x || typeof x !== 'object' || !SOURCES.includes(x.agent) || !asText(x.nativeId) || typeof x.account !== 'string' || !asText(x.path) || !asTime(x.updatedAt)) return undefined;
   const odd: string[] = [
     ...INFO_TEXT.filter((k) => x[k] !== undefined && typeof x[k] !== 'string'),
     ...INFO_TIMES.filter((k) => x[k] !== undefined && !asTime(x[k])),

@@ -17,6 +17,7 @@ import type { TeamConsent } from './policy.js';
 
 /** Which session a command is about, as the target machine knows it. */
 export interface SessionRef extends SessionKey {
+  agent: AgentName;
   /** sf_sessions.id on the target machine. */
   session: string;
 }

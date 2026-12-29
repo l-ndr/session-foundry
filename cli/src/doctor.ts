@@ -10,6 +10,7 @@ import { NEEDS_NATIVE, nativeCheck, serviceNode, serviceThrottle } from './sync/
 import { skillsInstalled } from './skills.js';
 import { syncStatus } from './sync/status.js';
 import { program } from './program.js';
+import { chatsProblem } from './whatsapp.js';
 
 /**
  * `sf doctor`: what is set up on this machine and whether it works, for a person or
@@ -87,6 +88,9 @@ export async function runChecks(): Promise<Check[]> {
   }
   if (!accounts.length) checks.push({ ok: false, label: 'Claude Code and Codex: neither is signed in', fix: 'Run: claude   (or: codex login)', who: 'user' });
   checks.push(...syncStatus());
+  const chats = chatsProblem();
+  if (chats.problem) checks.push({ ok: false, label: `WhatsApp: ${chats.problem}`, fix: 'Then run: sf whatsapp', who: 'user' });
+  else if (chats.saved) checks.push({ ok: true, label: `WhatsApp: ${chats.saved} ${chats.saved === 1 ? 'chat' : 'chats'} saved` });
   checks.push(
     skillsInstalled()
       ? { ok: true, label: 'Claude Code and Codex know how to use sf' }

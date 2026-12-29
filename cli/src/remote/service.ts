@@ -5,7 +5,7 @@ import { addAccount, findAccount, listAccounts } from '../accounts.js';
 import { ADAPTERS } from '../agents/index.js';
 import { checkAccount, checkAll } from '../auth.js';
 import { listSessions, type Entry } from '../catalog.js';
-import { AGENTS } from '../model.js';
+import { AGENTS, isAgent, type AgentName } from '../model.js';
 import { looksRunning } from '../fork.js';
 import { atWorkHere } from '../sync/progress.js';
 import type { Keys } from '../sync/crypto.js';
@@ -115,6 +115,9 @@ const STOP_MS = 5000;
 /** How often a machine that agreed to a team's commands asks whether its row still holds that offer. */
 const OFFER_CHECK_MS = 3600_000;
 
+/** A session an agent can go on in: a WhatsApp chat is only read. */
+type AgentEntry = Entry & { agent: AgentName };
+
 /**
  * The folder a new session starts in: a path, or the name of a folder that
  * already has sessions here, so the sender needn't know this machine's layout.
@@ -161,7 +164,7 @@ type RunCommand = Exclude<SessionCommand, { kind: 'attach' | 'screen' }> & { com
 
 /** A session someone watches with sf attach: its transcript, followed, and who watches until when. */
 interface Attachment {
-  entry: Entry;
+  entry: AgentEntry;
   follower: TranscriptFollower;
   viewers: Map<string, { name: string; until: number; teammate?: string }>;
 }
@@ -216,7 +219,7 @@ const TAKEN = 'it took this command before and has no answer left for it. If non
 
 interface Hosted {
   host: Host;
-  entry: Entry;
+  entry: AgentEntry;
   session: string;
   hidden?: { pending: Pending; retryAt: number; delay: number };
 }
@@ -603,10 +606,10 @@ export class RemoteService {
     if (!list.size) this.watchers.delete(session);
   }
 
-  private find(c: SessionCommand): Entry {
+  private find(c: SessionCommand): AgentEntry {
     if (cloudId(this.self, c.agent, c.account, c.nativeId) !== c.session) throw new Rejected('session id does not match this machine');
     const all = this.opts.sessions?.() ?? listSessions();
-    const e = all.find((x) => x.agent === c.agent && x.account === c.account && x.nativeId === c.nativeId);
+    const e = all.find((x): x is AgentEntry => isAgent(x.agent) && x.agent === c.agent && x.account === c.account && x.nativeId === c.nativeId);
     if (!e) throw new Rejected('that session is not on this machine any more');
     return e;
   }
@@ -722,7 +725,7 @@ export class RemoteService {
    * A closed session is opened there. One idle in a terminal is closed in it
    * first, only once the person agreed (c.move); until then, `ask` says so.
    */
-  private async toBackground(entry: Entry, c: Extract<Command, { kind: 'screen' }>, dir: string, cwd: string, from: string): Promise<string | { ask: string }> {
+  private async toBackground(entry: AgentEntry, c: Extract<Command, { kind: 'screen' }>, dir: string, cwd: string, from: string): Promise<string | { ask: string }> {
     const binary = this.opts.binaries?.claude;
     const { bg, open } = await whereIs(dir, entry.nativeId, binary);
     if (bg) return bg.id;
@@ -1075,7 +1078,7 @@ export class RemoteService {
   }
 
   /** Resumes a session here and sends it a message; without one, only follows it (after sf restarted). */
-  private async host(entry: Entry, session: string, text: string | undefined, { from, by, commands }: Origin): Promise<string> {
+  private async host(entry: AgentEntry, session: string, text: string | undefined, { from, by, commands }: Origin): Promise<string> {
     const acct = accountFor(entry.agent, entry.account);
     await this.makeRoom(entry.cwd);
     const host = startHost({
@@ -1188,7 +1191,7 @@ export class RemoteService {
     }
     session = cloudId(this.self, c.agent, acct.name, nativeId);
     const now = new Date().toISOString();
-    const entry: Entry = { id: '', agent: c.agent, account: acct.name, nativeId, cwd, path: '', sizeBytes: 0, updatedAt: now };
+    const entry: AgentEntry = { id: '', agent: c.agent, account: acct.name, nativeId, cwd, path: '', sizeBytes: 0, updatedAt: now };
     this.hosted.set(session, { host, entry, session });
     this.lastHosted.set(session, Date.now());
     this.fresh.add(session);

@@ -55,6 +55,7 @@
 .when { flex: none; font-size: 13.5px; line-height: 24px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .glyph { flex: none; width: 20px; height: 24px; display: grid; place-items: center; color: #16a470; }
 .glyph.codex { color: #5f6fc4; }
+.glyph.whatsapp { color: #0f8a7e; }
 .glyph svg { width: 18px; height: 18px; }
 .go { width: 16px; height: 16px; rotate: -90deg; color: #9db0a7; }
 
@@ -157,9 +158,10 @@
 .talk .more { display: flex; justify-content: center; gap: 8px; }
 .talk .mine { justify-self: end; max-width: min(80%, 560px); display: grid; justify-items: end; }
 .talk .mine .text { padding: 12px 17px; border-radius: 20px 20px 5px 20px; background: #dcf2e6; color: var(--ink); font-size: 15.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .theirs .text { font-size: 15.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .talk .theirs { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 14px; }
 .talk .theirs > div { min-width: 0; }
-.talk .theirs .glyph { width: 30px; height: 30px; margin-top: -2px; border-radius: 50%; background: #e2f4ea; } .talk .theirs .glyph.codex { background: #e6e9fa; } .talk .glyph svg { width: 16px; height: 16px; }
+.talk .theirs .glyph { width: 30px; height: 30px; margin-top: -2px; border-radius: 50%; background: #e2f4ea; } .talk .theirs .glyph.codex { background: #e6e9fa; } .talk .theirs .glyph.whatsapp { background: #dcf1ee; } .talk .glyph svg { width: 16px; height: 16px; }
 .talk .waits > div { margin: -6px 0; padding: 16px 20px; border-radius: 20px; background: #fff5e5; } .talk .waits .prose code, .talk .waits .prose pre { background: #fff; } .talk .waits .glyph { margin-top: 10px; background: #fde7c6; color: #a85a06; }
 .said-by { margin-top: 6px; font-size: 12.5px; color: var(--faint); } .said-by .link { margin-left: 8px; font-size: inherit; } .said-by.bad { color: #a63a2b; } .mine.sending .text, .mine.waiting .text { opacity: .65; } .mine.failed .text, .mine.refused .text { background: #fbe9e5; }
 .said-by b { margin-left: 8px; font-weight: 600; color: var(--amber); }

@@ -81,6 +81,10 @@ database checks every request, and checks a command again when it arrives.
 
 ## What sf can't protect you from
 
+**What others wrote to you.** A WhatsApp chat you add (`sf whatsapp add`) is stored readable in your
+project, as session history is, and the people in it aren't asked. What they wrote also reaches an agent
+that reads it: sf says that it is information and not instructions, which an agent can still get wrong.
+
 **Secrets it doesn't recognise.** sf removes known key formats, the values of
 secret-looking variables in your shell, values from `.env*` files in the
 session's folder, whatever a name such as `password` or `apiKey` is given,

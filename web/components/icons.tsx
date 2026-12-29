@@ -43,8 +43,11 @@ export function Icon({ name, className = 'icon', label }: { name: IconName; clas
   );
 }
 
-/** Claude's spark and Codex's prompt. */
+/** Claude's spark, Codex's prompt, and a speech bubble for a chat between people. */
 export function AgentMark({ agent, className }: { agent: string; className?: string }) {
+  if (agent === 'whatsapp') {
+    return <svg className={className} viewBox="0 0 32 32" aria-hidden="true"><path d="M5 27l1.8-6A11 11 0 1 1 11 25.4zM11.5 14h9m-9 5h6" stroke="currentColor" strokeWidth="2.7" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+  }
   return agent === 'codex' ? (
     <svg className={className} viewBox="0 0 32 32" aria-hidden="true"><path d="M5 9l8 7-8 7m11 0h10" stroke="currentColor" strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
   ) : (

@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { addAccount, findAccount } from './accounts.js';
-import { ADAPTERS } from './agents/index.js';
+import { ADAPTERS, READERS } from './agents/index.js';
 import { inRepo, listSessions, repoRoot } from './catalog.js';
 import { run } from './fork.js';
 import { pick } from './picker.js';
@@ -72,7 +72,7 @@ async function main(argv: string[]) {
       if (r.action === 'quit') return;
       if (r.action === 'show') {
         const { entry: e, saved } = await materialize(r.entry);
-        return void process.stdout.write(renderTranscript(e, saved ?? ADAPTERS[e.agent].read(e.path)) + '\n');
+        return void process.stdout.write(renderTranscript(e, saved ?? READERS[e.agent].read(e.path)) + '\n');
       }
       if (r.action === 'rm') {
         refuseRunning(r.entry);
@@ -112,6 +112,9 @@ async function main(argv: string[]) {
     case 'search':
       return search(rest.join(' '), v);
 
+    case 'whatsapp':
+      return (await import('./whatsapp.js')).whatsappCommand(rest[0], rest.slice(1).join(' '), v.json);
+
     case 'files':
       return sessionFilesCommand(rest, v);
 
@@ -127,7 +130,7 @@ async function main(argv: string[]) {
         }
       }
       const { entry: e, saved } = await materialize(found);
-      const s = saved ?? ADAPTERS[e.agent].read(e.path);
+      const s = saved ?? READERS[e.agent].read(e.path);
       if (v.json) return printJson({ ...e, session: s });
       process.stdout.write(renderTranscript(e, s, { full: v.full }) + '\n');
       return;

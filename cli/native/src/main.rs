@@ -12,6 +12,7 @@
 //!   sf-check --version                    what sf checks before using it (cli/native/Cargo.toml's)
 //!   sf-check --redact [<folder>]          redacts what sf's Node side sends (redact.rs)
 //!   sf-check --shell-env                  the login shell's variables, for sf's Node side (shellenv.rs)
+//!   sf-check --whatsapp <state folder>  WhatsApp's chats, with the saved ones brought up to date (whatsapp.rs)
 //!   sf-check --probe <kind> [args]        for tests: run one piece on stdin lines
 //!   sf-check --pty <cols> <rows> <program> [args]  a program in a terminal of its own, for sf attach (pty.rs)
 
@@ -37,6 +38,7 @@ mod slim;
 mod steps;
 mod store;
 mod supabase;
+mod whatsapp;
 mod work;
 mod ws;
 
@@ -48,7 +50,7 @@ fn main() -> ExitCode {
     if raw.first().is_some_and(|a| a == "--pty") {
         return pty::main(&raw[1..]);
     }
-    let upload = ["--sync", "--push", "--print-env", "--shell-env", "--version", "--probe", "--redact"];
+    let upload = ["--sync", "--push", "--print-env", "--shell-env", "--version", "--probe", "--redact", "--whatsapp"];
     if !raw.iter().any(|a| upload.iter().any(|u| a == u)) {
         return check::main(raw);
     }
@@ -74,6 +76,10 @@ fn main() -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("--redact") {
         return redact::serve(args.get(1).map(String::as_str));
+    }
+    if args.first().map(String::as_str) == Some("--whatsapp") {
+        paths::set_state_dir(PathBuf::from(args.get(1).cloned().unwrap_or_default()));
+        return whatsapp::list();
     }
     if args.first().map(String::as_str) == Some("--probe") {
         return probe::run(&args[1..]);

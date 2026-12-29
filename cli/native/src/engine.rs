@@ -152,6 +152,9 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
     prev.get("size").and_then(Value::as_u64) != Some(st.len()) || prev.get("mtimeMs").and_then(Value::as_f64) != Some(mtime_ms(&st))
 }
 
+/// NEEDS_SETUP_CHATS in cli/src/sync/supabase.ts.
+const SETUP_FOR_CHATS: u64 = 20;
+
 pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.
     let _lock = if o.dry_run {
@@ -169,7 +172,7 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
     let version = |e: &SessionInfo| if e.agent == Some(Agent::Codex) { codex.as_str() } else { claude.as_str() };
     let mut held = vec![];
     // Those held back go up without their transcript files.
-    let todo: Vec<(&SessionInfo, bool)> = entries
+    let mut todo: Vec<(&SessionInfo, bool)> = entries
         .iter()
         .filter_map(|e| {
             let large = o.transcripts && over_limit(e, &state, o);
@@ -193,6 +196,16 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
         return Ok(result);
     }
     clear_interrupted(sb, &mut state)?;
+    // An older project would show a chat to the team this machine is in.
+    if todo.iter().any(|(e, _)| e.agent == Some(Agent::Whatsapp)) && sb.setup_version()? < SETUP_FOR_CHATS {
+        todo.retain(|(e, _)| {
+            let chat = e.agent == Some(Agent::Whatsapp);
+            if chat {
+                result.fail(e.id_label(), &e.path, "this Supabase project is too old for WhatsApp chats. Run sf-setup, once on any machine.".into());
+            }
+            !chat
+        });
+    }
     let mut redactors = Redactors::default();
     let mut batch: Vec<Ready> = Vec::new();
     for (i, &(e, local)) in todo.iter().enumerate() {
@@ -771,7 +784,9 @@ fn read_session(
                         let j = red.json(j);
                         if end > prev_bytes && active.as_ref().is_none_or(|a| a.contains(&end)) {
                             let said = agent.said(&j);
-                            if said.as_ref().is_some_and(|s| s.role == "user") {
+                            if agent == Agent::Whatsapp {
+                                turn = j["turn"].as_u64().unwrap_or(turn);
+                            } else if said.as_ref().is_some_and(|s| s.role == "user") {
                                 turn += 1;
                             }
                             steps.read(agent, &j, said.as_ref(), lines, turn);

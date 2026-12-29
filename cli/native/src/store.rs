@@ -287,5 +287,6 @@ pub fn list_accounts() -> Vec<Account> {
         let _ = write_private(&accounts_file(), text.as_bytes());
     }
     accounts.retain(|a| !a.removed && is_dir(&a.dir));
+    accounts.extend(crate::whatsapp::account());
     accounts
 }

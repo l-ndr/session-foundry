@@ -136,6 +136,7 @@ impl Progress {
         match agent {
             Agent::Claude => self.claude(line),
             Agent::Codex => self.codex(line),
+            Agent::Whatsapp => {}
         }
     }
 
@@ -474,6 +475,10 @@ pub fn report() -> Outcome {
     let accounts = list_accounts();
     let open = open_at_work(&accounts);
     for e in list_sessions(&accounts) {
+        // A chat is never at work.
+        if e.agent == Some(Agent::Whatsapp) {
+            continue;
+        }
         let Ok(st) = std::fs::metadata(&e.path) else { continue };
         let was = sessions.get(&e.path);
         let mtime = mtime_ms(&st);

@@ -204,6 +204,12 @@ impl Supabase {
         self.call("POST", &format!("/rest/v1/rpc/{name}"), Some(&args), &[], true).map(|_| ())
     }
 
+    /// 0 for a project that was never set up.
+    pub fn setup_version(&mut self) -> Result<u64> {
+        let v = self.call("POST", "/rest/v1/rpc/sf_setup_version", Some(&serde_json::json!({})), &[], true)?;
+        Ok(v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0))
+    }
+
     pub fn upsert(&mut self, table: &str, rows: Vec<Value>) -> Result<()> {
         let mut batch = Vec::new();
         let mut bytes = 0;

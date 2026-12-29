@@ -1528,13 +1528,14 @@ $$;
 
 -- Keeps team_id and project right on every write, whatever the writer sent:
 -- an owner can't put a session into a team or project the rules don't. A new
--- row is placed before it is written.
+-- row is placed before it is written. A WhatsApp chat is its owner's alone, wherever its machine
+-- belongs: people who are in no team wrote in it.
 create or replace function public.sf_place_session() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   new.team_id := null;
   new.project := null;
-  if exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
+  if new.agent <> 'whatsapp' and exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
     select p.team_id, p.project into new.team_id, new.project from public.sf_session_place(new.owner_id, new.meta, new.machine_id) p;
   end if;
   return new;
@@ -1552,16 +1553,16 @@ begin
   if cardinality(sessions) = 0 then return; end if;
   perform set_config('sf.placing', 'on', true);
   with mine as materialized (
-    select x.id, x.owner_id, x.machine_id, x.team_id, x.project,
+    select x.id, x.owner_id, x.machine_id, x.team_id, x.project, x.agent = 'whatsapp' as own,
       coalesce(case when x.meta like 'p1.%' then public.sf_json(x.meta) ->> 'cwd' end, '') as cwd
     from public.sf_sessions x where x.id = any (sessions)
   ), folder as materialized (
-    select f.owner_id, f.machine_id, f.cwd, p.team_id, p.project
-    from (select distinct owner_id, machine_id, cwd from mine) f
-    left join lateral public.sf_session_place(f.owner_id, 'p1.' || jsonb_build_object('cwd', f.cwd)::text, f.machine_id) p on true
+    select f.owner_id, f.machine_id, f.cwd, f.own, p.team_id, p.project
+    from (select distinct owner_id, machine_id, cwd, own from mine) f
+    left join lateral public.sf_session_place(f.owner_id, 'p1.' || jsonb_build_object('cwd', f.cwd)::text, f.machine_id) p on not f.own
   ), moved as materialized (
     select m.id, f.team_id, f.project
-    from mine m join folder f on f.owner_id = m.owner_id and f.machine_id = m.machine_id and f.cwd = m.cwd
+    from mine m join folder f on f.owner_id = m.owner_id and f.machine_id = m.machine_id and f.cwd = m.cwd and f.own = m.own
     where m.team_id is distinct from f.team_id or m.project is distinct from f.project
   )
   update public.sf_sessions s set team_id = v.team_id, project = v.project from moved v where s.id = v.id;
