@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,8 @@ import { cliFile, shellQuote } from '../src/util.js';
 // under its name and with its arguments and flags. And each command does one
 // job, with flags that all work.
 
-const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-commands-'));
+// As an agent records its folder: macOS's temporary folder is a link.
+const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'sf-commands-')));
 const state = path.join(tmp, 'state');
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js');
 const env = { ...process.env, SF_STATE_DIR: state, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file', NO_COLOR: '1' };
