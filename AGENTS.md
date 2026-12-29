@@ -50,7 +50,7 @@ npm run docs                # the documentation site, in dist/site/; fails on a 
   `e2e.yml` runs the e2e test, weekly too; `full-ci.yml` starts those three when a pull request
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
   and then skips counts as passed); `release.yml` publishes to npm from a version
-  tag (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
+  tag, and `addon.yml` an add-on from its own (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
 - **A pull request here runs everything**: Linux, macOS and Windows, the native builds and the e2e
   test, at no cost, because the repository is public. A private copy pays for its minutes, so there a
   pull request gets one Linux job, and the `full-ci` label adds the rest. Run the tests on your own
@@ -96,7 +96,7 @@ The repository has a folder per part:
   the database and the Edge Functions).
 - `web/`: the web app, which people start on their own computer (`docs/web-app.md`). It has its own dependencies and its own guide, `web/AGENTS.md`. sessionfoundry.ai is the same app with plans, in a repository of its own that copies this folder.
 
-- `addons/`: add-ons for sf (`docs/addons.md`), each a folder that needs nothing of the others or of sf.
+- `addons/`: add-ons for sf (`docs/addons.md`), each a whole of its own: program, guide, tests and npm package. Only its tests use anything of sf's. It is released by itself (`addon.yml`).
 - `local/`: `sf local`, the web app on this machine's sessions with no Supabase project: a database inside Node and what
   the uploader and the app need of Supabase's API around it.
 

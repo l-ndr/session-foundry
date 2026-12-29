@@ -65,7 +65,7 @@
   },
   "scripts": {
     "build": "tsc -p . && node -e \"for (const p of ['cli', 'setup']) require('fs').chmodSync('dist/' + p + '/src/cli.js', 0o755)\"",
-    "test": "npm run build && node cli/native/get.mjs --if-missing && node --test --test-timeout=300000 \"dist/{cli,setup,local}/test/**/*.test.js\"",
+    "test": "npm run build && node cli/native/get.mjs --if-missing && node --test --test-timeout=300000 \"dist/{cli,setup,local,addons/*}/test/**/*.test.js\"",
     "native": "node cli/native/get.mjs",
     "licenses": "node cli/native/licenses.mjs",
     "prepack": "npm run build && node cli/native/get.mjs --all && npm run licenses",

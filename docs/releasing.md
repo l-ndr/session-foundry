@@ -1,10 +1,11 @@
 # Releasing sf
 
-For maintainers. Two things are published, each once per version:
+For maintainers. Three things are published, each once per version:
 
 | What | Tag | When |
 | --- | --- | --- |
 | The npm package `session-foundry` | `v0.4.0` | You push the tag (`release.yml`) |
+| An add-on, such as `session-foundry-whatsapp` | `whatsapp-v0.1.1` | You push the tag (`addon.yml`) |
 | The native program `sf-check` | `native-v2.21.2` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
 
 The npm package brings the native program from its own release, so that one comes first.
@@ -43,6 +44,36 @@ Only a pushed version tag can publish.
 A published version can't be changed. If one is bad, release a fix, and
 `npm deprecate session-foundry@<version> "use <version>"`.
 
+## An add-on
+
+An add-on in `addons/` has its own version and its own package, and needs no release of sf:
+
+1. In a pull request: `cd addons/<name> && npm version patch --no-git-tag-version` (or `minor`). Merge it.
+2. Tag main, and approve the run:
+
+   ```sh
+   git switch main && git pull
+   tag="<name>-v$(node -p 'require("./addons/<name>/package.json").version')"
+   git tag "$tag" && git push origin "$tag"
+   ```
+
+`addon.yml` checks the tag, tries the package with the sf that is on npm, makes the GitHub release
+and publishes. A pull request that touches an add-on rehearses that, and publishes nothing.
+
+One that needs more than the [standard](addons.md#the-standard) has waits for an sf release that brings it.
+
+The first version of a new add-on goes up by hand, since npm trusts a workflow only for a package
+that exists. On main, with npm 11.15 or newer:
+
+```sh
+cd addons/<name>
+npm login && npm publish --access public
+npm trust github session-foundry-<name> --file addon.yml --repo l-ndr/session-foundry --env npm --allow-publish
+```
+
+Then allow the tags `<name>-v*` in the `npm` environment, and add them to the ruleset for `v*`
+(both under Repository settings, below). On npmjs.com, set the package's publishing access as sf's.
+
 ## The documentation site
 
 https://l-ndr.github.io/session-foundry/ is README.md, SECURITY.md, the files in `docs/` (but
@@ -77,7 +108,7 @@ GitHub keeps these outside the files. All are under Settings.
   send reports there. On the same page, **Dependabot alerts** and **Dependabot security
   updates**, which are all that `.github/dependabot.yml` asks for in `cli/native/` and `web/`.
 - **Environments: `npm`,** with yourself as a required reviewer, and under "Deployment
-  branches and tags" only the tag pattern `v*`. npm trusts the name of the workflow file
+  branches and tags" only the tag patterns `v*` and, for each add-on, `<name>-v*`. npm trusts the name of the workflow file
   and this environment, and a pushed tag runs the `release.yml` of its own commit. So
   your approval is what stands between a tag and a publish. Leave "Prevent self-review"
   off if you are the only maintainer.
@@ -87,7 +118,7 @@ GitHub keeps these outside the files. All are under Settings.
   id. Give workflows a read-only token, don't let them approve pull requests, and require
   approval to run workflows for every contributor from outside.
 - **Advanced Security: secret scanning with push protection, and CodeQL's default setup.**
-- **Rules, Rulesets: two for tags.** For `v*`: restrict creations, updates and deletions,
+- **Rules, Rulesets: two for tags.** For `v*` and each add-on's `<name>-v*`: restrict creations, updates and deletions,
   and block force pushes, with organization admins on the bypass list. Then only the owner
   can start a release. For `native-v*`: restrict updates and deletions and block force
   pushes, with nobody on the bypass list. Leave its creations open, since `native.yml`
