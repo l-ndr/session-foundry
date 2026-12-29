@@ -244,7 +244,9 @@ Sync across machines (Supabase):
                               there and asks nobody. Returns at once; sf replies shows how it went
                               (--wait <minutes>, --json)
        [--all]                every other machine, then this one
-  sf logout                   sign out here and remove this machine's keys
+  sf logout                   leave: sign out here and remove this machine's keys, stop the background
+                              sync, turn remote control off, and take sf's hooks and skill out of
+                              Claude Code and Codex. Your history stays in Supabase
   sf machines [--json]        list machines, online or offline, and how busy each is (each checks
                               in every 5 minutes with its CPU load and free memory). Each signs
                               its own name; one that hasn't yet (it needs this sf: sf upgrade --on),
@@ -253,8 +255,8 @@ Sync across machines (Supabase):
   sf machines rename <name>   give this machine a shorter name for --on: letters, digits, dots,
                               dashes and underscores, 63 at most
   sf machines add             print what to paste into Claude Code or Codex on a new machine,
-                              and a one-time pairing code for its sf login (10 minutes, one use)
-       [--no-code]            only the text, no code (for agents: the code is for you to type)
+                              and a one-time pairing code for its sf login (10 minutes, one use).
+                              Codes are shown only to you, in a terminal: an agent gets the text
        [--browser]            instead, a one-time code that lets a browser open your sessions from
                               the web app and type in them; you remove it there, in Settings
        [--app]                instead, a one-time code for the page that connects an app (the Claude
@@ -376,7 +378,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
   daemon: { '': ['json'], status: ['json'], install: [], uninstall: [], run: [] },
   skills: { '': ['json', 'removed'], show: ['json'], save: ['json', 'base'], rm: ['json'], restore: ['json'] },
   tokens: { '': ['json'], create: ['json', 'project', 'action'], revoke: [] },
-  machines: { '': ['json'], add: ['no-code', 'browser', 'app'], rename: [], revoke: ['yes'] },
+  machines: { '': ['json'], add: ['browser', 'app'], rename: [], revoke: ['yes'] },
   remote: { '': ['json'], on: ['no-start'], off: [] },
   permission: {
     '': PERMISSION_LS,
@@ -466,7 +468,6 @@ export const OPTIONS = {
   wait: { type: 'string' },
   request: { type: 'string' },
   'no-start': { type: 'boolean' },
-  'no-code': { type: 'boolean' },
   browser: { type: 'boolean' },
   app: { type: 'boolean' },
   web: { type: 'string' },

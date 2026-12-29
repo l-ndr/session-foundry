@@ -22,4 +22,4 @@ When you get to signing in, give me this command to run in my own terminal. It a
 
 ${login}${first ? `
 
-Then install the daemon (sf daemon install) and add the sf MCP server to my agent CLIs.` : ''}`;
+Then add the sf MCP server to my agent CLIs.` : ''}`;

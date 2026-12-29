@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -10,12 +11,16 @@ const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-pair-'));
 process.env.SF_STATE_DIR = path.join(tmp, 'state');
 process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
+for (const v of ['SF_CHAT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete process.env[v];
 
 const { browserPairingSecrets, deriveKeys, newPairingCode, normalizePairingCode, openFromPairing, pairingSecrets, sealForPairing } = await import('../src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../src/util.js');
-const { createPairing, webLink, pairIn, registerMachine, signedInAs, siteProject } = await import('../src/sync/signin.js');
+const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, siteProject, startSync } = await import('../src/sync/signin.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
+const { installSkills } = await import('../src/skills.js');
+const { remoteOn } = await import('../src/remote/switch.js');
+const { loadPolicy } = await import('../src/remote/policy.js');
 const { keyTag } = await import('../src/remote/device.js');
 
 test('pairing codes are easy to type and forgiving to read', () => {
@@ -280,4 +285,76 @@ test('a late rejection from Storage reuses the refresh another request completed
   const [doc] = await Promise.all([sb.download('bucket', 'name'), sb.select('sf_sessions', 'select=id')]);
   assert.equal(doc.toString(), 'document');
   assert.equal(refreshed, 1);
+});
+
+test('sf login takes background sync along to another project, and leaves it alone otherwise', () => {
+  const at = (url: string, machineId?: string) => ({ url, anonKey: 'sb_publishable_fake', machineId });
+  const here = at('https://abc.supabase.co', 'm-1');
+  assert.equal(moved(undefined, here), false, 'the first sign-in');
+  assert.equal(moved(at(here.url), here), false, 'nothing ran for a machine without an id');
+  assert.equal(moved(here, { ...here }), false, 'signed in again: a session it hosts goes on');
+  assert.equal(moved(here, at('https://xyz.supabase.co', 'm-2')), true);
+  assert.equal(moved(here, at(here.url, 'm-2')), true, 'someone else, or registered again after a revoke');
+  // "checked" is what says that it runs; taking it out removes that.
+  const checked = path.join(process.env.SF_STATE_DIR!, 'checked');
+  const { PATH, XDG_CONFIG_HOME } = process.env;
+  Object.assign(process.env, { PATH: '', XDG_CONFIG_HOME: path.join(tmp, 'config') }); // never the scheduler of the machine this runs on
+  try {
+    writeFileSync(checked, '');
+    startSync(false);
+    assert.ok(existsSync(checked));
+    startSync(true);
+    assert.equal(existsSync(checked), false);
+  } finally {
+    process.env.PATH = PATH;
+    if (XDG_CONFIG_HOME === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = XDG_CONFIG_HOME;
+  }
+});
+
+test('sf logout undoes what sf set up here, keys, hooks and skill', async () => {
+  const home = process.env.SF_HOME_OVERRIDE!;
+  mkdirSync(path.join(home, '.claude'), { recursive: true });
+  const settings = path.join(home, '.claude', 'settings.json');
+  writeFileSync(settings, JSON.stringify({ model: 'opus' }));
+  const skill = path.join(home, '.claude', 'skills', 'sf-control');
+  installSkills();
+  remoteOn();
+  assert.ok(existsSync(skill) && /hooks/.test(readFileSync(settings, 'utf8')) && loadPolicy().enabled);
+  saveProject({ url: 'http://127.0.0.1:9', anonKey: 'anon', machineId: 'm-1', machineName: 'here' }); // offline: it signs out here all the same
+  for (const k of ['refresh-token', 'content-key', 'device-key'] as const) setSecret(k, 'x');
+  const checked = path.join(process.env.SF_STATE_DIR!, 'checked');
+  writeFileSync(checked, '');
+  const { PATH } = process.env;
+  process.env.PATH = '';
+  try {
+    await logout();
+  } finally {
+    process.env.PATH = PATH;
+  }
+  assert.equal(process.exitCode, undefined);
+  assert.deepEqual(['refresh-token', 'content-key', 'device-key'].map((k) => getSecret(k as any) || undefined), [undefined, undefined, undefined]);
+  assert.equal(existsSync(checked), false);
+  assert.equal(existsSync(skill), false);
+  assert.equal(loadPolicy().enabled, false);
+  assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { model: 'opus' });
+});
+
+test('codes are for a person at a terminal: an agent gets the line to pass on, and no code', () => {
+  saveProject({ url: 'https://abc.supabase.co', anonKey: 'sb_publishable_fake', machineId: 'm-1', machineName: 'here' });
+  setSecret('refresh-token', 'rt');
+  setSecret('content-key', randomBytes(32).toString('base64'));
+  // No network is asked: abc.supabase.co would answer nothing, and nothing here waits for it.
+  const sf = (...args: string[]) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, 'dist', 'cli', 'src', 'cli.js'), ...args], { encoding: 'utf8', input: '' });
+  const add = sf('machines', 'add');
+  assert.equal(add.status, 0);
+  assert.match(add.stdout, /^Set up Session Foundry/);
+  assert.match(add.stderr, /only for the user to see.*own terminal: sf machines add/s);
+  for (const kind of ['--browser', '--app']) {
+    const r = sf('machines', 'add', kind);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, new RegExp(`own terminal: sf machines add ${kind}`));
+    assert.equal(r.stdout, '');
+  }
+  assert.match(sf('login', 'example.com').stderr, /own terminal: sf login example\.com/);
 });
