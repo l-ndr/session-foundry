@@ -7,8 +7,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// The WhatsApp add-on (addons/whatsapp): from a made-up database like the Mac app's, through sf, to what
-// sf lists, uploads and refuses. What holds for every add-on is in addons.test.ts. Nobody in it exists; the numbers are from the range kept for fiction.
+// The WhatsApp add-on: from a made-up database like the Mac app's, through sf, to what
+// sf lists, uploads and refuses. What holds for every add-on is in cli/test/addons.test.ts. Nobody in it exists; the numbers are from the range kept for fiction.
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-whatsapp-'));
 const state = path.join(tmp, 'state');
@@ -16,20 +16,20 @@ const db = path.join(tmp, 'ChatStorage.sqlite');
 Object.assign(process.env, { SF_STATE_DIR: state, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file', SF_WHATSAPP_DB: db });
 mkdirSync(process.env.SF_HOME_OVERRIDE!);
 
-const { nativeCheck } = await import('../src/sync/daemon.js');
-const { listSessions } = await import('../src/catalog.js');
-const { planFork } = await import('../src/fork.js');
-const { readingPrompt } = await import('../src/translate.js');
-const { RemoteClient } = await import('../src/remote/client.js');
-const { listTrash, trashSession, restoreSession } = await import('../src/trash.js');
-const { PACKAGE_ROOT } = await import('../src/util.js');
-const { setSecret } = await import('../src/sync/credstore.js');
-const { newContentKey, readText } = await import('../src/sync/crypto.js');
-const { fakeSupabase } = await import('./fake-supabase.js');
+const { nativeCheck } = await import('../../../cli/src/sync/daemon.js');
+const { listSessions } = await import('../../../cli/src/catalog.js');
+const { planFork } = await import('../../../cli/src/fork.js');
+const { readingPrompt } = await import('../../../cli/src/translate.js');
+const { RemoteClient } = await import('../../../cli/src/remote/client.js');
+const { listTrash, trashSession, restoreSession } = await import('../../../cli/src/trash.js');
+const { PACKAGE_ROOT } = await import('../../../cli/src/util.js');
+const { setSecret } = await import('../../../cli/src/sync/credstore.js');
+const { newContentKey, readText } = await import('../../../cli/src/sync/crypto.js');
+const { fakeSupabase } = await import('../../../cli/test/fake-supabase.js');
 
 const BIN = nativeCheck();
 const skip = !BIN ? 'not built; npm run native' : spawnSync('sqlite3', ['-version']).status !== 0 ? 'no sqlite3 here' : false;
-const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js');
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../cli/src/cli.js');
 const sf = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env: { ...process.env, NO_COLOR: '1', SF_CHAT: '' }, encoding: 'utf8', cwd: tmp });
 const sql = (text: string) => assert.equal(spawnSync('sqlite3', [db], { input: text, encoding: 'utf8' }).stderr, '');
 const home = path.join(state, 'addons', 'whatsapp');
