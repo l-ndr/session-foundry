@@ -351,7 +351,7 @@ test('sf, sf ls and sf status with a teammate\'s row that holds anything: the ot
   fake.tables.sf_sessions.push(
     row('d', { meta: p1({ title: ['x'], cwd: 5 }), progress: p1({ plan: 5, last: [] }), progress_at: ago(1) }),
     row('e', { meta: p1({ title: 'Theirs', cwd: '/w' }), agent: 'gemini' }),
-    row('f', { meta: 'p1.null', native_id: 'n-f' }),
+    row('f', { meta: 'p1.null', native_id: 'n-f', updated_at: ago(31) }),
   );
   fake.tables.sf_messages.push({ session_id: 'd'.repeat(32), seq: 0, body: p1({ role: 'user', text: ['x'] }) }, { session_id: 'd'.repeat(32), seq: 1, body: p1({ role: 'assistant', text: 'All done' }) });
   try {
