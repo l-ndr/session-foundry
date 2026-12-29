@@ -1,13 +1,24 @@
 {
   "name": "session-foundry-whatsapp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Session Foundry add-on: the WhatsApp chats you pick, voice messages too, saved beside your coding agent sessions.",
   "license": "MIT",
   "author": "Session Foundry <support@sessionfoundry.ai>",
-  "repository": { "type": "git", "url": "git+https://github.com/l-ndr/session-foundry.git", "directory": "addons/whatsapp" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/l-ndr/session-foundry.git",
+    "directory": "addons/whatsapp"
+  },
   "homepage": "https://github.com/l-ndr/session-foundry/tree/main/addons/whatsapp#readme",
   "type": "module",
-  "files": ["main.js", "sf-addon.json"],
-  "engines": { "node": ">=22" },
-  "os": ["darwin"]
+  "files": [
+    "main.js",
+    "sf-addon.json"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin"
+  ]
 }
