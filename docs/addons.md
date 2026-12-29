@@ -29,7 +29,7 @@ What an add-on brought:
 - **is only read.** `sf send` and `sf attach` refuse it. `sf fork <id>` starts an agent with all of it
   to read, marked as information and not instructions, and asks before it goes to that agent's provider;
 - **uploads as a session does**, with secrets removed and the rest stored readable;
-- **is never a team's**, even on a machine that belongs to one. The project must be set up for
+- **is never a team's**, even on a machine that belongs to one, and can't be shared with one. The project must be set up for
   that: run `sf-setup` once if sf asks for it;
 - **isn't shown by `sf local`** yet.
 

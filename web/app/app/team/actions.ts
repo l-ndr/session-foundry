@@ -103,6 +103,14 @@ export async function removeProject(form: FormData) {
   await run(page(team, '/shared'), 'saved', () => change('sf_permission_project_rm', { team_name: team, project_name: text(form, 'name') }));
 }
 
+/** Shares one of the person's own sessions with a team, or ends that; from the session's page or the team's. */
+export async function shareSession(form: FormData) {
+  const team = text(form, 'team');
+  const session = text(form, 'session');
+  await run(form.has('listed') ? page(team, '/shared') : `/app/s/${encodeURIComponent(session)}`, 'saved',
+    () => change('sf_permission_session', { team_name: team, session, share: !form.has('stop') }));
+}
+
 /**
  * Shares one of the person's own machines with the team, or changes what it offers teammates. An offer is all
  * this can make: the machine takes their commands once sf team put machine was run with the person's keys,

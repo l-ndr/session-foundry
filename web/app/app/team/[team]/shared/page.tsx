@@ -7,12 +7,12 @@ import { shellWord } from '@/lib/format';
 import { personName } from '@/lib/overlap';
 import { me } from '@/lib/sf';
 import { mayIn, myMachines, myTeams, teamOf } from '@/lib/team';
-import { putProject, removeProject, shareMachine, unshareMachine } from '../../actions';
+import { putProject, removeProject, shareMachine, shareSession, unshareMachine } from '../../actions';
 
 export const metadata: Metadata = { title: 'Shared' };
 
-// What the team sees of each person: sessions in the shared folders, and all
-// of them on a machine its owner links. Nothing else ever leaves them.
+// What the team sees of each person: sessions in the shared folders, all
+// of them on a machine its owner links, and those shared one by one. Nothing else ever leaves them.
 // What teammates may do on a linked machine is only offered here. The machine
 // takes their commands once its owner ran sf team put machine, which
 // needs their keys, so the page gives that command and never says it is on.
@@ -47,6 +47,19 @@ export default kept(async function Shared({ params, searchParams }: { params: Pr
               <button className="button sm primary">Share it</button>
             </form>
           )}
+        </div>
+      </section>
+
+      <section className="set">
+        <h2 className="doc-title">Single sessions</h2>
+        <div>
+          <p className="lead-in">To share one session from any other folder, open it and choose Share. {team.shared.length ? 'You share these:' : 'You share none this way.'}</p>
+          {team.shared.map((s) => (
+            <div key={s.session} className="set-row">
+              <div><h3><Link href={`/app/s/${encodeURIComponent(s.session)}`}>{s.title || 'Untitled session'}</Link></h3></div>
+              <form action={shareSession}><Hidden session={s.session} stop="1" listed="1" /><button className="button sm">Stop sharing</button></form>
+            </div>
+          ))}
         </div>
       </section>
 

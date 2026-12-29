@@ -559,6 +559,8 @@ test('team machines: their sessions are the team\'s, and the offer is the owner\
   pg.as(id('carol'), `update public.sf_sessions set meta = 'p1.{"title":"Ana","cwd":"/x/payments-api"}', team_id = '${team}' where id = 'carol-chat';`);
   assert.equal(pg.sql(`select coalesce(team_id::text, 'personal') || coalesce(project, '') from public.sf_sessions where id = 'carol-chat'`), 'personal');
   assert.ok(sees('carol', 'select id from public.sf_sessions').includes('carol-chat') && !sees('ben', 'select id from public.sf_sessions').includes('carol-chat'));
+  // Nor can its owner share it by its id.
+  assert.match(rpcError('carol', 'sf_permission_session', { team_name: 'acme', session: 'carol-chat' }), /an add-on brought this session, and those are never shared/);
   pg.sql(`delete from public.sf_sessions where id = 'carol-chat'`);
   assert.equal(linked.offer, pg.sql(`select team_offer from public.sf_machines where id = '${machine('carol')}'`));
   assert.equal(pg.sql(`select coalesce(project, 'none') from public.sf_sessions where id = 'carol-misc' and team_id is not null`), 'none');
@@ -941,6 +943,75 @@ function team(name: string, members: Who[], base = 'none') {
   };
 }
 const ahead = (hours: number) => new Date(Date.now() + hours * 3600_000).toISOString();
+
+test('one session shared by its id: its owner\'s to share and to take back, and nothing else with it', { skip }, () => {
+  const t = team('single', ['carol', 'dan', 'fay'], 'Viewer');
+  const share = (p: Who, session: string, more: Record<string, unknown> = {}) => rpc(p, 'sf_permission_session', { team_name: 'single', session, ...more });
+  const error = (p: Who, session: string, more: Record<string, unknown> = {}) => rpcError(p, 'sf_permission_session', { team_name: 'single', session, ...more });
+  const listed = (p: Who) => sees(p, `select id from public.sf_sessions where owner_id <> '${id(p)}' order by id`);
+  assert.deepEqual(listed('fay'), []);
+
+  // Only by its owner, in a team they are in. Someone else's and one that isn't there look the same.
+  assert.match(error('carol', 'dan-side'), /no session dan-side of yours/);
+  assert.match(error('alice', 'dan-side'), /no session dan-side of yours/);
+  assert.match(error('dan', 'nothing'), /no session nothing of yours/);
+  assert.match(error('solo', 'solo-1'), /no team single/);
+  assert.match(pg.tryAs(id('dan'), `insert into public.sf_shares select 'dan-side', team_id from public.sf_shares`).error ?? '', /permission denied/);
+  assert.deepEqual(share('dan', 'dan-side'), { session: 'dan-side', team: 'single', project: null });
+
+  // A Viewer of the team reads and finds that one, and no other of Dan's; and still can't change it or read its steps.
+  assert.deepEqual(listed('fay'), ['dan-side']);
+  assert.deepEqual(sees('fay', `select session_id from public.sf_messages where owner_id = '${id('dan')}'`), ['dan-side']);
+  assert.deepEqual(sees('fay', `select session_id from public.sf_hybrid_search('refund') where session_id like 'dan%'`), ['dan-side']);
+  assert.equal(t.may('fay', 'sf:ReadSession', 'session/dan-side'), 'ALLOW');
+  assert.equal(t.may('fay', 'sf:ReadTranscript', 'session/dan-side'), 'DENY');
+  assert.equal(t.may('fay', 'sf:ReadSession', 'session/dan-pay'), 'NOT_FOUND');
+  assert.deepEqual(sees('solo', `select id from public.sf_sessions where id = 'dan-side'`), []);
+  assert.deepEqual(t.ls('dan').shared, [{ session: 'dan-side', title: 'dan-side work' }]);
+  assert.deepEqual(t.ls('fay').shared, []);
+  // A guardrail holds for it too.
+  t.policy({ Policy: 'no-side', Statement: [{ Effect: 'Deny', Action: 'sf:*Session*', Condition: { StringLike: { 'sf:Repo': 'side-*' } } }] });
+  assert.deepEqual(listed('fay'), []);
+  rpc('alice', 'sf_permission_policy_rm', { team_name: 'single', policy_name: 'no-side' });
+
+  // The next upload leaves it shared, and a folder of the team's takes it in and lets it go again.
+  pg.as(id('dan'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at)
+    values ('dan-side', '${machine('dan')}', 'claude', 'default', 'dan-side', 'p1.{"title":"dan-side work","cwd":"/Users/dan/code/side-thing","x":1}', now())
+    on conflict (id) do update set meta = excluded.meta, updated_at = excluded.updated_at;`);
+  assert.deepEqual(listed('fay'), ['dan-side']);
+  rpc('alice', 'sf_permission_project', { team_name: 'single', project_name: 'side', repos: ['side-*'] });
+  assert.equal(share('dan', 'dan-side').project, 'side');
+  assert.deepEqual(share('dan', 'dan-side', { share: false }), { session: 'dan-side', team: 'single', project: 'side' });
+  assert.match(error('dan', 'dan-side', { share: false }), /not shared with single by itself: it is there for its folder/);
+  share('dan', 'dan-side');
+  rpc('alice', 'sf_permission_project_rm', { team_name: 'single', project_name: 'side' });
+  assert.deepEqual(listed('fay'), ['dan-side']);
+
+  // One team at a time.
+  const other = team('single-b', ['dan'], 'Viewer');
+  assert.match(rpcError('dan', 'sf_permission_session', { team_name: 'single-b', session: 'dan-side' }), /in the team single already/);
+  other.remove();
+
+  // Taken back; and leaving ends it for good, so joining again shares nothing.
+  assert.deepEqual(share('dan', 'dan-side', { share: false }), { session: 'dan-side', team: null, project: null });
+  assert.deepEqual(listed('fay'), []);
+  share('dan', 'dan-side');
+  rpc('dan', 'sf_permission_member_rm', { team_name: 'single', who: 'me' });
+  assert.deepEqual(listed('fay'), []);
+  rpc('alice', 'sf_permission_member', { team_name: 'single', who: email('dan') });
+  rpc('dan', 'sf_permission_member', { team_name: 'single', who: 'me' });
+  rpc('dan', 'sf_permission_session', { team_name: 'single', session: 'dan-pay' });
+  assert.deepEqual(listed('fay'), ['dan-pay']);
+  const log = JSON.parse(pg.as(id('alice'), `select json_agg(l) from public.sf_permission_log('single', 500) l;`));
+  assert.ok(log.some((r: any) => r.actor === email('dan') && r.resource === 'sfn:single:session/dan-side' && r.detail.change === 'shared'));
+
+  // A token made for less shares nothing. And the team's end leaves the session its owner's.
+  pg.sql(`insert into auth.sessions values ('00000000-0000-0000-0000-00000000007e', '${id('dan')}'); insert into public.sf_tokens (owner_id, name, token_hash, refresh_token, session_id, scope) select '${id('dan')}', 'less', 'less', 'r', '00000000-0000-0000-0000-00000000007e', '{"actions":["sf:*"],"projects":["pay"]}'`);
+  assert.match(pg.tryAs(id('dan'), `select public.sf_permission_session('single', 'dan-side', '${machine('dan')}')`, { session_id: '00000000-0000-0000-0000-00000000007e' }).error ?? '', /token may not share/);
+  pg.sql(`delete from public.sf_tokens where name = 'less'`);
+  t.remove();
+  assert.equal(pg.sql(`select (select count(*) from public.sf_shares) || ':' || (select count(*) from public.sf_sessions where team_id is not null)`), '0:0');
+});
 
 test('a role that denies is no way around the rules: nobody puts on, takes off or writes one beyond what they hold', { skip }, () => {
   const t = team('deny', ['ben', 'carol', 'dan']);
@@ -1504,7 +1575,7 @@ test('a sign-in that was ended is refused by every function that runs without th
   const said = (q: string) => pg.tryAs(id('alice'), `select ${q}`, claims);
   for (const q of [
     `public.sf_permission_ls()`, `public.sf_permission_ls('ended')`, `public.sf_permission_log('ended')`, `public.sf_permission_unused('ended')`,
-    `public.sf_permission_check('sf:ReadSession', 'sfn:ended:team')`, `public.sf_permission_team('ended', '${machine('alice')}')`,
+    `public.sf_permission_check('sf:ReadSession', 'sfn:ended:team')`, `public.sf_permission_team('ended', '${machine('alice')}')`, `public.sf_permission_session('ended', 'x', '${machine('alice')}')`,
     `public.app_team_access('ended')`, `public.sf_team_read('carol-pay', 'sf:ReadFiles')`, `public.sf_command_sender(gen_random_uuid())`,
     `public.sf_team_command(gen_random_uuid(), '${machine('carol')}', '${machine('alice')}', 'send', 'b', 's', 'carol-pay')`,
     `public.sf_save('chat', '[{"role": "user", "text": "hello"}]')`, `public.sf_search_hits('refund'::tsquery)`,

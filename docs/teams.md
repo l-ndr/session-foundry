@@ -1,7 +1,7 @@
 # Teams
 
-People who share one Supabase project can form a team. They see each other's
-sessions in the projects they share, and nothing else. If you don't make a team,
+People who share one Supabase project can form a team. They see the
+sessions in the projects they share and those someone shared one by one, and nothing else. If you don't make a team,
 nothing changes: your sessions stay yours.
 
 ## Set up a team
@@ -21,9 +21,23 @@ Sign-up to your Supabase project is closed to addresses you didn't let in. An
 invite lets its address make an account there, so invite only people you mean to.
 
 **A project decides what is shared.** Each member's sessions in a matching folder
-belong to the team. All their other sessions stay private. A pattern without a slash
+belong to the team. All their other sessions stay private, unless their owner shares one. A pattern without a slash
 matches the folder's own name, and one with a slash matches the whole path. It must
 contain part of a name, so `*` alone or `*/*` is refused.
+
+**Or share one session**, whatever its folder:
+
+```sh
+sf team put session <id>   # the id sf ls shows
+sf team rm session <id>    # yours alone again
+```
+
+The Share button on the session's page in the web app does the same. Only the session's
+owner can, and it takes no role. Everyone with a role on the whole team sees
+it, which is every member unless the base role is `none`, with what is said in it later too.
+What they may do with it is what their role allows, as in a project. A session is
+in one team at a time, and one whose folder or machine is a team's stays there.
+Leaving the team ends it. `sf team` lists the sessions you shared this way.
 
 Owners and Admins choose the folders, for everyone and at any time, and nobody is
 asked again when they change. So join a team only if you trust them with that. Every

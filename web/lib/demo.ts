@@ -2,7 +2,7 @@
 // dashboard can be looked at, designed and screenshotted before any account
 // exists. Never on in production: the dashboard then reads only sf-api.
 
-import { inProject, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
+import { inProject, SHARED, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
 import type { Account } from './live';
 import type { FileRow, Machine, Message, Ops, Progress, Session } from './sf';
 
@@ -11,7 +11,7 @@ export const DEMO = ['1', 'team', 'invited', 'new-team'].includes(process.env.SF
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const S = (id: string, title: string, machine: string, agent: string, folder: string, branch: string, state: string, min: number): Session => ({
   id, title, machine, agent, account: agent === 'claude' ? 'work' : 'personal', folder: `/home/you/code/${folder}`, branch, state,
-  updated_at: ago(min), attach: `sf attach ${id}`, ...(inProject(folder) && { team: 'acme', project: inProject(folder) }),
+  updated_at: ago(min), attach: `sf attach ${id}`, ...(inProject(folder) && { team: 'acme', project: inProject(folder) }), ...(id === SHARED && { team: 'acme', project: null }),
 });
 
 const SESSIONS: Session[] = [

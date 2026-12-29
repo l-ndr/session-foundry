@@ -73,6 +73,16 @@ test('each subcommand is one database call, from this machine', async () => {
   });
   assert.match(await run(['put', 'project', 'payments'], { repo: 'payments*, billing*', team: 'acme' }), /3 sessions of its members are in it now/);
   assert.deepEqual(calls.at(-1)!.body, { team_name: 'acme', project_name: 'payments', machine: 'm1', repos: ['payments*', 'billing*'], machines: [] });
+  // One session, by the id sf ls shows or the whole one.
+  const sid = 's'.repeat(32);
+  answer = (_fn, body) => ({ session: sid, team: body.share ? 'acme' : null, project: null });
+  assert.match(await run(['put', 'session', sid], { team: 'acme' }), /is shared with acme: whoever has a role on the whole team can read all of it/);
+  assert.deepEqual(calls.at(-1), { fn: 'sf_permission_session', body: { team_name: 'acme', session: sid, machine: 'm1', share: true } });
+  assert.match(await run(['rm', 'session', sid], { team: 'acme' }), /is yours alone again/);
+  assert.equal(calls.at(-1)!.body.share, false);
+  answer = () => ({ session: sid, team: 'acme', project: 'payments' });
+  assert.match(await run(['rm', 'session', sid], { team: 'acme' }), /the team still sees it/);
+  answer = () => ({ invited: 'dan@example.test', until: '2026-12-28T00:00:00Z' });
   assert.match(await run(['invite', 'dan@example.test'], { team: 'acme' }), /join with: sf team join acme/);
 });
 
