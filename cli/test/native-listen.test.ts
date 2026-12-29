@@ -289,10 +289,12 @@ test('a look that found another run at work is made again once that one ends', {
   const p = listen(s, { SF_LOOK: '', SF_PEEK: '1', SF_LISTEN_CHECK_MS: '600000' });
   try {
     await until('the first look', () => s.calls().length === 1);
-    await new Promise((r) => setTimeout(r, 1000));
+    // It sees that a look ended within a second. A lock made before that would be the first look's, too.
+    await new Promise((r) => setTimeout(r, 2000));
     const lock = path.join(s.dir, 'work.lock');
     writeFileSync(lock, String(process.pid));
     writeFileSync(path.join(s.dir, 'outbox', 'claude-abc-1.json'), '{}');
+    await until('a look at the reply', () => s.calls().length === 2);
     await new Promise((r) => setTimeout(r, 4000));
     assert.equal(s.calls().length, 2, 'not again and again while the other works');
     rmSync(lock);
