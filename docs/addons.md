@@ -50,8 +50,8 @@ sf whatsapp rm "<chat>"     # stop; sf rm <id> removes what was saved
 Nothing is saved until you add a chat, and only you can, at a terminal. The others wrote those
 messages too, so think of them before you do.
 
-- **What is saved.** The text, who wrote it and when. A photo, voice message or document is only
-  named, with its caption. What one side wrote in a row is one message, until the other side
+- **What is saved.** The text, who wrote it and when. A photo, video or document is only
+  named, with its caption; a [voice message](#voice-messages) can be written out. What one side wrote in a row is one message, until the other side
   writes or half an hour passes.
 - **When.** A message comes in once the chat has been quiet for half an hour. The app has to be
   open now and then, to get them itself.
@@ -61,6 +61,30 @@ messages too, so think of them before you do.
 
 Add a chat on one Mac only, or you have it twice. The background program needs Full Disk
 Access ([how](how-it-works.md#macos-protected-folders)), and so does your terminal.
+
+### Voice messages
+
+In a saved chat, a voice message is a reference, and then what was said:
+
+```text
+[voice message 0:12, ref 3F9A1C2B] I'll bring the ladder on Saturday
+```
+
+The words come only once you ask for them:
+
+```sh
+brew install whisper-cpp ffmpeg
+sf whatsapp voice               # set it up, and write out those of the chats you saved
+sf whatsapp voice off           # stop, and delete the speech model
+sf whatsapp play 3F9A1C2B       # play the message itself
+```
+
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) writes them out on your Mac, in the language
+that was spoken. The recording stays where WhatsApp has it and is never uploaded; the words go where
+the chat goes, and are searched like the rest of it. The first time downloads a speech model of
+550 MB. It makes mistakes, more of them in a noisy recording, so play a message before you rely on it.
+
+One that WhatsApp hasn't downloaded to this Mac stays a reference, until it has.
 
 ## Make one
 
@@ -164,7 +188,8 @@ Both get these variables:
   again after a change. If a message can still grow, wait until it can't.
 - **A session is kept once it is complete:** the next one begins, or the program ends with 0. With
   another exit code, the last line it wrote to stderr is the problem people see.
-- **Print something every minute.** sf stops a program that is silent for longer.
+- **Print something every minute.** sf stops a program that is silent for longer. An empty line will
+  do, but don't take long: uploads wait for it.
 - **`sf rm` is final** until `sf restore`: sf leaves the session out, whatever you print. The ids are in
   `removed.json` in `SF_ADDON_DIR`. Use a new id to bring the same thing back.
 
