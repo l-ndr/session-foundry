@@ -129,6 +129,7 @@ function tool(name) {
   }
   throw new Error(`Voice messages need ${name}. Run: brew install whisper-cpp ffmpeg`);
 }
+const haveTools = () => ['ffmpeg', 'whisper-cli'].forEach(tool);
 
 const start = (name, args) =>
   new Promise((ok, no) => execFile(tool(name), args, { encoding: 'utf8', maxBuffer: 2 ** 26, timeout: 15 * 60_000 }, (err, out) => (err ? no(err) : ok(out))));
@@ -155,8 +156,7 @@ async function writeOut(rows, { until = Infinity, on = () => {} } = {}) {
   const said = readJson(SAID, {});
   const todo = rows.filter((m) => m.type === 3 && m.id && !(m.id in said) && m.file && existsSync(recording(m)));
   if (!todo.length) return;
-  tool('ffmpeg');
-  tool('whisper-cli');
+  haveTools();
   for (const [i, m] of todo.entries()) {
     if (Date.now() > until) return;
     on(i + 1, todo.length);
@@ -168,8 +168,9 @@ async function writeOut(rows, { until = Infinity, on = () => {} } = {}) {
         return start('whisper-cli', ['-m', MODEL_FILE, '-f', wav, '-l', 'auto', '-nt', '-np', '-sns']);
       });
     } catch (err) {
-      // A recording that can't be opened stays without words. whisper.cpp failing would fail for all of them.
-      if (heard && !err.killed) throw new Error(`Could not write out voice messages: whisper-cli ended with ${err.code}. Run sf whatsapp voice to see if it works now`);
+      // A recording that ffmpeg refuses, or that takes too long, stays without words. Anything else would go wrong for all of them.
+      const itsOwn = err.killed || (!heard && typeof err.code === 'number');
+      if (!itsOwn) throw new Error(`Could not write out voice messages: ${heard ? 'whisper-cli' : 'ffmpeg'} ended with ${err.code ?? err.signal}. Run sf whatsapp voice to see if it works now`);
     }
     writeJson(SAID, { ...readJson(SAID, {}), [m.id]: words.replace(/\s+/g, ' ').trim() });
   }
@@ -327,8 +328,7 @@ async function writeOutHere(chats) {
 
 async function voiceOn() {
   try {
-    tool('ffmpeg');
-    tool('whisper-cli');
+    haveTools();
   } catch (err) {
     die(`${err.message}\nThen run sf whatsapp voice again.`);
   }

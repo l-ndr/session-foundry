@@ -29,8 +29,8 @@ What an add-on brought:
 - **is only read.** `sf send` and `sf attach` refuse it. `sf fork <id>` starts an agent with all of it
   to read, marked as information and not instructions, and asks before it goes to that agent's provider;
 - **uploads as a session does**, with secrets removed and the rest stored readable;
-- **is never a team's**, even on a machine that belongs to one, and can't be shared with one. The project must be set up for
-  that: run `sf-setup` once if sf asks for it;
+- **is never a team's**, even on a machine that belongs to one, and can't be shared with one. The
+  project must be set up for that: run `sf-setup` once if sf asks for it;
 - **isn't shown by `sf local`** yet.
 
 ## WhatsApp
@@ -51,8 +51,8 @@ Nothing is saved until you add a chat, and only you can, at a terminal. The othe
 messages too, so think of them before you do.
 
 - **What is saved.** The text, who wrote it and when. A photo, video or document is only
-  named, with its caption; a [voice message](#voice-messages) can be written out. What one side wrote in a row is one message, until the other side
-  writes or half an hour passes.
+  named, with its caption; a [voice message](#voice-messages) can be written out. What one side
+  wrote in a row is one message, until the other side writes or half an hour passes.
 - **When.** A message comes in once the chat has been quiet for half an hour. The app has to be
   open now and then, to get them itself.
 - **What stays.** An edit or a deletion in WhatsApp is followed. But when the app no longer has the

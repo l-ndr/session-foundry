@@ -188,7 +188,8 @@ export function readingPrompt(session: SfSession, title: string | undefined, max
   for (const e of [...session.events].reverse()) {
     if (e.kind !== 'message') continue;
     const text = `[${e.ts?.slice(0, 16).replace('T', ' ') ?? ''}, ${e.role === 'user' ? 'me' : 'not me'}]\n${e.text}\n`;
-    if (cut = size + text.length > maxChars) {
+    cut = size + text.length > maxChars;
+    if (cut) {
       if (!kept.length) kept.push(truncateMiddle(text, maxChars));
       break;
     }

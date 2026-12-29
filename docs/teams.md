@@ -37,6 +37,7 @@ owner can, and it takes no role. Everyone with a role on the whole team sees
 it, which is every member unless the base role is `none`, with what is said in it later too.
 What they may do with it is what their role allows, as in a project. A session is
 in one team at a time, and one whose folder or machine is a team's stays there.
+What an [add-on](addons.md) brought, such as a chat, can't be shared.
 Leaving the team ends it. `sf team` lists the sessions you shared this way.
 
 Owners and Admins choose the folders, for everyone and at any time, and nobody is

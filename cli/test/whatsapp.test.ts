@@ -188,7 +188,7 @@ test('every message goes up under its turn, redacted, and only to a project that
 // Stand-ins for ffmpeg and whisper.cpp: scripts, which Windows can't start; the add-on is for a Mac.
 test('a voice message is a reference, then what was said, once the person wants that', { skip: skip || (process.platform === 'win32' && 'scripts only') }, () => {
   const bin = path.join(tmp, 'bin');
-  const tools = { ffmpeg: 'for wav; do :; done; case "$*" in *broken*) exit 1;; esac; cp "$5" "$wav"', 'whisper-cli': 'test -s "$2" || exit 3; echo x >> "$COUNT"; echo " see you at"; echo " the $(cat "$4")"' };
+  const tools = { ffmpeg: 'test -z "$ABORT" || kill -ABRT $$; for wav; do :; done; case "$*" in *broken*) exit 1;; esac; cp "$5" "$wav"', 'whisper-cli': 'test -s "$2" || exit 3; echo x >> "$COUNT"; echo " see you at"; echo " the $(cat "$4")"' };
   mkdirSync(bin);
   for (const [name, does] of Object.entries(tools)) writeFileSync(path.join(bin, name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
   const count = path.join(tmp, 'count');
@@ -212,7 +212,10 @@ test('a voice message is a reference, then what was said, once the person wants 
   assert.match(run()!, /whisper-cli ended with 3/);
   assert.deepEqual(last(), named, 'the chat comes in all the same');
   writeFileSync(model, 'model');
-  assert.equal(run(), null);
+  process.env.ABORT = '1';
+  assert.match(run()!, /ffmpeg ended with SIGABRT/);
+  delete process.env.ABORT;
+  assert.equal(run(), null, 'a broken program costs no message its words');
   assert.deepEqual(last(), ['Ana: [voice message 1:02, ref 00ABCDEF] see you at the zoo', named[1]]);
   const file = readFileSync(path.join(home, 'sessions', `${ids.ana}.jsonl`), 'utf8');
   assert.equal(run(), null);
