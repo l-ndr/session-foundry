@@ -51,6 +51,11 @@ npm run docs                # the documentation site, in dist/site/; fails on a 
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
   and then skips counts as passed); `release.yml` publishes to npm from a version
   tag (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
+- **Tests run on Blacksmith, what is published is built on GitHub.** `ci.yml` (Linux, Windows) and `e2e.yml` use
+  Blacksmith's runners, free up to 3,000 Linux minutes a month, then $0.004 each; a macOS minute there counts as 20,
+  so macOS stays on GitHub. Keep `native.yml`, `release.yml` and `docs.yml` on GitHub's runners: npm's trusted
+  publishing takes no others, and people download what they build. The Blacksmith app must be installed on the
+  repository, or those jobs wait in the queue.
 - **CI costs money while the repository is private** (macOS minutes are billed 10x, Windows 2x,
   and each job is rounded up to a minute), so a pull request there gets one Linux job, and a merge
   tests nothing again. The `full-ci` label adds everything: Linux, macOS and Windows, the

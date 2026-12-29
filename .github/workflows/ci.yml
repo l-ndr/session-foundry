@@ -4,7 +4,10 @@
 # A private repository pays for its minutes, each job rounded up to one, and macOS 10x and
 # Windows 2x. So there a pull request is one Linux job, unless it has the full-ci label, and
 # a merge runs only to refill the caches that pull requests read. A public repository
-# pays nothing and gets every system, with "CI passed" as the one check to require.
+# pays GitHub nothing and gets every system, with "CI passed" as the one check to require.
+#
+# Linux and Windows run on Blacksmith, whose free minutes (3,000 a month) are counted in Linux ones:
+# Windows takes 2 for each and macOS 20, so macOS stays on GitHub. The names stay GitHub's.
 name: CI
 on:
   # Never labeled: a run for a label would skip its jobs, and GitHub counts a skipped
@@ -40,7 +43,9 @@ jobs:
           && '[{"os":"ubuntu-latest","node":22,"web":true},{"os":"ubuntu-latest","node":26},{"os":"macos-latest","node":22},{"os":"windows-latest","node":22}]'
           || '[{"os":"ubuntu-latest","node":22,"web":true}]') }}
     name: ${{ matrix.os }}, Node ${{ matrix.node }}
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'ubuntu-latest' && 'blacksmith-2vcpu-ubuntu-2604'
+      || matrix.os == 'windows-latest' && 'blacksmith-2vcpu-windows-2025' || matrix.os }}
     timeout-minutes: 20
     defaults:
       run:
