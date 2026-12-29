@@ -63,7 +63,7 @@ and publishes. A pull request that touches an add-on rehearses that, and publish
 One that needs more than the [standard](addons.md#the-standard) has waits for an sf release that brings it.
 
 The first version of a new add-on goes up by hand, since npm trusts a workflow only for a package
-that exists. On main, with npm 11.15 or newer:
+that exists. On main (`npm trust` needs npm 11.15, newer than some Node versions bring, so npx gets it):
 
 ```sh
 cd addons/<name>
