@@ -49,7 +49,7 @@ npm run docs                # the documentation site, in dist/site/; fails on a 
   `native.yml` builds the native program for each system and publishes it from main;
   `e2e.yml` runs the e2e test, weekly too; `full-ci.yml` starts those three when a pull request
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
-  and then skips counts as passed); `release.yml` publishes to npm from a version
+  and then skips counts as passed); `release.yml` stages a version on npm, for a maintainer to approve there, from a version
   tag, and `addon.yml` an add-on from its own (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
 - **A pull request here runs everything**: Linux, macOS and Windows, the native builds and the e2e
   test, at no cost, because the repository is public. A private copy pays for its minutes, so there a
