@@ -206,11 +206,13 @@ a screen it was already reading, until that attach ends.
 
 ## One-time codes
 
-Whatever gets in does so with a code from something that is in already. `sf trust`
-lists all of it: machines, browsers, apps and tokens. Only a person at a terminal
-can add to that list or take from it: run by an agent, those commands stop and
-name the one for you to run. That keeps an honest agent from letting anything in.
-It doesn't stop a program that runs as you and imitates a terminal.
+Whatever gets in does so with a code from something that is in already. The one other way,
+in a project of your own, is a code emailed to you, and then your recovery code. `sf trust`
+lists everything that has access: machines, browsers, apps, tokens and the recovery code.
+Its commands add to that list or take from it only for a person at a terminal: run by an
+agent, they stop and name the one for you to run. That keeps an honest agent from letting anything in.
+It doesn't stop a program that runs as you and imitates a terminal. Signed in to the web app, you
+can also make a code for a machine, make tokens, and remove browsers, apps and tokens.
 
 The code from `sf trust machine` signs a machine in as yours. Whoever types it
 first, within 10 minutes, gets that access. Type it yourself, and don't paste it
@@ -238,7 +240,7 @@ don't know appears, run `sf trust rm`.
   use it. But the app's server and `sf-api` have the token while the app is asking, so you trust the maker of the app, and whoever
   runs the website and the Supabase project you connected it to, with what the app may do. Anyone who gets the token can do it too.
   And whatever the chat reads could mislead it into starting something: keep the app asking you before it acts. Without a code, a connected app only
-  reads. Disconnect it in Settings and both its reading and its acting end at once; revoking the machine ends the acting.
+  reads. Disconnect it in Settings and both its reading and its acting end at once; removing the machine ends the acting.
 - **A token** is shown once. `sf trust rm <token>` stops it at once, and removing a
   machine stops every one, with every other sign-in. Make it narrower
   with `--project` and `--action`.

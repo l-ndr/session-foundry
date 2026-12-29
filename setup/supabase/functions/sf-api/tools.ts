@@ -149,7 +149,7 @@ export const TOOLS: Record<string, Tool> = {
   },
   trust: {
     description:
-      "Everything that has access to the user's sessions: machines (full), browsers and apps they let in (control: they act on sessions) and tokens (read), who let each in and when it was last used. Only the user lets something in or removes it, in their own terminal: sf trust --help has the commands to give them.",
+      "Everything that has access to the user's sessions: machines (full), browsers and apps they let in (control: they act on sessions), tokens (read) and the recovery code, with who let each in and when it was last used. Only the user lets something in or removes it, in their own terminal: sf trust --help has the commands to give them.",
     input: {},
     readOnly: true,
   },

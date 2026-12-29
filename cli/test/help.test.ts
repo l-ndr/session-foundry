@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { COMMAND_FLAGS, VERSION } from '../src/help.js';
+import { COMMAND_FLAGS, flagsFor, VERSION } from '../src/help.js';
 
 // The help text is what people and agents read first, so every command must
 // have its own entry and that entry must name every flag the command takes.
@@ -49,6 +49,12 @@ test('every command has its own help, naming each flag it takes', () => {
       assert.ok(named, `sf ${cmd} --help doesn't explain ${names.join(' / ')}`);
     }
   }
+});
+
+test('sf team put takes the flags of what it puts, not those of all of sf team', () => {
+  const kinds = [...sf('team', '--help').matchAll(/^ +sf team put (\w+)/gm)].map((m) => m[1]);
+  assert.ok(kinds.length >= 7, kinds.join(', '));
+  for (const kind of kinds) assert.equal(flagsFor(['team', 'put', kind])?.name, `sf team put ${kind}`);
 });
 
 test('output nobody reads any more ends sf quietly', { skip: process.platform === 'win32' }, async () => {

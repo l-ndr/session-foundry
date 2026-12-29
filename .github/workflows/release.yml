@@ -91,7 +91,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: package, path: out }
       # No token: npm trusts this workflow and environment for a package that exists
-      # (docs/releasing.md, The first time), and adds the provenance itself.
+      # (docs/releasing.md, Settings on npm), and adds the provenance itself.
       - name: Publish
         run: |
           case "$GITHUB_REF_NAME" in *-*) tag=next ;; *) tag=latest ;; esac

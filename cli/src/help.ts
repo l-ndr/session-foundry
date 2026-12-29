@@ -244,7 +244,7 @@ Who has access (only a person at a terminal changes it; type a code yourself, an
   sf trust token <name> [--project <project,...>] [--action <sf:Action,...>]
                               make a token for a script, or for an agent on a machine without sf; it is
                               shown once. It can read your sessions and save chats, but can't act on a
-                              session. --project (team projects) and --action limit it (docs/agents.md).
+                              session. --project (team projects) and --action limit it (docs/teams.md).
                               One unused for 90 days stops working
   sf trust recovery           make a new recovery code, which lets a new machine in when you have none at
                               hand. The old one stops working
@@ -333,6 +333,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
     'put group': ['parent', 'member', 'team', 'json'],
     'put role': ['team', 'json'],
     'put project': ['repo', 'machine', 'team', 'json'],
+    'put session': ['team', 'json'],
     'put policy': ['team', 'json'],
     'put machine': ['commands', 'start', 'team', 'json'],
     join: ['team', 'json'],

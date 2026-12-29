@@ -61,7 +61,8 @@ The first start takes a minute, while it builds the app. Then it shows a link th
 opens the app with you signed in. There is nothing to fill in: both the project and the
 sign-in come from `sf`. Next time, http://127.0.0.1:3000 is enough. Ctrl-C stops it.
 
-The link works once, within the hour. For a new one, start the app again, or run
+The link works once, for 10 minutes, or an hour if Supabase didn't let `sf-setup` shorten it.
+For a new one, start the app again, or run
 `sf login --web http://127.0.0.1:3000`. You can also sign in with a code by email.
 
 To add another computer to your project, open **Machines**, **Add a machine**, and press **Get a code**.

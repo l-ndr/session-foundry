@@ -1,14 +1,15 @@
-import { loadProject } from './sync/supabase.js';
+import type { ProjectConfig } from './sync/supabase.js';
+
+/** What a person runs to join this project, on any machine. */
+export const loginCommand = (cfg: Pick<ProjectConfig, 'site' | 'url'>) => `sf login ${cfg.site ?? cfg.url.replace(/^https:\/\//, '')}`;
 
 /**
  * How another machine joins: two commands to run there, or one line for the coding agent on it,
  * which finds the rest in the sf-setup skill that comes with sf. The address is not secret; the
  * code is, and the person types it over there.
  */
-export function inviteText(): string {
-  const cfg = loadProject();
-  if (!cfg?.machineId) throw new Error('This machine is not signed in. Run sf login here first.');
-  const login = `sf login ${cfg.site ?? cfg.url.replace(/^https:\/\//, '')}`;
+export function inviteText(cfg: Pick<ProjectConfig, 'site' | 'url'>): string {
+  const login = loginCommand(cfg);
   return `On the new machine, in a terminal (it needs Node 22 or newer):
 
   npm install -g session-foundry

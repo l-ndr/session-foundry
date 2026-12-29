@@ -16,6 +16,7 @@ for (const v of ['SF_CHAT', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CLAUDE
 const { browserPairingSecrets, deriveKeys, newPairingCode, normalizePairingCode, openFromPairing, pairingSecrets, sealForPairing } = await import('../src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../src/util.js');
 const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, projectAt, startSync } = await import('../src/sync/signin.js');
+const { connect } = await import('../src/sync/connect.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { remoteOn } = await import('../src/remote/switch.js');
@@ -100,7 +101,7 @@ test('a code from one machine signs another in, with the content key, once', asy
   const machines = [{ id: 'm-old', name: 'old', device_key: pub, device_key_tag: keyTag(deriveKeys(key), 'm-old', pub) }];
   const fake = fakePairing(machines);
 
-  const { code, expiresAt } = await createPairing(fake.fetchImpl);
+  const { code, expiresAt } = await createPairing(connect(fake.fetchImpl)!);
   assert.ok(Date.parse(expiresAt) > Date.now());
   const [row] = [...fake.rows.values()];
   assert.equal(row.p_id, pairingSecrets(code).id);
@@ -165,10 +166,10 @@ test('sf login --web signs in the web app on this computer, and leaves no code o
   const fake = fakePairing([]);
   let up = '';
   const seen = (async (u: any, i: any) => ((up += i?.body ?? ''), fake.fetchImpl(u, i))) as typeof fetch;
-  assert.equal(await webLink('http://localhost:3001', seen), 'http://localhost:3001/auth/callback?token_hash=th-1&type=magiclink');
+  assert.equal(await webLink(connect(seen)!, 'http://localhost:3001'), 'http://localhost:3001/auth/callback?token_hash=th-1&type=magiclink');
   assert.equal(fake.rows.size, 0);
   assert.ok(up && !up.includes(key.toString('base64')));
-  for (const elsewhere of ['https://example.com', 'http://localhost.example.com:3000', 'http://localhost@example.com', 'x']) await assert.rejects(webLink(elsewhere, seen), /on this computer/);
+  for (const elsewhere of ['https://example.com', 'http://localhost.example.com:3000', 'http://localhost@example.com', 'x']) await assert.rejects(webLink(connect(seen)!, elsewhere), /on this computer/);
 });
 
 test('a machine keeps its id only for the same person in the same project', () => {
@@ -246,7 +247,7 @@ test('a project an older sf set up says so, with the fix, for functions and tabl
   }
   // Making a code says so too: its function there takes fewer arguments than this sf names.
   const fewer = (async () => new Response(JSON.stringify(missing.rpc), { status: 404 })) as typeof fetch;
-  await assert.rejects(createPairing(fewer), /older than this sf .*: run sf-setup\.$/);
+  await assert.rejects(createPairing(connect(fewer)!), /older than this sf .*: run sf-setup\.$/);
 });
 
 test('an interrupted login leaves the current project signed in, even after refreshing', async () => {

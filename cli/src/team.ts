@@ -14,6 +14,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { countOf, printJson, type Flags } from './cli/common.js';
+import { loginCommand } from './invite.js';
 import type { Connection } from './sync/connect.js';
 import { SupabaseError } from './sync/supabase.js';
 import { loadPolicy, savePolicy, teamConsent, teamLets } from './remote/policy.js';
@@ -83,7 +84,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       const out = await call('sf_permission_member', { team_name: t, who: email, machine });
       return done(
         out,
-        `Invited ${out.invited} to ${t} until ${String(out.until).slice(0, 10)}. They can now make an account on this Supabase project (sf login with its URL and key), ` +
+        `Invited ${out.invited} to ${t} until ${String(out.until).slice(0, 10)}. They can now make an account on this Supabase project (${loginCommand(conn.cfg)}), ` +
           `and join with: sf team join ${t}`,
       );
     }
@@ -272,10 +273,9 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
    * an earlier yes the same two ways.
    */
   async function agree(out: any): Promise<{ state: 'done' } | { state: 'sent'; message: string; expect: { pickupSeconds: number | null; text: string } } | { state: 'not sent'; next: string }> {
-    if (!out.machine_id) die('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine, then this command again.');
     const wanted = Boolean(out.commands || out.start);
     const team = wanted ? teamConsent({ id: out.team_id, name: out.team, offer: out.offer, commands: out.commands, start: out.start }) : undefined;
-    if (wanted && !team) die('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine, then this command again.');
+    if (!out.machine_id || (wanted && !team)) die('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine, then this command again.');
     if (out.machine_id === machine) {
       savePolicy({ team });
       return { state: 'done' };

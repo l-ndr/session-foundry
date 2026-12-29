@@ -31,4 +31,4 @@ here too (the security rules above all), except where this file differs.
   accounts. Keep it true for a new page (`lib/demo.ts`).
 - Before a pull request: `npm test` and `npm run build`, which checks the types too.
 - New SQL goes at the end of `setup/supabase/schema.sql`, and raises `SETUP_VERSION`
-  there and `NEEDS_SETUP` here (`lib/setup.ts`).
+  (`setup/src/provision.ts`) and `NEEDS_SETUP` here (`lib/setup.ts`).

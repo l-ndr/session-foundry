@@ -163,16 +163,14 @@ test('a project is behind when its setup is older than this sf needs, or was nev
 
 test('the text for another machine has what it needs and nothing secret', () => {
   setSecret('refresh-token', 'fake-refresh');
-  const text = inviteText();
+  const joined = loadProject()!;
+  const text = inviteText(joined);
   assert.match(text, /^  sf login abc\.supabase\.co$/m, 'no --email: that skips the code');
   assert.match(text, /sf-setup\/SKILL\.md/);
   assert.ok(!text.includes('fake-refresh') && !text.includes('sb_publishable_fake'));
   assert.ok(!/https?:\/\/[^/\s]*@/.test(text), 'no login in the repo address');
   // Joined through a website, the other machine does too: nothing of the project is in the command.
-  const joined = loadProject()!;
-  saveProject({ ...joined, site: 'example.com' });
-  const short = inviteText();
-  saveProject(joined);
+  const short = inviteText({ ...joined, site: 'example.com' });
   assert.match(short, /^  sf login example\.com$/m);
   assert.doesNotMatch(short, /anon-key|supabase\.co|email/);
   assert.match(text, /^  npm install -g session-foundry$/m);

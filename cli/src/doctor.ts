@@ -7,7 +7,7 @@ import { AGENTS } from './model.js';
 import { dim, green, yellow } from './render.js';
 import { makeStateDir, oldNode, sfStateDir } from './util.js';
 import { NEEDS_NATIVE, nativeCheck, serviceNode, serviceThrottle } from './sync/daemon.js';
-import { syncStatus } from './sync/status.js';
+import { cloudStatus, syncStatus } from './sync/status.js';
 import { program } from './program.js';
 import { addonStates } from './addons.js';
 
@@ -86,7 +86,8 @@ export async function runChecks(): Promise<Check[]> {
     }
   }
   if (!accounts.length) checks.push({ ok: false, label: 'Claude Code and Codex: neither is signed in', fix: 'Run: claude   (or: codex login)', who: 'user' });
-  checks.push(...syncStatus());
+  const cloud = await cloudStatus();
+  checks.push(...syncStatus(!cloud), ...(cloud ?? []));
   for (const a of addonStates()) {
     checks.push(a.problem ? { ok: false, label: `Add-on ${a.name}: ${a.problem}`, fix: `Then run: sf ${a.name}`, who: 'user' } : { ok: true, label: `Add-on ${a.name}: ${a.sessions} ${a.sessions === 1 ? 'session' : 'sessions'}` });
   }

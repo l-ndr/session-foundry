@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { makeStateDir, sfStateDir, writeJson } from '../util.js';
@@ -276,6 +277,22 @@ export class Supabase {
     const s: AuthSession = await this.call('POST', '/auth/v1/verify', { auth: false, body: { token_hash: tokenHash, type } });
     this.setSession(s, 'login');
     return s.user;
+  }
+
+  /**
+   * Files a one-time code, by the values made from it, and says until when it is good: 10 minutes. For a browser or
+   * an app, `browser` is its new id and `browserSig` this machine's word for it.
+   */
+  pairCreate(p: { id: string; auth: string; wrappedKey: string; machine: string; browser?: string; browserSig?: string }): Promise<string> {
+    // Every argument by name, so a project whose function takes fewer says that it is older (isBehind).
+    return this.rpc<string>('sf_pair_create', {
+      p_id: p.id,
+      p_auth_hash: createHash('sha256').update(p.auth).digest('hex'),
+      p_wrapped_key: p.wrappedKey,
+      p_machine: p.machine,
+      p_browser: p.browser ?? null,
+      p_browser_sig: p.browserSig ?? null,
+    });
   }
 
   /**
