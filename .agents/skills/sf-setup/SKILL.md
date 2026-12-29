@@ -32,8 +32,7 @@ Ground rules:
   variables. `sf-setup`, `sf login` and `sf trust machine` need a real terminal and
   stop without one. Give the user the exact command, say what it will
   ask, and wait for them to say it's done.
-- The project URL and the publishable (anon) key are not secret. Never fetch or
-  use a secret or `service_role` key; `sf` refuses them.
+- Never fetch or use a secret or `service_role` key; `sf` refuses them.
 - Ask your questions together, at the start (step 1), so the user isn't called
   back for each. Stop again only for their own steps.
 - If a command fails, show the error and fix the cause. Don't work around a
@@ -241,8 +240,8 @@ If `daemon.log` in sf's state folder says it can't read a folder to redact its `
 (usually `sf-check`, at the path `sf doctor` prints) in under System Settings > Privacy &
 Security > Files and Folders or Full Disk Access. That is the user's click;
 tell them the exact path. It can be needed again after an update. If
-`sf doctor --json` shows `stuck` (a process id), a run hangs: stop it
-with `kill <pid>`, then check the log.
+the fix `sf doctor` gives for background sync is `kill <pid>`, a run hangs: do
+that, then check the log.
 
 If an sf command says the Supabase project is older than this sf, the user runs
 `sf-setup` (see "Updating sf on a machine" below).
@@ -280,9 +279,9 @@ returns at once; each machine updates when it picks the command up.
 so rather than stash or switch for the user. In a repo you are changing, use
 the steps by hand instead (`git pull && npm install && npm run build`,
 `npm run native`, `sf sync on`, and `sf remote on` if it was on).
-`npm test` checks the build if you changed anything. If `sf doctor
---json` shows `nativeCheck: false` after `npm run native`, the native program
-doesn't match this sf, so nothing uploads; say so rather than work around it.
+`npm test` checks the build if you changed anything. If `sf doctor`
+still says the native program is missing or out of date after `npm run native`,
+nothing uploads; say so rather than work around it.
 
 Some updates need a newer Supabase project too. `sf upgrade` and `sf doctor` say
 so. Then **the user runs** `sf-setup` in their own terminal, once, on any machine

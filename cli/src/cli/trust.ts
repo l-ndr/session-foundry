@@ -106,8 +106,8 @@ export async function trustCommand(rest: string[], v: Flags) {
   const conn = requireConnection();
   switch (sub) {
     case 'machine': {
-      process.stdout.write(`${(await import('../invite.js')).inviteText()}\n`);
-      return code('The code', await (await import('../sync/signin.js')).createPairing(), 'Type it yourself when sf login asks.', 'The new machine then has full access, as this one has.');
+      process.stdout.write(`${(await import('../invite.js')).inviteText(conn.cfg)}\n`);
+      return code('The code', await (await import('../sync/signin.js')).createPairing(conn), 'Type it yourself when sf login asks.', 'The new machine then has full access, as this one has.');
     }
     case 'browser':
       return code('Code for the browser', await (await import('../remote/browser.js')).createBrowserPairing(conn), "Type it yourself on the web app's page that asks for it.",

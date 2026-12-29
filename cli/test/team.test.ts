@@ -44,7 +44,7 @@ const impl = (async (input: any, init: any) => {
   if (out instanceof Response) return out;
   return new Response(JSON.stringify(out));
 }) as typeof fetch;
-const conn = { sb: new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, impl), cfg: { machineId: 'm1' } } as any;
+const conn = { sb: new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, impl), cfg: { machineId: 'm1', url: 'https://abc.supabase.co' } } as any;
 
 class Died extends Error {}
 const die = (msg: string): never => {
@@ -83,7 +83,7 @@ test('each subcommand is one database call, from this machine', async () => {
   answer = () => ({ session: sid, team: 'acme', project: 'payments' });
   assert.match(await run(['rm', 'session', sid], { team: 'acme' }), /the team still sees it/);
   answer = () => ({ invited: 'dan@example.test', until: '2026-12-28T00:00:00Z' });
-  assert.match(await run(['invite', 'dan@example.test'], { team: 'acme' }), /join with: sf team join acme/);
+  assert.match(await run(['invite', 'dan@example.test'], { team: 'acme' }), /\(sf login abc\.supabase\.co\), and join with: sf team join acme/);
 });
 
 test('sf team check takes the ids sf ls shows, and never expands an ambiguous one', async () => {

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Connection } from '../sync/connect.js';
 import { browserPairingSecrets, newPairingCode, open, seal, sign, type Keys } from '../sync/crypto.js';
 import type { Supabase } from '../sync/supabase.js';
@@ -116,13 +116,13 @@ export async function createBrowserPairing(conn: Pick<Connection, 'sb' | 'keys' 
   const browser = randomUUID();
   const code = newPairingCode();
   const { id, auth, wrap } = browserPairingSecrets(code, app);
-  const expiresAt = await conn.sb.rpc<string>('sf_pair_create', {
-    p_id: id,
-    p_auth_hash: createHash('sha256').update(auth).digest('hex'),
-    p_wrapped_key: seal(wrap, browserKey(conn.keys, browser, app), `sf-browser-key:${browser}`).toString('base64'),
-    p_machine: conn.cfg.machineId,
-    p_browser: browser,
-    p_browser_sig: signWith(dk, letInSigned(conn.cfg.machineId, browser, app)),
+  const expiresAt = await conn.sb.pairCreate({
+    id,
+    auth,
+    wrappedKey: seal(wrap, browserKey(conn.keys, browser, app), `sf-browser-key:${browser}`).toString('base64'),
+    machine: conn.cfg.machineId,
+    browser,
+    browserSig: signWith(dk, letInSigned(conn.cfg.machineId, browser, app)),
   });
   return { code, expiresAt };
 }

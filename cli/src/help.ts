@@ -321,6 +321,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
     'put group': ['parent', 'member', 'team', 'json'],
     'put role': ['team', 'json'],
     'put project': ['repo', 'machine', 'team', 'json'],
+    'put session': ['team', 'json'],
     'put policy': ['team', 'json'],
     'put machine': ['commands', 'start', 'team', 'json'],
     join: ['team', 'json'],

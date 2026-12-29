@@ -17,10 +17,11 @@
 // Every call carries the caller's own access token, and every read goes
 // through Supabase's REST and Storage APIs with it, so row-level security
 // decides what each caller sees, exactly as for sf itself. The operations
-// only read, but for save and what the web app does with skills. Other writes stay with the machines (the uploader,
-// and remote commands signed by a machine's key, which a token alone can't
-// make): those commands are tools of sf mcp (cli/src/mcp.ts, tools.ts), and here they are
-// refused with where to run them, but for an app that a machine let in.
+// only read, but for save and what the web app does with skills. Other writes
+// stay with the machines (the uploader, and remote commands signed by a
+// machine's key, which a token alone can't make): those commands are tools of
+// sf mcp (cli/src/mcp.ts, tools.ts), and here they are refused with where to
+// run them, but for an app that a machine let in.
 //
 // Such an app (sf trust app, then the page that connects it) has a key
 // of its own, which its machine takes commands with (cli/src/remote/browser.ts). It is
@@ -65,7 +66,8 @@ import { brotliDecompressSync } from 'node:zlib';
 import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from './tools.ts';
 
 type Json = Record<string, any>;
-type Field = { type: 'string' | 'integer' | 'boolean' | 'array'; description: string; /** The longest a text may be, where MAX_INPUT is too short. */ max?: number; enum?: string[]; default?: unknown; items?: Json };
+/** `max`: the longest a text may be, where MAX_INPUT is too short. */
+type Field = { type: 'string' | 'integer' | 'array'; description: string; enum?: string[]; default?: unknown; items?: Json; max?: number };
 interface Op {
   description: string;
   input: Record<string, Field>;
@@ -816,10 +818,6 @@ function args(op: Op, given: Json): Json {
       // A number, or its digits as an address gives them, within what Postgres calls an integer.
       v = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d{1,10}$/.test(v) ? Number(v) : NaN;
       if (!Number.isInteger(v) || Math.abs(v) > MAX_INTEGER) throw new Refused(`${k} must be a whole number, ${MAX_INTEGER} at most.`);
-    } else if (f.type === 'boolean') {
-      // Or the word, as an address gives it.
-      if (typeof v !== 'boolean' && v !== 'true' && v !== 'false') throw new Refused(`${k} must be true or false.`);
-      v = v === true || v === 'true';
     } else if (f.type === 'array') {
       if (!Array.isArray(v)) throw new Refused(`${k} must be a list.`);
     } else if (typeof v !== 'string') throw new Refused(`${k} must be text.`);
