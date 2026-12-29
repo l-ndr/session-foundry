@@ -152,8 +152,8 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
     prev.get("size").and_then(Value::as_u64) != Some(st.len()) || prev.get("mtimeMs").and_then(Value::as_f64) != Some(mtime_ms(&st))
 }
 
-/// NEEDS_SETUP_CHATS in cli/src/sync/supabase.ts.
-const SETUP_FOR_CHATS: u64 = 21;
+/// NEEDS_SETUP_ADDONS in cli/src/sync/supabase.ts.
+const SETUP_FOR_ADDONS: u64 = 21;
 
 pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.
@@ -196,14 +196,14 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
         return Ok(result);
     }
     clear_interrupted(sb, &mut state)?;
-    // An older project would show a chat to the team this machine is in.
-    if todo.iter().any(|(e, _)| e.agent == Some(Agent::Whatsapp)) && sb.setup_version()? < SETUP_FOR_CHATS {
+    // An older project would show an add-on's sessions to the team this machine is in.
+    let read = |e: &SessionInfo| matches!(e.agent, Some(Agent::Addon(_)));
+    if todo.iter().any(|(e, _)| read(e)) && sb.setup_version()? < SETUP_FOR_ADDONS {
         todo.retain(|(e, _)| {
-            let chat = e.agent == Some(Agent::Whatsapp);
-            if chat {
-                result.fail(e.id_label(), &e.path, "this Supabase project is too old for WhatsApp chats. Run sf-setup, once on any machine.".into());
+            if read(e) {
+                result.fail(e.id_label(), &e.path, "this Supabase project is too old for add-ons. Run sf-setup, once on any machine.".into());
             }
-            !chat
+            !read(e)
         });
     }
     let mut redactors = Redactors::default();
@@ -784,7 +784,7 @@ fn read_session(
                         let j = red.json(j);
                         if end > prev_bytes && active.as_ref().is_none_or(|a| a.contains(&end)) {
                             let said = agent.said(&j);
-                            if agent == Agent::Whatsapp {
+                            if matches!(agent, Agent::Addon(_)) {
                                 turn = j["turn"].as_u64().unwrap_or(turn);
                             } else if said.as_ref().is_some_and(|s| s.role == "user") {
                                 turn += 1;

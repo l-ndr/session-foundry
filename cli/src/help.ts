@@ -39,7 +39,7 @@ Set up:
   sf machines             your machines; add, rename or revoke one
   sf upgrade              update sf, here or everywhere (--all)
   sf doctor               what is set up here, whether it works, and what is left
-  sf whatsapp             WhatsApp chats to read and search beside your sessions (macOS)
+  sf addons               programs that bring sf more than coding agents' sessions, such as chats
   sf teach                let Claude Code and Codex here run sf for you
   sf sync                 what goes to Supabase, and upload now
   sf daemon               the background sync
@@ -203,14 +203,16 @@ This machine:
                               finish the rest (--json: "who" says whether an agent may do it or
                               it is the user's; see the sf-setup skill)
                               Checks machine registration and whether Storage is private.
-  sf whatsapp [--json]        WhatsApp's chats on this Mac, from its own app, and which of them sf saves as
-                              sessions: none until you add one. sf only reads WhatsApp. A saved chat is
-                              found by ls, search and show, uploads like a session (never to a team),
-                              and an agent can work from it with sf fork
-  sf whatsapp add <chat>      save this one, by its name: everything the app has of it, then what is
-                              new about every half hour. It asks first, and is for a person at a
-                              terminal, not for an agent
-  sf whatsapp rm <chat>       bring it up to date no more. What was saved stays: sf rm <id> removes it
+  sf addons [--json]          the add-ons here, how many sessions each brought, and what is wrong with one.
+                              An add-on is a program that brings sf more than coding agents' sessions,
+                              such as your WhatsApp chats. They are found by ls, search and show, and
+                              upload like the others (never to a team); they are only read, and an agent
+                              can work from one with sf fork
+  sf addons add <folder or package>
+                              add one: its folder, or a package you installed with npm install -g. It
+                              then has a command of its own, sf <name>, and sf runs it about every half
+                              hour. It asks first, and is for a person at a terminal, not for an agent
+  sf addons rm <name>         stop using it. Its sessions stay: sf rm <id> removes one
   sf teach [--remove]         let Claude Code and Codex here run sf for you: adds the sf-control
                               skill to their skills folders (--remove takes it out)
   sf remote [on | off | --json]
@@ -388,7 +390,7 @@ const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
   skills: { '': ['json', 'removed'], show: ['json'], save: ['json', 'base'], rm: ['json'], restore: ['json'] },
   tokens: { '': ['json'], create: ['json', 'project', 'action'], revoke: [] },
   machines: { '': ['json'], add: ['browser', 'app'], rename: [], revoke: ['yes'] },
-  whatsapp: { '': ['json'], add: [], rm: [] },
+  addons: { '': ['json'], add: [], rm: [] },
   remote: { '': ['json'], on: ['no-start'], off: [] },
   permission: {
     '': PERMISSION_LS,

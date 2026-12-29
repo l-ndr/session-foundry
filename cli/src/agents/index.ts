@@ -1,10 +1,10 @@
 import { appendFileSync, closeSync, constants, copyFileSync, linkSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentName, Message, SessionInfo, SfSession, Source } from '../model.js';
+import { isAgent, type AgentName, type Message, type SessionInfo, type SfSession, type Source } from '../model.js';
 import { oneLine, scanJsonl, uuidv4, uuidv7 } from '../util.js';
 import * as claude from './claude.js';
 import * as codex from './codex.js';
-import { whatsappReader } from './whatsapp.js';
+import { addonReader } from './addon.js';
 
 export interface Launch {
   command: string;
@@ -13,7 +13,7 @@ export interface Launch {
   cwd?: string;
 }
 
-/** Reading what was said: all there is to a source that is no agent. */
+/** Reading what was said: all there is to an add-on's sessions. */
 export interface Reader {
   /** Transcript files in a config folder, and the metadata of one of them. */
   files(dir: string): string[];
@@ -233,7 +233,9 @@ const codexAdapter: AgentAdapter = {
 };
 
 export const ADAPTERS: Record<AgentName, AgentAdapter> = { claude: claudeAdapter, codex: codexAdapter };
-export const READERS: Record<Source, Reader> = { ...ADAPTERS, whatsapp: whatsappReader };
+
+/** How to read a session, whatever it is from. */
+export const readerOf = (s: Source): Reader => (isAgent(s) ? ADAPTERS[s] : addonReader(s));
 
 export function adapter(name: string): AgentAdapter {
   if (!Object.hasOwn(ADAPTERS, name)) throw new Error(`Unknown agent "${name}". Known: ${Object.keys(ADAPTERS).join(', ')}`);

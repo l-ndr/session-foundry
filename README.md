@@ -91,9 +91,8 @@ and synced, unless you take one off with `sf accounts rm`. If you start one with
 such as `alias claude-me='CLAUDE_CONFIG_DIR=~/.claude-me claude'`, sf finds that folder and calls the account `me`.
 For a folder elsewhere: `sf accounts add claude me --dir <folder>`.
 
-**WhatsApp.** On a Mac with WhatsApp's own app, `sf whatsapp` lists your chats and
-`sf whatsapp add <chat>` saves one beside your sessions, to read, search and give to an
-agent. None is saved until you add it. [How it works](docs/how-it-works.md#whatsapp-chats).
+**Add-ons** bring sf more than coding agents' sessions, to search and give to an agent beside
+them. The first saves the WhatsApp chats you pick, on a Mac. [Use one, or make one](docs/addons.md).
 
 ## Sync your machines
 

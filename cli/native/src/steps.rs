@@ -51,7 +51,7 @@ impl Steps {
         match agent {
             Agent::Claude => self.claude(j, &mut found),
             Agent::Codex => self.codex(j, &mut found),
-            Agent::Whatsapp => {}
+            Agent::Addon(_) => {}
         }
         if found.is_empty() {
             return;

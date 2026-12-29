@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { addAccount, findAccount } from './accounts.js';
-import { ADAPTERS, READERS } from './agents/index.js';
+import { ADAPTERS, readerOf } from './agents/index.js';
 import { inRepo, listSessions, repoRoot } from './catalog.js';
 import { run } from './fork.js';
 import { pick } from './picker.js';
@@ -25,9 +25,9 @@ import type { RemoteClient } from './remote/client.js';
 import { isHidden, requestId } from './remote/protocol.js';
 import { nextNeed, overview, planText, saw, Shown, unseen } from './overview.js';
 import { chatId, forget, pendingSent, replies } from './remote/replies.js';
-import { VERSION, OVERVIEW, commandHelp } from './help.js';
+import { VERSION, OVERVIEW, commandHelp, flagsFor } from './help.js';
 import { byPerson, parseCli, requireConnection, printJson, die, asAgent, confirm, countOf, onlyThere } from './cli/common.js';
-import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, materialize, sessionStatus, remove, refuseRunning, picked, knownMachine } from './cli/sessions.js';
+import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, materialize, sessionStatus, remove, refuseRunning, picked, knownNames } from './cli/sessions.js';
 import { printEvent, remoteFor, dispatch, printReplies, busyStop, roomHere } from './cli/remote.js';
 import { allowTranscripts, syncSettings, skillsCommand, reportHere, accountsList, accountsLoginOn, accountsChange, upgradeOn, revokeMachine } from './cli/machine.js';
 
@@ -46,8 +46,10 @@ async function shown(client: RemoteClient, e: Entry, asked: string | undefined, 
 }
 
 async function main(argv: string[]) {
+  // An add-on's command: what comes after its name is its own to read, --help too.
+  if (argv[0] && !flagsFor(argv) && (await import('./addons.js')).runAddon(argv[0], argv.slice(1))) return;
   const { flags: v, pos } = parseCli(argv);
-  if (v.help) return void process.stdout.write(pos[0] ? commandHelp(pos[0]) : OVERVIEW);
+  if (v.help) return void process.stdout.write(pos[0] ? commandHelp(pos[0]) : OVERVIEW + (await import('./addons.js')).addonLines());
   if (v.version) return void process.stdout.write(`${VERSION}\n`);
   purgeTrash();
 
@@ -72,7 +74,7 @@ async function main(argv: string[]) {
       if (r.action === 'quit') return;
       if (r.action === 'show') {
         const { entry: e, saved } = await materialize(r.entry);
-        return void process.stdout.write(renderTranscript(e, saved ?? READERS[e.agent].read(e.path)) + '\n');
+        return void process.stdout.write(renderTranscript(e, saved ?? readerOf(e.agent).read(e.path)) + '\n');
       }
       if (r.action === 'rm') {
         refuseRunning(r.entry);
@@ -98,7 +100,7 @@ async function main(argv: string[]) {
           entries = await everySession(true);
         }
       }
-      await knownMachine(v, entries);
+      await knownNames(v, entries);
       entries = entries.filter(keep);
       const shown = entries.slice(0, limit);
       if (v.json) return printJson(shown);
@@ -112,8 +114,9 @@ async function main(argv: string[]) {
     case 'search':
       return search(rest.join(' '), v);
 
-    case 'whatsapp':
-      return (await import('./whatsapp.js')).whatsappCommand(rest[0], rest.slice(1).join(' '), v.json);
+    case 'addons':
+      if (rest.length > 2) die('usage: sf addons [add <folder or package> | rm <name>]');
+      return (await import('./addons.js')).addonsCommand(rest[0], rest[1], v.json);
 
     case 'files':
       return sessionFilesCommand(rest, v);
@@ -130,7 +133,7 @@ async function main(argv: string[]) {
         }
       }
       const { entry: e, saved } = await materialize(found);
-      const s = saved ?? READERS[e.agent].read(e.path);
+      const s = saved ?? readerOf(e.agent).read(e.path);
       if (v.json) return printJson({ ...e, session: s });
       process.stdout.write(renderTranscript(e, s, { full: v.full }) + '\n');
       return;

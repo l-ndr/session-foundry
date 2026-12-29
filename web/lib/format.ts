@@ -34,10 +34,10 @@ export function stateOf(state: string | null | undefined): { label: string; grou
   return STATES[state ?? ''] ?? { label: 'Done', group: 'done' };
 }
 
-export const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', whatsapp: 'WhatsApp' };
-/** Not an agent's: a chat between people, which sf only reads. */
-export const isChat = (s: { agent: string }) => s.agent === 'whatsapp';
-export const agentName = (a: string) => AGENTS[a] ?? a;
+export const AGENTS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };
+/** What an add-on brought, such as a chat between people: sf only reads it. */
+export const fromAddon = (s: { agent: string }) => !Object.hasOwn(AGENTS, s.agent);
+export const agentName = (a: string) => (Object.hasOwn(AGENTS, a) ? AGENTS[a] : a.charAt(0).toUpperCase() + a.slice(1));
 
 /** "just now", "4 min ago", "3 h ago", "yesterday", "12 Dec". */
 export function ago(iso: string | null | undefined, now = Date.now()): string {

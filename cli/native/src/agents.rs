@@ -16,8 +16,8 @@ use std::sync::OnceLock;
 pub enum Agent {
     Claude,
     Codex,
-    /// No agent, but chats read as sessions are (whatsapp.rs). It has no config folder to find, so ALL leaves it out.
-    Whatsapp,
+    /// No agent, but what an add-on of this name printed (addons.rs). It has no config folder to find, so ALL leaves it out.
+    Addon(&'static str),
 }
 
 impl Agent {
@@ -26,29 +26,28 @@ impl Agent {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
-            Agent::Whatsapp => "whatsapp",
+            Agent::Addon(name) => name,
         }
     }
     pub fn from_name(s: &str) -> Option<Agent> {
         match s {
             "claude" => Some(Agent::Claude),
             "codex" => Some(Agent::Codex),
-            "whatsapp" => Some(Agent::Whatsapp),
-            _ => None,
+            _ => crate::addons::agent(s),
         }
     }
     pub fn env_var(self) -> &'static str {
         match self {
             Agent::Claude => "CLAUDE_CONFIG_DIR",
             Agent::Codex => "CODEX_HOME",
-            Agent::Whatsapp => "",
+            Agent::Addon(_) => "",
         }
     }
     pub fn lookalike_prefix(self) -> &'static str {
         match self {
             Agent::Claude => ".claude-",
             Agent::Codex => ".codex-",
-            Agent::Whatsapp => "",
+            Agent::Addon(_) => "",
         }
     }
     /// agents/index.ts marks: a lookalike folder is the agent's only with one of these in it.
@@ -56,35 +55,35 @@ impl Agent {
         match self {
             Agent::Claude => &[".claude.json", ".credentials.json", "projects"],
             Agent::Codex => &["auth.json", "config.toml", "sessions"],
-            Agent::Whatsapp => &[],
+            Agent::Addon(_) => &[],
         }
     }
     pub fn default_dir(self) -> PathBuf {
         crate::paths::home().join(match self {
             Agent::Claude => ".claude",
             Agent::Codex => ".codex",
-            Agent::Whatsapp => "",
+            Agent::Addon(_) => "",
         })
     }
     pub fn roots(self, dir: &Path) -> Vec<(PathBuf, u32)> {
         match self {
             Agent::Claude => vec![(dir.join("projects"), 2)],
             Agent::Codex => vec![(dir.join("sessions"), 5), (dir.join("archived_sessions"), 5)],
-            Agent::Whatsapp => vec![],
+            Agent::Addon(_) => vec![],
         }
     }
     pub fn files(self, dir: &Path) -> Vec<PathBuf> {
         match self {
             Agent::Claude => claude_files(dir),
             Agent::Codex => codex_files(dir),
-            Agent::Whatsapp => crate::whatsapp::files(dir),
+            Agent::Addon(_) => crate::addons::files(dir),
         }
     }
     pub fn info(self, file: &Path, account: &str) -> Option<SessionInfo> {
         match self {
             Agent::Claude => claude_info(file, account),
             Agent::Codex => codex_info(file, account),
-            Agent::Whatsapp => crate::whatsapp::info(file, account),
+            Agent::Addon(_) => crate::addons::info(self, file, account),
         }
     }
     /// agents/index.ts credentialFiles: a change means the account signed in or out.
@@ -92,7 +91,7 @@ impl Agent {
         match self {
             Agent::Claude => vec![dir.join(".credentials.json")],
             Agent::Codex => vec![dir.join("auth.json")],
-            Agent::Whatsapp => vec![],
+            Agent::Addon(_) => vec![],
         }
     }
     /// The files `titles` reads, so the scheduled check notices a rename.
@@ -100,28 +99,28 @@ impl Agent {
         match self {
             Agent::Claude => vec![],
             Agent::Codex => vec![dir.join("session_index.jsonl")],
-            Agent::Whatsapp => vec![],
+            Agent::Addon(_) => vec![],
         }
     }
     pub fn titles(self, dir: &Path) -> Option<HashMap<String, String>> {
         match self {
             Agent::Claude => None,
             Agent::Codex => Some(codex_titles(dir)),
-            Agent::Whatsapp => None,
+            Agent::Addon(_) => None,
         }
     }
     pub fn said(self, line: &Value) -> Option<Said> {
         match self {
             Agent::Claude => claude_said(line),
             Agent::Codex => codex_said(line),
-            Agent::Whatsapp => crate::whatsapp::said(line),
+            Agent::Addon(_) => crate::addons::said(line),
         }
     }
     pub fn email(self, dir: &Path) -> Option<String> {
         match self {
             Agent::Claude => claude_email(dir),
             Agent::Codex => codex_email(dir),
-            Agent::Whatsapp => None,
+            Agent::Addon(_) => None,
         }
     }
 }

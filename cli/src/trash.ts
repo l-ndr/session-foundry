@@ -1,8 +1,8 @@
 import { constants, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { READERS } from './agents/index.js';
-import { forgetChat } from './agents/whatsapp.js';
-import type { SessionInfo } from './model.js';
+import { readerOf } from './agents/index.js';
+import { setRemoved } from './agents/addon.js';
+import { isAgent, type SessionInfo } from './model.js';
 import { makeStateDir, sayHere, sfStateDir, writeJson } from './util.js';
 
 /**
@@ -45,8 +45,8 @@ function moveFolder(from: string, to: string) {
 }
 
 export function trashSession(info: SessionInfo & { id: string }): string {
-  // Or the next look at WhatsApp would write it again.
-  if (info.agent === 'whatsapp') forgetChat(info.nativeId);
+  // Or the add-on's next run would bring it back.
+  if (!isAgent(info.agent)) setRemoved(info.agent, info.nativeId, true);
   makeStateDir();
   mkdirSync(trashDir(), { recursive: true, mode: 0o700 });
   const slot = mkdtempSync(path.join(trashDir(), 'session-'));
@@ -62,7 +62,7 @@ export function trashSession(info: SessionInfo & { id: string }): string {
       copyFileSync(info.path, target, constants.COPYFILE_EXCL);
       unlinkSync(info.path);
     }
-    const folder = READERS[info.agent].folderOf?.(info.path);
+    const folder = readerOf(info.agent).folderOf?.(info.path);
     try {
       if (folder && folder !== info.path && isFolder(folder)) moveFolder(folder, path.join(slot, FOLDER));
     } catch (err) {
@@ -112,8 +112,9 @@ export function restoreSession(idOrPrefix: string): TrashMeta {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
     copyFileSync(from, t.info.path, constants.COPYFILE_EXCL);
   }
+  if (!isAgent(t.info.agent)) setRemoved(t.info.agent, t.info.nativeId, false);
   // Should this fail, the slot stays, with the folder in it until it is purged.
-  const folder = READERS[t.info.agent]?.folderOf?.(t.info.path);
+  const folder = readerOf(t.info.agent).folderOf?.(t.info.path);
   if (folder && isFolder(path.join(t.slot, FOLDER))) moveFolder(path.join(t.slot, FOLDER), folder);
   rmSync(t.slot, { recursive: true, force: true });
   return t;

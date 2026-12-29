@@ -7,7 +7,7 @@ import { CopyButton } from '@/components/copy';
 import { Empty, kept } from '@/components/dash';
 import { AgentMark, Icon } from '@/components/icons';
 import { Prose } from '@/components/prose';
-import { agentName, ago, attachCommand, isChat, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
+import { agentName, ago, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
 import { DEMO, demoScreen } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
 import { personName } from '@/lib/overlap';
@@ -48,7 +48,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
   const ref = shellWord(s.ref ?? s.id);
   const agent = agentName(s.agent);
   const other = s.agent === 'codex' ? 'claude' : 'codex';
-  const chat = isChat(s);
+  const added = fromAddon(s);
   const person = s.owner ? personName(s.owner) : 'You';
   const waits = st.group === 'you' && !before;
   const works = st.group === 'work' && !before;
@@ -66,7 +66,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
       node: (
         <li key={m.seq} className={`theirs${asks ? ' waits' : ''}`}>
           <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
-          <div>{chat ? <div className="text" dir="auto">{m.text}</div> : <Prose text={m.text} />}<div className="said-by">{ago(m.ts)}{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
+          <div>{added ? <div className="text" dir="auto">{m.text}</div> : <Prose text={m.text} />}<div className="said-by">{ago(m.ts)}{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
         </li>
       ),
     };
@@ -104,11 +104,11 @@ export default kept(async function SessionPage({ params, searchParams }: { param
                 {s.owner && <span>{person}</span>}
               </p>
             </div>
-            {!chat && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
+            {!added && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
             <a href="#details" className="button sm to-details">Details</a>
           </header>
           {/* Only your own sessions, on a machine of yours: a teammate's or a cloud session is for reading. */}
-          {LOCAL && !before && !chat ? (
+          {LOCAL && !before && !added ? (
             <ChatHere key={s.id} s={status.session} agent={agent} items={items} more={more} working={working} />
           ) : attach && !before ? (
             <Chat key={s.id} session={s.id} machine={s.machine} offline={status.online === false} agent={agent} waits={waits} sample={DEMO ? demoScreen(s) : undefined}
@@ -116,7 +116,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
           ) : (
             <>
               <div className="chat-scroll" tabIndex={0}><ol className="talk">{more}{items.map((i) => i.node)}{working}</ol></div>
-              <footer><p className="faint">{chat ? 'A WhatsApp chat, for you to read. Answer it in WhatsApp.' : attach || LOCAL ? <>These are earlier messages. <Link href={latest} className="link sm">Go to the latest</Link> to write to it.</> : s.owner ? `${person}'s session, for you to read` : 'This page shows the session; answer it where it runs'}</p></footer>
+              <footer><p className="faint">{added ? `From ${agent}, for you to read. Answer it there.` : attach || LOCAL ? <>These are earlier messages. <Link href={latest} className="link sm">Go to the latest</Link> to write to it.</> : s.owner ? `${person}'s session, for you to read` : 'This page shows the session; answer it where it runs'}</p></footer>
             </>
           )}
         </section>
@@ -132,7 +132,7 @@ export default kept(async function SessionPage({ params, searchParams }: { param
           ) : null}
           {st.group !== 'done' && (status.age_seconds ?? 0) > 180 && <p className="faint">This session last synced {ago(status.as_of)}, so this may have moved on.</p>}
 
-          {!chat && (
+          {!added && (
             <section className="part">
               <h2>Artifacts {files.length > 0 && <span>{files.length}</span>}</h2>
               {files.length ? (
@@ -162,11 +162,11 @@ export default kept(async function SessionPage({ params, searchParams }: { param
               {attach && waits && st.label === 'Needs you' && <Copyable name="If it wants permission, allow it" text={`sf approve ${ref}`} />}
               {attach && waits && st.label === 'Needs you' && <Copyable name="Or refuse" text={`sf deny ${ref}`} />}
               {attach && works && <Copyable name="Interrupt what it is doing" text={`sf stop ${ref}`} />}
-              {chat ? ['claude', 'codex'].map((a) => <Copyable key={a} name={`Give it to ${agentName(a)} to read`} text={`sf fork ${ref} --agent ${a}`} />) : <>
+              {added ? ['claude', 'codex'].map((a) => <Copyable key={a} name={`Give it to ${agentName(a)} to read`} text={`sf fork ${ref} --agent ${a}`} />) : <>
                 <Copyable name="Carry on in a copy" text={`sf fork ${ref}`} />
                 <Copyable name={`Carry on in ${agentName(other)}`} text={`sf fork ${ref} --agent ${other}`} />
               </>}
-              <Copyable name={chat ? 'Read all of it' : 'Read every step'} text={`sf show ${ref} --full`} />
+              <Copyable name={added ? 'Read all of it' : 'Read every step'} text={`sf show ${ref} --full`} />
               {/* sf files reads the cloud, so it needs a sign-in. */}
               {!LOCAL && files.length > 0 && <Copyable name="Print a document it wrote" text={`sf files ${ref} -- ${shellWord(files[0].path)}`} />}
             </div>

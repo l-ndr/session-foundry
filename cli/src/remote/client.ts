@@ -105,7 +105,7 @@ export class RemoteClient {
 
   /** Where a session lives and how that machine names it. */
   target(e: Entry): { machine: string; machineName: string; session: string; agent: AgentName } {
-    if (!isAgent(e.agent)) throw new Error(`${e.id} is a WhatsApp chat, which sf only reads. To ask an agent about it: sf fork ${e.id}`);
+    if (!isAgent(e.agent)) throw new Error(`${e.id} is from ${e.agent}, which sf only reads. To ask an agent about it: sf fork ${e.id}`);
     const agent = e.agent;
     if (e.remoteId) {
       if (!e.machineId) throw new Error(`Don't know which machine ${e.id} is on.`);

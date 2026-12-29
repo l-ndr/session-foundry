@@ -151,7 +151,9 @@ test('REST: refuses without a sign-in and explains bad input', async () => {
   assert.equal(ambiguous.status, 400);
   assert.match((await ambiguous.json()).error, /more than one/);
   assert.equal((await call('/search', {})).status, 400);
-  assert.equal((await call('/ls', { agent: 'gemini' })).status, 400);
+  // Any name: an add-on's sessions have its own. It stays one value of the filter.
+  assert.equal((await call('/ls', { agent: 'notes&limit=1' })).status, 200);
+  assert.ok(fake.requests.some((r) => r.url.includes('agent=eq.notes%26limit%3D1')));
   assert.equal((await call('/nope', {})).status, 404);
   assert.match((await (await call('/ls', { limit: 5 })).json()).error, /no input "limit".*agent, account, on, n/, 'a wrong name is not ignored');
   assert.match((await (await call('/files', { path: 'a.md' })).json()).error, /path needs id/);

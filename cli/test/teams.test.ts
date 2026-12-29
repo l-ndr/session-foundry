@@ -546,8 +546,8 @@ test('team machines: their sessions are the team\'s, and the offer is the owner\
   assert.match(rpcError('solo', 'sf_permission_machine', { team_name: 'acme', machine_name: 'solo-laptop' }), /no team acme/);
   pg.as(id('carol'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('carol-misc', '${machine('carol')}', 'claude', 'default', 'm', 'p1.{"cwd":"/tmp/misc"}', now());`);
   assert.equal(pg.sql(`select coalesce(team_id::text, 'personal') from public.sf_sessions where id = 'carol-misc'`), 'personal');
-  // A WhatsApp chat is on the same machine, even with a folder the team has: it stays its owner's (looked at below, once the machine is the team's).
-  pg.as(id('carol'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('carol-chat', '${machine('carol')}', 'whatsapp', 'chats', 'c', 'p1.{"cwd":"/x/payments-api"}', now());`);
+  // What an add-on brought is on the same machine, even with a folder the team has: it stays its owner's (looked at below, once the machine is the team's).
+  pg.as(id('carol'), `insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('carol-chat', '${machine('carol')}', 'whatsapp', 'default', 'c', 'p1.{"cwd":"/x/payments-api"}', now());`);
   const duplicate = '00000000-0000-0000-0000-000000009999';
   pg.as(id('carol'), `insert into public.sf_machines (id, name, platform) values ('${duplicate}', 'CAROL-LAPTOP', 'test')`);
   assert.match(rpcError('carol', 'sf_permission_machine', { team_name: 'acme', machine_name: 'carol-laptop', commands: true }), /sf machines rename/);

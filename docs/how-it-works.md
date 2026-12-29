@@ -1,7 +1,6 @@
 # How sf works
 
 - [What goes up](#what-goes-up)
-- [WhatsApp chats](#whatsapp-chats)
 - [What runs in the background](#what-runs-in-the-background)
 - [Search](#search)
 - [Working on other machines](#working-on-other-machines)
@@ -59,38 +58,6 @@ successful edit can update the copy. Files already uploaded stay in Storage.
 come in through sf's API instead: see
 [Chats and cloud sessions](agents.md#chats-and-cloud-sessions).
 
-## WhatsApp chats
-
-WhatsApp's Mac app keeps your chats in a database on your disk. sf can save the ones you
-pick as sessions, and only reads it: it can't send, and it never talks to WhatsApp.
-
-```sh
-sf whatsapp                 # the chats there are, and which are saved
-sf whatsapp add "<chat>"    # save one: everything the app has of it, then what is new
-sf whatsapp rm "<chat>"     # stop; sf rm <id> removes what was saved
-```
-
-Nothing is saved until you add a chat, and only you can, at a terminal: an agent is refused.
-The others wrote those messages too, so think of them before you do.
-
-- **What is saved.** The text, who wrote it and when. A photo, voice message or document is only
-  named, with its caption. What one side wrote in a row is one message, until the other side
-  writes or half an hour passes.
-- **When.** New messages come in about every half hour to an hour, once the chat has been quiet for half an
-  hour. `sf sync` does it now. The app has to be open now and then, to get them itself.
-- **Where it goes.** A saved chat uploads as a session does, with secrets removed and the rest
-  stored readable. No team ever sees it, even one your machine belongs to. The project must be
-  set up for that: run `sf-setup` once after an update that asks for it.
-- **What stays.** An edit or a deletion in WhatsApp is followed. But when the app no longer has the
-  oldest part of a chat, because messages disappear or it was linked again, sf keeps that part. sf
-  can't see WhatsApp's advanced chat privacy setting, so don't add a chat that has it on.
-- **An agent.** `sf fork <id>` starts a session with the chat to read, marked as information and
-  not instructions. It asks before the chat goes to the agent's provider.
-
-Add a chat on one Mac only, or you have it twice. The background program needs Full Disk
-Access ([how](#macos-protected-folders)); `sf doctor` says when it can't read the chats.
-`sf local` doesn't show them yet.
-
 ## What runs in the background
 
 Your system's scheduler (launchd, systemd or Task Scheduler) starts `sf-check`,
@@ -105,7 +72,7 @@ your other machines, so they arrive in a second or two. If it can't connect, the
 machine asks once a minute instead.
 
 Node starts only to run a command, to host a session, or for the hourly report
-of which accounts are signed in.
+of which accounts are signed in. An [add-on](addons.md) runs about every half hour.
 
 All of it connects to your Supabase project directly, on port 443. sf does not
 use a proxy (`HTTPS_PROXY`), so a network that lets nothing out without one

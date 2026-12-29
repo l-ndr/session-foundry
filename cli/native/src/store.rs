@@ -185,7 +185,7 @@ fn accounts_file() -> PathBuf {
 fn load_accounts() -> Vec<Account> {
     let Some(j) = std::fs::read_to_string(accounts_file()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return vec![] };
     j.get("accounts").and_then(Value::as_array).map(|a| {
-        a.iter().filter_map(|x| Some(Account { agent: Agent::from_name(x.get("agent")?.as_str()?)?, name: x.get("name")?.as_str()?.into(), dir: PathBuf::from(x.get("dir")?.as_str()?), removed: x["removed"] == true })).collect()
+        a.iter().filter_map(|x| Some(Account { agent: Agent::from_name(x.get("agent")?.as_str()?).filter(|a| Agent::ALL.contains(a))?, name: x.get("name")?.as_str()?.into(), dir: PathBuf::from(x.get("dir")?.as_str()?), removed: x["removed"] == true })).collect()
     }).unwrap_or_default()
 }
 
@@ -287,6 +287,6 @@ pub fn list_accounts() -> Vec<Account> {
         let _ = write_private(&accounts_file(), text.as_bytes());
     }
     accounts.retain(|a| !a.removed && is_dir(&a.dir));
-    accounts.extend(crate::whatsapp::account());
+    accounts.extend(crate::addons::accounts());
     accounts
 }

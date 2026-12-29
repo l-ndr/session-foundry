@@ -65,7 +65,7 @@ function check(): Promise<void> {
   const bin = nativeCheck();
   if (!bin) return Promise.resolve();
   return new Promise((resolve) => {
-    const child = spawn(bin, [sfStateDir()], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, SF_UNDER_NODE: '1', SF_LISTENING: '1' } });
+    const child = spawn(bin, [sfStateDir()], { stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, SF_UNDER_NODE: '1', SF_LISTENING: '1', SF_NODE: process.execPath } });
     child.on('error', (err) => (log(`check: ${err.message}`), resolve()));
     child.on('close', () => resolve());
   });

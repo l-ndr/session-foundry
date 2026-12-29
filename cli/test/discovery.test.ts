@@ -13,7 +13,7 @@ process.env.SF_STATE_DIR = path.join(tmp, 'state');
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
 const { listSessions, searchSessions } = await import('../src/catalog.js');
-const { READERS } = await import('../src/agents/index.js');
+const { readerOf } = await import('../src/agents/index.js');
 const { codexInfo, codexTitles } = await import('../src/agents/codex.js');
 const { claudeInfo } = await import('../src/agents/claude.js');
 const { fit, renderTranscript, sessionRows, shortPath } = await import('../src/render.js');
@@ -297,7 +297,7 @@ test('a line that is not what its agent writes takes no list down: every field, 
       for (const k of TEXT) assert.equal(typeof e[k], 'string', `${what}: ${k}`);
       for (const k of MAYBE) assert.ok(e[k] === undefined || typeof e[k] === 'string', `${what}: ${k}`);
       assert.ok(!Number.isNaN(Date.parse(e.updatedAt)), `${what}: updatedAt ${e.updatedAt}`);
-      if (show) renderTranscript(e, READERS[e.agent].read(e.path), { full: true });
+      if (show) renderTranscript(e, readerOf(e.agent).read(e.path), { full: true });
     }
     sessionRows(list, { showRepo: true, width: 100 });
     searchSessions(list, 'login nowhere');

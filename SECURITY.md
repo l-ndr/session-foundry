@@ -81,7 +81,11 @@ database checks every request, and checks a command again when it arrives.
 
 ## What sf can't protect you from
 
-**What others wrote to you.** A WhatsApp chat you add (`sf whatsapp add`) is stored readable in your
+**An add-on you add.** It is someone's program, and runs as you, in a terminal and in the background,
+with what `sf-check` may read (Full Disk Access too, where you gave it). sf asks a person before it adds one,
+and never installs or updates one itself.
+
+**What others wrote to you.** What an add-on brings, such as a WhatsApp chat, is stored readable in your
 project, as session history is, and the people in it aren't asked. What they wrote also reaches an agent
 that reads it: sf says that it is information and not instructions, which an agent can still get wrong.
 

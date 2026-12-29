@@ -22,7 +22,7 @@ const SESSIONS: Session[] = [
   S('t8v5d2e6', 'API integration tests', 'build-server', 'codex', 'api', 'tests', 'idle', 95),
   S('d2r7f1a4', 'Windows setup guide', 'workstation', 'codex', 'docs', 'main', 'idle', 380),
   S('m6q8a2b5', 'Bump dependencies', 'laptop', 'claude', 'sf-cli', 'main', 'idle', 1500),
-  { id: 'w5c8n3u1', title: 'Allotment group', machine: 'laptop', agent: 'whatsapp', account: 'chats', folder: null, branch: null, state: 'idle', updated_at: ago(210), attach: null },
+  { id: 'w5c8n3u1', title: 'Allotment group', machine: 'laptop', agent: 'whatsapp', account: 'default', folder: null, branch: null, state: 'idle', updated_at: ago(210), attach: null },
   ...TEAM_SESSIONS,
 ];
 

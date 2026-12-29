@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::check::{BEAT_EVERY_MS, PEEK_EVERY_MS, WORK_EVERY_MS};
 
 const IDLE_EVERY_MS: f64 = 3_600_000.0;
-const CHATS_EVERY_MS: f64 = 1_800_000.0;
+const ADDONS_EVERY_MS: f64 = 1_800_000.0;
 const PART_MS: u128 = 60_000;
 /// Parts in a row in which every session failed, before an upload gives up for now.
 const STUCK_PARTS: usize = 5;
@@ -264,6 +264,7 @@ pub fn peek(h: Handoff) {
 
 pub fn run(handoff: Handoff) {
     paths::make_state_dir();
+    crate::addons::use_node(handoff.node.as_deref());
     watch();
     // Set by the check when only the heartbeat is due, and (SF_LOOK) when only
     // commands for sessions open in a terminal are to be looked for, which Node does.
@@ -345,8 +346,8 @@ pub fn run(handoff: Handoff) {
     };
     let soon = now_ms() + WORK_EVERY_MS;
     // Commands are looked for every minute (peek), so the work needn't come back sooner for them.
-    // Nothing here changes when a WhatsApp message comes, so with saved chats it looks more often.
-    let idle = if crate::whatsapp::on() { CHATS_EVERY_MS } else { IDLE_EVERY_MS };
+    // No file here changes when an add-on has something new, so with one it looks more often.
+    let idle = if crate::addons::any() { ADDONS_EVERY_MS } else { IDLE_EVERY_MS };
     write_schedule(since, soon, if ok { now_ms() + idle } else { soon }, now_ms() + BEAT_EVERY_MS, now_ms() + PEEK_EVERY_MS, since);
     // Node (~60 MB) only for what needs it: the hourly report of which accounts are
     // signed in. Commands come through peek, which starts Node itself when one waits.
@@ -378,23 +379,8 @@ pub fn content_key_ok(stored: &str) -> bool {
     matches!(base64::engine::general_purpose::STANDARD.decode(stored.trim()), Ok(b) if b.len() == 32)
 }
 
-/// Before the sessions are listed: what is new in the WhatsApp chats the person saves. A failure
-/// stops nothing else, and is logged once, not at every run.
-fn refresh_chats() {
-    let file = paths::state("whatsapp-problem");
-    match crate::whatsapp::refresh() {
-        Ok(()) => drop(std::fs::remove_file(file)),
-        Err(e) => {
-            if std::fs::read_to_string(&file).ok().as_deref() != Some(&e) {
-                log(&format!("whatsapp: {e}"));
-                let _ = write_private(&file, e.as_bytes());
-            }
-        }
-    }
-}
-
 fn upload(sb: &mut Supabase, p: &crate::store::Project, machine: &str) -> Result<bool, Error> {
-    refresh_chats();
+    crate::addons::refresh(None, true);
     let full = PushOptions { budget_ms: Some(PART_MS), ..PushOptions::saved(p, machine) };
     let look = PushOptions { dry_run: true, ..PushOptions::saved(p, machine) };
     let changed = push(sb, &list_sessions(&list_accounts()), &look)?;
@@ -527,7 +513,7 @@ pub fn push_command(args: &[String]) -> std::process::ExitCode {
         Ok(sb) => sb,
         Err(e) => return reply(json!({ "error": e.to_string() })),
     };
-    refresh_chats();
+    crate::addons::refresh(None, false);
     let entries: Vec<_> = list_sessions(&list_accounts())
         .into_iter()
         .filter(|e| only.is_empty() || only.contains(&e.path.as_str()))

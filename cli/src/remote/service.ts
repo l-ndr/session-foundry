@@ -115,7 +115,7 @@ const STOP_MS = 5000;
 /** How often a machine that agreed to a team's commands asks whether its row still holds that offer. */
 const OFFER_CHECK_MS = 3600_000;
 
-/** A session an agent can go on in: a WhatsApp chat is only read. */
+/** A session an agent can go on in: what an add-on brought is only read. */
 type AgentEntry = Entry & { agent: AgentName };
 
 /**

@@ -1529,14 +1529,14 @@ $$;
 
 -- Keeps team_id and project right on every write, whatever the writer sent:
 -- an owner can't put a session into a team or project the rules don't. A new
--- row is placed before it is written. A WhatsApp chat is its owner's alone, wherever its machine
--- belongs: people who are in no team wrote in it.
+-- row is placed before it is written. What an add-on brought (docs/addons.md) is its owner's
+-- alone, wherever its machine belongs: people who are in no team may have written in it.
 create or replace function public.sf_place_session() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   new.team_id := null;
   new.project := null;
-  if new.agent <> 'whatsapp' and exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
+  if new.agent in ('claude', 'codex') and exists (select 1 from public.sf_members where user_id = new.owner_id and joined_at is not null) then
     select p.team_id, p.project into new.team_id, new.project from public.sf_session_place(new.owner_id, new.meta, new.machine_id) p;
   end if;
   return new;
@@ -1554,7 +1554,7 @@ begin
   if cardinality(sessions) = 0 then return; end if;
   perform set_config('sf.placing', 'on', true);
   with mine as materialized (
-    select x.id, x.owner_id, x.machine_id, x.team_id, x.project, x.agent = 'whatsapp' as own,
+    select x.id, x.owner_id, x.machine_id, x.team_id, x.project, x.agent not in ('claude', 'codex') as own,
       coalesce(case when x.meta like 'p1.%' then public.sf_json(x.meta) ->> 'cwd' end, '') as cwd
     from public.sf_sessions x where x.id = any (sessions)
   ), folder as materialized (
