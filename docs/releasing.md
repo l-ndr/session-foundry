@@ -68,7 +68,7 @@ that exists. On main, with npm 11.15 or newer:
 ```sh
 cd addons/<name>
 npm login && npm publish --access public
-npm trust github session-foundry-<name> --file addon.yml --repo l-ndr/session-foundry --env npm --allow-publish
+npx -y npm@11 trust github session-foundry-<name> --file addon.yml --repo l-ndr/session-foundry --env npm --allow-publish
 ```
 
 Then allow the tags `<name>-v*` in the `npm` environment, and add them to the ruleset for `v*`
