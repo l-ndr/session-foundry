@@ -1,8 +1,6 @@
 /* The dashboard: a quiet sidebar beside one calm column; on a phone the tabs
    sit at the bottom, under the thumb. Amber needs you, green is working. */
 
-/* No bar over the page here. With the room globals.css leaves for one, every page opened scrolled past its title. */
-html:has(.shell) { scroll-padding-top: 24px; }
 .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
 .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; padding: 26px 16px 20px; border-right: 1px solid var(--line); background: var(--wash); }
 .side .brand { font-size: 18px; padding: 0 10px 28px; }
