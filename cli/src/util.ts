@@ -421,10 +421,24 @@ export function writePrivate(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     writeFileSync(tmp, text, { mode: 0o600 });
-    renameSync(tmp, file);
+    replaceFile(tmp, file);
   } catch (err) {
     rmSync(tmp, { force: true });
     throw err;
+  }
+}
+
+/** Windows refuses to replace a file in the instant another process replaces it too (two sf commands at once), so try again for a while. */
+function replaceFile(from: string, to: string): void {
+  const until = Date.now() + 2000;
+  for (;;) {
+    try {
+      return renameSync(from, to);
+    } catch (err) {
+      const busy = process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '');
+      if (!busy || Date.now() > until) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 + Math.random() * 10);
+    }
   }
 }
 
