@@ -149,7 +149,7 @@ test('every message goes up under its turn, redacted, and only to a project that
   const token = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
   say(1, 'them', 201, `use ${token}`);
   const fake = fakeSupabase();
-  let version = '19';
+  let version = '20';
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -168,7 +168,7 @@ test('every message goes up under its turn, redacted, and only to a project that
     const rows = () => (fake.tables.sf_messages ?? []) as any[];
     await sync();
     assert.deepEqual((fake.tables.sf_sessions as any[]).map((s) => s.agent), ['claude'], 'an older project gets the fork, and no chat');
-    version = '20';
+    version = '21';
     const said = await sync();
     const chat = (fake.tables.sf_sessions as any[]).find((s) => s.native_id === ids.ana);
     assert.ok(chat, said + (existsSync(path.join(state, 'daemon.log')) ? readFileSync(path.join(state, 'daemon.log'), 'utf8') : ''));

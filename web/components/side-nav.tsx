@@ -9,6 +9,7 @@ const ITEMS: { href: string; label: string; icon: IconName }[] = [
   { href: '/app', label: 'Now', icon: 'now' },
   { href: '/app/all', label: 'Sessions', icon: 'find' },
   { href: '/app/machines', label: 'Machines', icon: 'laptop' },
+  { href: '/app/skills', label: 'Skills', icon: 'skill' },
   { href: '/app/docs', label: 'Docs', icon: 'book' },
   { href: '/app/settings', label: 'Settings', icon: 'settings' },
 ];
@@ -27,7 +28,7 @@ export function SideNav({ local, ...read }: { waiting?: number; team?: number | 
   const team = useLast(read.team) ?? null;
   const live = useLast(read.live) ?? [];
   const current = (href: string) => (href === '/app' ? path === '/app' : path.startsWith(href) || (href === TEAM.href && path.startsWith('/app/join')));
-  const items = local ? ITEMS.slice(0, 2) : team === null ? ITEMS : ITEMS.toSpliced(3, 0, TEAM);
+  const items = local ? ITEMS.slice(0, 2) : team === null ? ITEMS : ITEMS.toSpliced(4, 0, TEAM);
   const link = (i: (typeof ITEMS)[number]) => (
     <Link key={i.href} href={i.href} aria-current={current(i.href) ? 'page' : undefined}>
       <Icon name={i.icon} /><span>{i.label}</span>

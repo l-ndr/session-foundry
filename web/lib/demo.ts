@@ -125,9 +125,27 @@ export function demo(op: keyof Ops, input: any): unknown {
       const text = DOCS[String(input.path).split('/').pop() ?? ''] ?? '';
       return { path: input.path, size: text.length, text, next_offset: null };
     }
+    case 'skills': return { skills: input?.removed ? [] : SKILLS.map(({ body, ...s }) => s) };
+    case 'skills_show': {
+      const s = SKILLS.find((x) => x.name === input.name) ?? SKILLS[0];
+      const versions = Array.from({ length: s.version - 1 }, (_, i) => s.version - 1 - i);
+      return { ...s, versions, ...(input.version && input.version < s.version && { version: input.version, current_version: s.version }) };
+    }
+    case 'skills_save': return { name: input.name ?? SKILLS[0].name, version: 1, redacted: false };
+    case 'skills_rm': case 'skills_restore': return { name: input.name };
     case 'files': return { files: input?.id ? FILES.filter((f) => find(input.id).id === f.session_id) : FILES };
   }
 }
+
+const skill = (name: string, description: string, version: number, min: number, steps: string) => ({ name, description, version, updated_at: ago(min), body: `---\nname: ${name}\ndescription: ${description}\n---\n\n${steps}\n` });
+const SKILLS = [
+  skill('deploy-staging', 'Deploy the web app to staging and check it. Use when a branch is ready to try.', 3, 150,
+    '# Deploy to staging\n\n1. Run `npm test`. Stop if anything fails.\n2. Run `npm run deploy -- --env staging`.\n3. Open the staging site, sign in and load the billing page.\n\n## If it fails\n\n- **Build error**: fix it on the branch, never on staging.\n- **Blank page**: run `npm run rollback -- --env staging`, then say what happened.'),
+  skill('triage-ci', 'Find out why a CI run failed, and whether it is the change or a flaky test.', 1, 1500,
+    '# Triage a failed CI run\n\n1. Read the first error in the log, not the last.\n2. Run that one test on the branch and on `main`.\n3. Say which of the two broke it, with the line.'),
+  skill('weekly-summary', 'Sum up the week across all sessions, for the Friday note.', 5, 4300,
+    '# Weekly summary\n\n- List what was finished, by project.\n- List what waits on someone, and on whom.\n- Keep it under 200 words.'),
+];
 
 const DOCS: Record<string, string> = {
   'upload-limits.md': '# Upload limits\n\nThe CI runner refuses any request body over **50 MB**. Files go up in chunks, so the size of a file no longer matters.\n\n## What applies where\n\n| Place | Limit |\n| --- | --- |\n| CI runner | 50 MB a request |\n| Upload chunk | 8 MB |\n| Whole file | none |\n\n## Change the chunk size\n\n1. Set `UPLOAD_CHUNK_MB` in the config.\n2. Run the upload tests.\n\n```\nnpm test -- upload\n```',

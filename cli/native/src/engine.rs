@@ -153,7 +153,7 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
 }
 
 /// NEEDS_SETUP_CHATS in cli/src/sync/supabase.ts.
-const SETUP_FOR_CHATS: u64 = 20;
+const SETUP_FOR_CHATS: u64 = 21;
 
 pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.

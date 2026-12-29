@@ -912,11 +912,12 @@ grant execute on function public.sf_count_call() to authenticated;
 
 -- Skills: procedures the user's agents saved to use again (sf skills, and the
 -- skill tools of sf mcp), one row per name, the whole SKILL.md in body,
--- redacted on the machine like session content and stored readable. Every
+-- redacted like session content (on the machine, or in sf-api) and stored readable. Every
 -- save keeps the version it replaces in sf_skill_versions (the last 20), so a
 -- skill an agent rewrote badly can be read back. Removing one only marks it
--- (deleted_at); saving it again brings it back. Only a machine that isn't
--- revoked writes, through sf_skill_save; tokens (sf-api) only read.
+-- (deleted_at); saving it again brings it back. A machine that isn't revoked
+-- writes, and the person themselves in the web app, which names no machine
+-- (skills_save in sf-api); tokens only read.
 -- Sharing with a team later means a team column and a policy that reads it;
 -- today a skill is its owner's.
 create table if not exists public.sf_skills (
@@ -939,20 +940,20 @@ create table if not exists public.sf_skill_versions (
   version integer not null,
   description text not null default '',
   body text not null,
-  -- The machine whose save replaced this version (the policies need a live one).
+  -- The machine whose save replaced this version; none for the web app.
   machine_id uuid references public.sf_machines on delete set null,
   session_id text,
   updated_at timestamptz not null,
   primary key (owner_id, name, version),
   foreign key (owner_id, name) references public.sf_skills on delete cascade
 );
--- What is written names a machine of yours that isn't revoked. What is there can be changed and deleted
+-- What is written names a machine of yours that isn't revoked, or none (the web app). What is there can be changed and deleted
 -- whatever became of the machine that saved it: all your machines share the skills.
 do $$
 declare
   t text;
   mine constant text := 'owner_id = (select auth.uid())';
-  here constant text := mine || ' and public.sf_machine_ok(machine_id)';
+  here constant text := mine || ' and (machine_id is null or public.sf_machine_ok(machine_id))';
 begin
   foreach t in array array['sf_skills', 'sf_skill_versions'] loop
     execute format('alter table public.%I enable row level security', t);

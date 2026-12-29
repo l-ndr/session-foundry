@@ -27,7 +27,7 @@ import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
  * three, though sf and the app would work without it: only then is anyone told to
  * run sf-setup.
  */
-export const SETUP_VERSION = 20;
+export const SETUP_VERSION = 21;
 
 /** The Edge Functions sf deploys. Each checks callers themselves, so Supabase's JWT check is off. */
 export const FUNCTIONS = ['sf-embed', 'sf-pair', 'sf-api'] as const;

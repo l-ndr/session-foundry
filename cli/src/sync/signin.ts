@@ -13,7 +13,8 @@ import { machineName } from './engine.js';
 import { connect, loadKeys, type Connection } from './connect.js';
 import { ensureDeviceKey, MACHINE_NAME, nameTag, safeMachineName, trustedMachines } from '../remote/device.js';
 import { remoteOff, remoteOn } from '../remote/switch.js';
-import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus } from './daemon.js';
+import { uninstallSkills } from '../skills.js';
+import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus, uninstallService } from './daemon.js';
 import { lightFetch } from './http.js';
 import { loadProject, saveProject, secureUrl, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
 
@@ -255,6 +256,10 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
  * always a code, never an email: whoever has the website can make one.
  */
 export async function login(opts: { site?: string; url?: string; anonKey?: string; email?: string; recovery?: boolean }) {
+  if (!process.stdin.isTTY) {
+    const args = [opts.site, opts.url && `--url ${opts.url}`, opts.anonKey && `--anon-key ${opts.anonKey}`, opts.email && `--email ${opts.email}`, opts.recovery && '--recovery'].filter(Boolean);
+    throw new Error(`sf login asks for a code that only the user types. For them to run in their own terminal: ${['sf login', ...args].join(' ')}`);
+  }
   const before = loadProject();
   let cfg = await projectSettings(opts);
   const sb = new Supabase(cfg);
@@ -282,8 +287,11 @@ export async function login(opts: { site?: string; url?: string; anonKey?: strin
   saveProject({ ...cfg, loginAt: cfg.loginAt ?? new Date().toISOString() });
   out(`Signed in as ${email}. This machine is "${cfg.machineName}".`);
   await offerRemote(sb, { machineId: cfg.machineId!, machineName: cfg.machineName });
-  await afterLogin();
+  await afterLogin(moved(before, cfg));
 }
+
+/** Whether what runs in the background still waits for the commands of a project, or of a machine there, that this no longer is. */
+export const moved = (before: ProjectConfig | undefined, now: ProjectConfig) => Boolean(before?.machineId && (before.url !== now.url || before.machineId !== now.machineId));
 
 /** The key your machines share: made by the first one, opened by the others. */
 export async function projectKey(sb: Supabase, recovery = false): Promise<Buffer> {
@@ -324,13 +332,18 @@ async function offerRemote(sb: Supabase, me: { machineId: string; machineName?: 
   }
 }
 
-/** Signing in is what syncing needs, so it starts here; what stops it is said, never fatal. */
-function startSync() {
-  if (serviceStatus().running) return;
+/**
+ * Signing in is what syncing needs, so it starts here; what stops it is said, never fatal.
+ * One that runs reads the project only when it starts (listen.rs), so after a move it is taken
+ * out first, which ends it. Otherwise it is left alone: a session it hosts would end with it.
+ */
+export function startSync(afterMove: boolean) {
+  if (afterMove) uninstallService();
+  else if (serviceStatus().running) return;
   if (!nativeCheck()) return out(`Not syncing yet: ${NEEDS_NATIVE}`);
   try {
     out(installService());
-    out('This machine now syncs in the background (sf daemon uninstall stops it).');
+    out('This machine now syncs in the background (sf logout ends it).');
     if (process.platform === 'darwin') out(dim(`Sessions in Documents, Desktop, Downloads or iCloud wait until you allow ${nativeCheck()} in System Settings > Privacy & Security > Full Disk Access.`));
   } catch (err) {
     out(`Not syncing yet: ${(err as Error).message}`);
@@ -338,7 +351,7 @@ function startSync() {
 }
 
 /** Shows what is already on this machine, and starts syncing it. */
-async function afterLogin() {
+async function afterLogin(afterMove: boolean) {
   const entries = listSessions();
   const byAcct = new Map<string, number>();
   for (const e of entries) byAcct.set(`${e.agent}/${e.account}`, (byAcct.get(`${e.agent}/${e.account}`) ?? 0) + 1);
@@ -352,10 +365,27 @@ async function afterLogin() {
     out(dim(`  newest ${entries[0].updatedAt.slice(0, 10)}, oldest ${oldest}. They upload newest first, redacted.`));
   }
   out('');
-  startSync();
+  startSync(afterMove);
 }
 
+/**
+ * sf logout: this machine as it was before sf login, but for sf itself. What fails is said and
+ * keeps nothing else from going, the keys least of all.
+ */
 export async function logout() {
+  const left: string[] = [];
+  const undo = async (what: string, how: () => unknown) => {
+    try {
+      await how();
+    } catch (err) {
+      left.push(`${what}: ${(err as Error).message}`);
+    }
+  };
+  await undo('Remote control', async () => {
+    const said = (await remoteOff()).split('\n').slice(1); // its first line says that it is off
+    if (said.length) throw new Error(said.join(' '));
+  });
+  await undo('The sf-control skill', uninstallSkills);
   const cfg = loadProject();
   if (cfg) {
     try {
@@ -369,8 +399,14 @@ export async function logout() {
   deleteSecret('content-key');
   deleteSecret('device-key');
   deleteSecret('seal-key');
-  if (cfg) saveProject(cfg); // a running daemon looks again when this file changes
-  out('Signed out on this machine and removed its keys. Your history stays in Supabase.');
+  if (cfg) saveProject(cfg); // an sf daemon run looks again when this file changes
+  // Last: run in a session that the service hosts, this ends with it.
+  await undo('Background sync', uninstallService);
+  out("Signed out on this machine and removed its keys. Background sync and remote control are off, and sf's hooks and skill are out of Claude Code and Codex. Your history stays in Supabase.");
+  if (left.length) {
+    out(`Not everything could be undone:\n${left.map((l) => `  ${l}`).join('\n')}`);
+    process.exitCode = 1;
+  }
 }
 
 /** sf machines rename: the new name goes up with this machine's tag on it, so the others take it. */

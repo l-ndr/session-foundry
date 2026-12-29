@@ -1,10 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { save, saved } from './agents/whatsapp.js';
-import { die, printJson } from './cli/common.js';
+import { byPerson, die, printJson } from './cli/common.js';
 import { confirm } from './prompt.js';
 import { dim, table } from './render.js';
-import { chatId } from './remote/replies.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck } from './sync/daemon.js';
 import { NEEDS_SETUP_CHATS, projectBehind } from './sync/supabase.js';
@@ -60,7 +59,7 @@ export async function whatsappCommand(sub: string | undefined, name: string, jso
   if (sub !== undefined && sub !== 'add' && sub !== 'rm') die('usage: sf whatsapp [add|rm <chat>]');
   if (sub && !name.trim()) die(`usage: sf whatsapp ${sub} <chat>   (its name, from sf whatsapp)`);
   // Other people's words: which of them are saved is for a person to say, never for an agent.
-  if (sub && (!process.stdin.isTTY || chatId())) die(`Only you can choose which chats are saved. Run it yourself, in a terminal: sf whatsapp ${sub} "${safe(name)}"`);
+  if (sub && !byPerson()) die(`Only you can choose which chats are saved. Run it yourself, in a terminal: sf whatsapp ${sub} "${safe(name)}"`);
   const l = look();
   if ('error' in l) die(l.error);
   const all = saved();
