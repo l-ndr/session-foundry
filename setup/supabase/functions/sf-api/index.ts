@@ -560,7 +560,7 @@ export const OPS: Record<string, Op> = {
     rest: true,
     description:
       "Links to a team member's session in Storage, each good for a minute: its whole transcript in order (for sf fork and sf show --full), or with file, one document it wrote (sf files).",
-    input: { id: { type: 'string', description: 'The session id.' }, file: { type: 'string', description: 'A document, by the name sf_files gives it.' } },
+    input: { id: { type: 'string', description: 'The session id.' }, file: { type: 'string', description: 'A document, by its name in the sf_files table.' } },
     required: ['id'],
     async run(c, a) {
       const s = await findSession(c, a.id);
@@ -593,7 +593,7 @@ export const OPS: Record<string, Op> = {
 
   skills_show: {
     manager: true,
-    description: 'One saved skill: its whole SKILL.md (frontmatter and instructions), and the older versions kept of it. version reads an older one; save on top of the version you read.',
+    description: 'One saved skill: its whole SKILL.md (frontmatter and instructions), and the older versions kept of it. version reads an older one; give the version you read as base when you save a change.',
     input: {
       name: { type: 'string', description: 'The skill name, as skills gives it.' },
       version: { type: 'integer', description: 'An older version (the last 20 are kept); default the current one.' },
