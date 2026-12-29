@@ -1,5 +1,6 @@
-# A version tag (v1.2.3, the version in package.json) becomes a GitHub release and the npm
-# package. docs/releasing.md has the steps. Started by hand it only builds the package, as a rehearsal.
+# A version tag (v1.2.3, the version in package.json) becomes a GitHub release and a version that
+# waits on npm until a maintainer approves it there. docs/releasing.md has the steps. Started by hand it
+# only builds the package, as a rehearsal.
 #
 # npm trusts this workflow by name (trusted publishing), so there is no npm token to keep
 # or leak, and npm records which commit and run built the package.
@@ -92,7 +93,7 @@ jobs:
         with: { name: package, path: out }
       # No token: npm trusts this workflow and environment for a package that exists
       # (docs/releasing.md, Settings on npm), and adds the provenance itself.
-      - name: Publish
+      - name: Hand it to npm, where it waits for a maintainer
         run: |
           case "$GITHUB_REF_NAME" in *-*) tag=next ;; *) tag=latest ;; esac
-          npm publish ./out/*.tgz --access public --tag "$tag"
+          npm stage publish ./out/*.tgz --access public --tag "$tag"

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { AgentMark } from './icons';
+import { AgentMark } from './agent-mark';
 import { agentName, ago, repoOf, stateOf } from '@/lib/format';
 import { plainLine } from '@/lib/markdown';
 import { personName } from '@/lib/overlap';

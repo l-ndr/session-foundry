@@ -32,10 +32,12 @@ after the system, so it never counts as "CI passed".
    ```
 
 4. Approve the run when GitHub asks: the `npm` environment waits for you.
+5. Approve the version on npmjs.com, in the package's **Staged Packages** tab, with your second factor.
+   Until then nobody can install it.
 
 `release.yml` checks the tag, builds the package, checks that the native programs in it
 are the ones `native.yml` built on main, tries it, makes the GitHub
-release with notes from the merged pull requests, and publishes to npm.
+release with notes from the merged pull requests, and hands the package to npm (`npm stage publish`).
 `v0.5.0-beta.1` goes to npm's `next` tag instead, so nobody gets it by accident. To
 rehearse without publishing, run the workflow by hand and download its package.
 A manual run only builds and tests the package, even when you select a tag.
@@ -49,7 +51,7 @@ A published version can't be changed. If one is bad, release a fix, and
 An add-on in `addons/` has its own version and its own package, and needs no release of sf:
 
 1. In a pull request: `cd addons/<name> && npm version patch --no-git-tag-version` (or `minor`). Merge it.
-2. Tag main, and approve the run:
+2. Tag main, and approve the run, then the version on npmjs.com, as for sf:
 
    ```sh
    git switch main && git pull
@@ -58,17 +60,17 @@ An add-on in `addons/` has its own version and its own package, and needs no rel
    ```
 
 `addon.yml` checks the tag, tries the package with the sf that is on npm, makes the GitHub release
-and publishes. A pull request that touches an add-on rehearses that, and publishes nothing.
+and hands the package to npm. A pull request that touches an add-on rehearses that, and publishes nothing.
 
 One that needs more than the [standard](addons.md#the-standard) has waits for an sf release that brings it.
 
 The first version of a new add-on goes up by hand, since npm trusts a workflow only for a package
-that exists. On main, with npm 11.15 or newer:
+that exists. On main (`npm trust` needs npm 11.15, newer than some Node versions bring, so npx gets it):
 
 ```sh
 cd addons/<name>
 npm login && npm publish --access public
-npm trust github session-foundry-<name> --file addon.yml --repo l-ndr/session-foundry --env npm --allow-publish
+npx -y npm@11.21 trust github session-foundry-<name> --file addon.yml --repo l-ndr/session-foundry --env npm --allow-stage-publish
 ```
 
 Then allow the tags `<name>-v*` in the `npm` environment, and add them to the ruleset for `v*`
@@ -89,8 +91,8 @@ On npmjs.com, in the settings of `session-foundry`:
 - **Trusted publisher:** GitHub Actions, this organization and repository, workflow `release.yml`,
   environment `npm`. Every field must match exactly, capitals too, and so must `repository.url` in
   `package.json`. If npm refuses a release, correct this and run the failed job again. The tag stays.
-- **Publishing access:** "Require two-factor authentication and disallow tokens", so that the workflow
-  is the only way in.
+  Leave "Allow npm publish" off, so that the workflow can only stage a version and npm asks you before it is public.
+- **Publishing access:** "Require two-factor authentication and disallow tokens", so that no token can publish.
 
 `sf-setup` is a command of this package, not a package of its own. The name is taken on npm with an
 empty version, because `npx sf-setup` would run whatever has it, and `sf-setup` is given a Supabase
@@ -110,7 +112,7 @@ GitHub keeps these outside the files. All are under Settings.
 - **Environments: `npm`,** with yourself as a required reviewer, and under "Deployment
   branches and tags" only the tag patterns `v*` and, for each add-on, `<name>-v*`. npm trusts the name of the workflow file
   and this environment, and a pushed tag runs the `release.yml` of its own commit. So
-  your approval is what stands between a tag and a publish. Leave "Prevent self-review"
+  your approval is what stands between a tag and npm, where a version waits for you once more. Leave "Prevent self-review"
   off if you are the only maintainer.
 - **Pages: Source, "GitHub Actions".** `docs.yml` publishes the documentation site. It makes the
   environment `github-pages`, which takes deployments from main only.

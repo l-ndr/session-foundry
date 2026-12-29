@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { Chain } from './chain';
-import { AgentMark } from './icons';
+import { AgentMark } from './agent-mark';
 import { QuickReply } from './quick-reply';
 import { Reply } from './reply';
 import { agentName, ago, attachCommand, progressOf, repoOf, stateOf } from '@/lib/format';

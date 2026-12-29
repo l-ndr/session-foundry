@@ -20,6 +20,8 @@ import { homeDir, makeStateDir, sfStateDir, stripControl as safe, writeJson } fr
 
 const STANDARD = 1;
 const MANIFEST = 'sf-addon.json';
+/** The shape of an SVG path and nothing else, since it is someone else's and goes into a web page. is_icon in addons.rs is the same. */
+const ICON = /^[Mm][\dMmZzLlHhVvCcSsQqTtAaEe+\-., ]{1,1999}$/;
 
 interface Manifest {
   standard: number;
@@ -28,6 +30,8 @@ interface Manifest {
   title: string;
   /** Its program, in its folder. */
   run: string;
+  /** What the web app shows its sessions with (ICON). */
+  icon?: string;
 }
 
 const listFile = () => path.join(sfStateDir(), 'addons.json');
@@ -52,6 +56,7 @@ function manifest(folder: string): Manifest {
   if (m?.standard !== STANDARD) throw new Error(`the add-on in ${folder} was made for another version of sf. Run sf upgrade, or get the add-on's newest version`);
   for (const k of ['name', 'title', 'run']) if (typeof m[k] !== 'string' || !m[k].trim()) throw new Error(`${MANIFEST} in ${folder} has no "${k}"`);
   if (!isSource(m.name) || isAgent(m.name)) throw new Error(`"${safe(m.name)}" can't be an add-on's name: small letters, digits and -, 30 at most, and not an agent's`);
+  if (m.icon !== undefined && !(typeof m.icon === 'string' && ICON.test(m.icon))) throw new Error(`"icon" in ${MANIFEST} in ${folder} is not the shape of an SVG path (its d), of 2000 characters at most`);
   if (!existsSync(path.join(folder, m.run))) throw new Error(`${safe(m.run)}, which ${MANIFEST} names, is not in ${folder}`);
   return m;
 }

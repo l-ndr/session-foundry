@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import Link from 'next/link';
-import { AgentMark, GitHubMark, Icon } from '@/components/icons';
+import { AgentMark } from '@/components/agent-mark';
+import { GitHubMark, Icon } from '@/components/icons';
 import { SIGN_IN_LINE } from '@/edition';
 import { DEMO } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';

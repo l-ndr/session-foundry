@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,7 @@ const run = () => {
   return existsSync(path.join(home, 'problem')) ? readFileSync(path.join(home, 'problem'), 'utf8') : null;
 };
 
+const ICON = 'M12 2 2 22h20z';
 const ANA = '447700900123@s.whatsapp.net';
 const GROUP = '120363000000000001@g.us';
 const DAY = Date.parse('2026-12-01T09:00:00Z') / 1000 - 978307200;
@@ -53,7 +54,12 @@ const read = (id: string) => readFileSync(file(id), 'utf8').trim().split('\n').m
 
 if (!skip) {
   mkdirSync(path.join(home, 'data'), { recursive: true });
-  writeFileSync(path.join(state, 'addons.json'), JSON.stringify({ whatsapp: path.join(PACKAGE_ROOT, 'addons', 'whatsapp') }));
+  // As it is, but for an icon, to see that go up.
+  const folder = path.join(tmp, 'addon');
+  cpSync(path.join(PACKAGE_ROOT, 'addons', 'whatsapp'), folder, { recursive: true });
+  const manifest = path.join(folder, 'sf-addon.json');
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest, 'utf8')), icon: ICON }));
+  writeFileSync(path.join(state, 'addons.json'), JSON.stringify({ whatsapp: folder }));
   sql(`
     create table ZWACHATSESSION (Z_PK integer primary key, ZSESSIONTYPE integer, ZCONTACTJID text, ZPARTNERNAME text, ZLASTMESSAGEDATE real);
     create table ZWAMESSAGE (Z_PK integer primary key, ZCHATSESSION integer, ZGROUPMEMBER integer, ZISFROMME integer, ZMESSAGETYPE integer, ZMESSAGEDATE real, ZMEDIAITEM integer, ZTEXT text, ZSTANZAID text);
@@ -176,6 +182,7 @@ test('every message goes up under its turn, redacted, and only to a project that
     const chat = (fake.tables.sf_sessions as any[]).find((s) => s.native_id === ids.ana);
     assert.ok(chat, said + (existsSync(path.join(state, 'daemon.log')) ? readFileSync(path.join(state, 'daemon.log'), 'utf8') : ''));
     assert.equal(chat.agent, 'whatsapp');
+    assert.equal(JSON.parse(readText(chat.meta)).icon, ICON);
     const mine = rows().filter((r) => r.session_id === chat.id).sort((a, b) => a.seq - b.seq).map((r) => [r.seq, JSON.parse(readText(r.body))] as [number, { role: string; text: string }]);
     assert.deepEqual(mine.map(([seq, m]) => [seq, m.role]), [[3, 'assistant'], [4, 'user'], [5, 'assistant'], [7, 'assistant'], [8, 'user'], [9, 'assistant']]);
     assert.match(mine.at(-1)![1].text, /Ana: use \[REDACTED/);

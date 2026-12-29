@@ -105,6 +105,7 @@ This is version 1. sf refuses an add-on made for another version, and says so.
 | `standard` | `1` |
 | `name` | The command, and the `agent` its sessions have: small letters, digits and `-`, 30 at most, starting with a letter. Not an agent's name or a command of sf's |
 | `title` | What it brings, in a few words |
+| `icon` | Optional: what the web app shows its sessions with, in one colour. The `d` of one filled SVG path on a grid of 24 by 24, 2000 characters at most. sf takes only that shape and no file, so that nothing in it can run or load anything. A new one shows once a message comes in. Without one it is a speech bubble |
 | `run` | The program, in this folder. sf starts a `.js` or `.mjs` file with its own Node (22 or newer), and anything else directly |
 
 **How sf runs it**

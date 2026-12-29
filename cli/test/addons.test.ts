@@ -68,6 +68,10 @@ test('what it prints wrong is said, and what it printed before that is kept', { 
   assert.equal(listSessions()[0].lastMessage, 'thanks', 'no messages: what there was stays');
   manifest({ standard: 2 });
   assert.match(addonStates()[0].problem!, /another version of sf/);
+  manifest({ icon: 'M0 0"/><script>' });
+  assert.match(addonStates()[0].problem!, /"icon" in sf-addon.json .* is not the shape of an SVG path/);
+  manifest({ icon: 'M12 2 2 22h20z' });
+  assert.equal(addonStates()[0].title, 'Notes');
   manifest({});
 });
 
