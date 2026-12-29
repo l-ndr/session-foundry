@@ -34,7 +34,7 @@ test('key wrapping: right secret unwraps, wrong one fails', () => {
   const key = newContentKey();
   const w = wrapKey(key, 'correct horse battery', FAST);
   assert.deepEqual(unwrapKey(w, 'correct horse battery'), key);
-  assert.throws(() => unwrapKey(w, 'wrong'), /Wrong passphrase/);
+  assert.throws(() => unwrapKey(w, 'wrong'), /does not open the key/);
   const code = newRecoveryCode();
   assert.match(code, /^([A-Z2-9]{5}-){5}[A-Z2-9]{5}$/);
 });

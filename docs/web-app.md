@@ -66,7 +66,7 @@ The link works once, within the hour. For a new one, start the app again, or run
 
 To add another computer to your project, open **Machines**, **Add a machine**, and press **Get a code**.
 The page has the command that asks for it. Or run `sf trust machine` on a computer that is in: its code
-needs no passphrase.
+needs no recovery code.
 
 Only this computer can open it, and your data stays in your own Supabase project.
 On another computer, start it there the same way.

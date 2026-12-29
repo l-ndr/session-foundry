@@ -19,48 +19,43 @@ import { loadProject, saveProject, secureUrl, Supabase, type Fetch, type Project
 
 const out = (s: string) => process.stdout.write(s + '\n');
 
+type Project = Pick<ProjectConfig, 'site' | 'url' | 'anonKey'>;
+
 /**
- * sf login <website>: which project that website is for. The site says its
- * address and its publishable key, so neither has to be in a command. Whoever
- * names a site trusts it with their sessions, as with --url: https only, and
- * no redirect is followed to another one.
+ * sf login <address>: which project that is. A website such as sessionfoundry.ai names the one it
+ * is for; a Supabase project says its own publishable key, through sf-pair. So no command has a key
+ * in it. Whoever names an address trusts it with their sessions: https only, and no redirect is
+ * followed to another one.
  */
-export async function siteProject(site: string, fetchImpl: Fetch = lightFetch): Promise<Pick<ProjectConfig, 'site' | 'url' | 'anonKey'>> {
-  const full = /^https?:\/\//i.test(site) ? site : `https://${site}`;
+export async function projectAt(address: string, fetchImpl: Fetch = lightFetch): Promise<Project> {
+  const full = /^https?:\/\//i.test(address) ? address : `https://${address}`;
   const at = URL.canParse(full) ? new URL(full) : undefined;
   // A code given here would end up in the shell's history, and is no address.
   if (!at || (!at.hostname.includes('.') && at.hostname !== 'localhost') || at.pathname !== '/' || at.search || at.hash) {
-    throw new Error(`"${site}" is not a website, such as sessionfoundry.ai. A code goes in when sf login asks for it.`);
+    throw new Error(`"${address}" is not an address, such as sessionfoundry.ai or <project-ref>.supabase.co. A code goes in when sf login asks for it.`);
   }
   secureUrl(at.href);
-  const res = await fetchImpl(new URL('/.well-known/session-foundry.json', at).href).catch((err: Error) => {
-    throw new Error(`Could not reach ${at.host}: ${err.message}`);
-  });
-  const said = res.ok ? await res.json().catch(() => undefined) : undefined;
-  const { url, anon_key: anonKey } = said ?? {};
-  if (typeof url !== 'string' || typeof anonKey !== 'string' || !/^[\w.-]+$/.test(anonKey)) throw new Error(`${at.host} is not a Session Foundry website, or one that sf can't join. Check the address.`);
-  return { site: at.protocol === 'https:' ? at.host : at.origin, url: new URL(secureUrl(url)).origin, anonKey };
-}
-
-async function projectSettings(opts: { site?: string; url?: string; anonKey?: string }): Promise<ProjectConfig> {
-  const saved = loadProject();
-  if (opts.site && (opts.url || opts.anonKey)) throw new Error('Give a website, or --url and --anon-key, not both.');
-  // Signing in again goes back to the same website, unless another project is named.
-  const site = opts.site ?? (opts.url || opts.anonKey ? undefined : saved?.site);
-  if (site) {
-    const project = await siteProject(site);
-    if (isSecretKey(project.anonKey)) throw new Error(SECRET_KEY);
-    return { ...saved, ...project };
+  const says = async (where: string): Promise<{ url?: unknown; anon_key?: unknown } | undefined> => {
+    const res = await fetchImpl(new URL(where, at).href).catch((err: Error) => {
+      throw new Error(`Could not reach ${at.host}: ${err.message}`);
+    });
+    return res.ok ? ((await res.json().catch(() => undefined)) ?? {}) : undefined;
+  };
+  const website = await says('/.well-known/session-foundry.json');
+  const { url, anon_key: anonKey } = website ?? { ...(await says('/functions/v1/sf-pair')), url: at.origin };
+  if (typeof url !== 'string' || typeof anonKey !== 'string' || !/^[\w.-]+$/.test(anonKey)) {
+    throw new Error(`${at.host} is not a Session Foundry website, nor a Supabase project that is ready for this sf. Check the address; if it is your own project, run sf-setup.`);
   }
-  if (!(opts.url ?? saved?.url)) out(dim('sf trust machine, on a machine that is set up, prints this command filled in. No project yet? Press Ctrl-C and run sf-setup.'));
-  const url = opts.url ?? saved?.url ?? (await ask('Supabase project URL (https://<ref>.supabase.co):'));
-  const anonKey = opts.anonKey ?? saved?.anonKey ?? (await ask("Project's publishable (anon) key:"));
-  if (!/^https:\/\//.test(url)) throw new Error('The project URL should start with https://');
-  if (isSecretKey(anonKey)) throw new Error(SECRET_KEY);
-  return { ...saved, site: undefined, url: url.replace(/\/$/, ''), anonKey };
+  if (isSecretKey(anonKey)) throw new Error(`${at.host} gave a secret key, which must never be on a machine. sf needs the publishable one.`);
+  return { site: !website ? undefined : at.protocol === 'https:' ? at.host : at.origin, url: new URL(secureUrl(url)).origin, anonKey };
 }
 
-const SECRET_KEY = 'That is a secret key, which bypasses row-level security. sf needs the publishable (anon) key.';
+/** Signing in again goes back to the same address, unless another is named. */
+async function projectSettings(address: string | undefined): Promise<ProjectConfig> {
+  const saved = loadProject();
+  const to = address ?? saved?.site ?? (saved ? undefined : await ask('Address (sessionfoundry.ai, or <project-ref>.supabase.co for a project of your own; none yet? Press Ctrl-C and run sf-setup):'));
+  return to === undefined ? saved! : { ...saved, ...(await projectAt(to)) };
+}
 
 /** A key that must never be stored on a machine, whoever passes it. */
 export function isSecretKey(key: string): boolean {
@@ -84,19 +79,6 @@ async function signIn(sb: Supabase, email: string) {
   const answer = (await ask(`Enter the code or link Supabase emailed to ${email}:`)).trim();
   if (/^https?:\/\//i.test(answer)) await sb.verifyLink(answer);
   else await sb.verifyCode(email, answer.replace(/\s/g, ''));
-}
-
-async function newPassphrase(): Promise<string> {
-  for (;;) {
-    const a = await askSecret('Choose a passphrase (12+ characters; it protects control of your machines, and a new one may ask for it):');
-    if (a.length < 12) {
-      out('Too short.');
-      continue;
-    }
-    const b = await askSecret('Type it again:');
-    if (a === b) return a;
-    out("They didn't match.");
-  }
 }
 
 /**
@@ -129,8 +111,8 @@ export async function registerMachine(sb: Supabase, cfg: ProjectConfig): Promise
   return { ...cfg, machineId, machineName: name };
 }
 
-/** The key, wrapped both ways. */
-type Keyring = { by_passphrase: WrappedKey; by_recovery: WrappedKey };
+/** The key, locked with the recovery code. */
+type Keyring = { by_recovery: WrappedKey };
 
 /** Recovery codes are compared without case, spaces or dashes, so any way of typing one works. */
 export function normalizeRecovery(code: string): string {
@@ -154,29 +136,41 @@ async function createKey(sb: Supabase): Promise<Buffer> {
   out('');
   out('This is your first machine.');
   out('Session content is redacted on your machines and stored readable, so Supabase can search it.');
-  out('A passphrase protects remote control: commands between your machines are encrypted and signed with it.');
-  const pass = await newPassphrase();
+  out('Commands between your machines are encrypted and signed with a key that only they have.');
   const key = newContentKey();
-  const recovery = newRecoveryCode();
-  const mine = wrapKey(key, pass);
-  await sb.insert('sf_keyring', { by_passphrase: mine, by_recovery: wrapKey(key, normalizeRecovery(recovery)) });
-  const showRecovery = () => {
-    out('');
-    out(bold(`Recovery code: ${recovery}`));
-    out('Save it in your password manager. If you forget your passphrase, it is the only way to set a new one.');
-  };
+  const code = newRecoveryCode();
+  const mine = wrapKey(key, normalizeRecovery(code));
+  await sb.insert('sf_keyring', { by_recovery: mine });
   // Set up at the same moment on two machines, the first key there is the one.
-  const [ring] = await sb.select<Keyring>('sf_keyring', 'select=*').catch((err) => {
-    showRecovery(); // the key is saved, and nothing shows this again
+  const [ring] = await sb.select<Keyring>('sf_keyring', 'select=by_recovery').catch((err) => {
+    showRecovery(code); // the key is saved, and nothing shows this again
     throw err;
   });
-  if (ring && ring.by_passphrase.wrapped !== mine.wrapped) {
-    out('Another machine of yours set its passphrase first, so this one uses that.');
+  if (ring && ring.by_recovery.wrapped !== mine.wrapped) {
+    out('Another machine of yours made its key first, so this one uses that.');
     return unlock(ring);
   }
-  showRecovery();
+  showRecovery(code);
   await ask('Press Enter once it is saved.');
   return key;
+}
+
+function showRecovery(code: string) {
+  out('');
+  out(bold(`Recovery code: ${code}`));
+  out('Save it in your password manager. It lets a new machine in when you have none at hand to make a code.');
+}
+
+/** sf trust recovery: a new recovery code. The old one works until the person has saved this one. */
+export async function newRecovery(conn: Connection): Promise<void> {
+  const code = newRecoveryCode();
+  showRecovery(code);
+  out('Until you go on, the old one still works.');
+  await ask('Press Enter once it is saved.');
+  // by_passphrase: what an sf before 0.4 locked the key with too. It goes with the old code.
+  const locked = wrapKey(Buffer.from(getSecret('content-key')!, 'base64'), normalizeRecovery(code));
+  await conn.sb.update('sf_keyring', `owner_id=eq.${await conn.sb.userId()}`, { by_recovery: locked, by_passphrase: null, rotated_at: new Date().toISOString() });
+  out('Done: only the new code works now.');
 }
 
 /**
@@ -248,38 +242,34 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
 }
 
 /**
- * sf login: sign in with a one-time code from the web app or sf trust machine,
- * or with an emailed code, then unlock the remote-control key with the
- * passphrase (a code from sf trust machine brings the key along, so no
- * passphrase). The first machine makes that key. Through a website it is
- * always a code, never an email: whoever has the website can make one.
+ * sf login: sign in with a one-time code (sf trust machine, the web app or sf-setup), or, in a
+ * project of one's own, with an emailed one. A code from sf trust machine brings the key for remote
+ * control; otherwise the first machine makes it, and the next ones open it with the recovery code.
+ * Through a website it is always a code, never an email: whoever has the website can make one.
  */
-export async function login(opts: { site?: string; url?: string; anonKey?: string; email?: string; recovery?: boolean }) {
+export async function login(opts: { address?: string; email?: string }) {
   if (!process.stdin.isTTY) {
-    const args = [opts.site, opts.url && `--url ${opts.url}`, opts.anonKey && `--anon-key ${opts.anonKey}`, opts.email && `--email ${opts.email}`, opts.recovery && '--recovery'].filter(Boolean);
-    throw new Error(`sf login asks for a code that only the user types. For them to run in their own terminal: ${['sf login', ...args].join(' ')}`);
+    throw new Error(`sf login asks for a code that only the user types. For them to run in their own terminal: ${['sf login', opts.address, opts.email && `--email ${opts.email}`].filter(Boolean).join(' ')}`);
   }
   const before = loadProject();
-  let cfg = await projectSettings(opts);
+  let cfg = await projectSettings(opts.address);
   const sb = new Supabase(cfg);
   let email: string;
   let paired: Buffer | undefined;
   if (cfg.site && opts.email) throw new Error(`Through ${cfg.site} you sign in with a code from its Add a machine page, not by email. Run: sf login ${cfg.site}`);
-  // Without a website, an email or the recovery code given means the email way; otherwise a pairing code first.
   const code = cfg.site
-    ? await ask(`Code from Add a machine on ${cfg.site}, or from "sf trust machine" on a machine that is set up:`)
-    : opts.email || opts.recovery ? '' : (await ask('Code from "sf trust machine" on a machine that is set up, or from Add a machine in your web app (or press Enter to sign in by email):')).trim();
+    ? await ask(`Code from Add a machine on ${cfg.site}, or from "sf trust machine" on a machine that is in:`)
+    : opts.email ? '' : (await ask('Code from sf-setup, from "sf trust machine" on a machine that is in, or from Add a machine in your web app (or press Enter to sign in by email):')).trim();
   if (code || cfg.site) {
     const r = await pairIn(sb, code);
     email = r.email;
-    // With --recovery the passphrase is what is being replaced, so the key is opened by the recovery code all the same.
-    paired = opts.recovery ? undefined : r.key;
+    paired = r.key;
     out(`That code is for ${email}. If this is not your account, press Ctrl-C.`);
   } else {
     email = opts.email ?? cfg.email ?? (await ask('Email:'));
     await signIn(sb, email);
   }
-  const key = paired ?? (await projectKey(sb, opts.recovery));
+  const key = paired ?? (await projectKey(sb));
   cfg = await registerMachine(sb, signedInAs(before, { ...cfg, email }));
   sb.saveSession();
   setSecret('content-key', key.toString('base64'));
@@ -294,26 +284,20 @@ export async function login(opts: { site?: string; url?: string; anonKey?: strin
 export const moved = (before: ProjectConfig | undefined, now: ProjectConfig) => Boolean(before?.machineId && (before.url !== now.url || before.machineId !== now.machineId));
 
 /** The key your machines share: made by the first one, opened by the others. */
-export async function projectKey(sb: Supabase, recovery = false): Promise<Buffer> {
-  const [ring] = await sb.select<Keyring>('sf_keyring', 'select=*');
-  if (!ring) return createKey(sb);
-  const key = await unlock(ring, recovery);
-  if (recovery) {
-    out('Unlocked with the recovery code. Choose a new passphrase:');
-    await sb.update('sf_keyring', `owner_id=eq.${await sb.userId()}`, { by_passphrase: wrapKey(key, await newPassphrase()), rotated_at: new Date().toISOString() });
-  }
-  return key;
+export async function projectKey(sb: Supabase): Promise<Buffer> {
+  const [ring] = await sb.select<Keyring>('sf_keyring', 'select=by_recovery');
+  return ring ? unlock(ring) : createKey(sb);
 }
 
-/** The content key, once the passphrase or the recovery code opens it: three tries. */
-async function unlock(ring: Keyring, recovery = false): Promise<Buffer> {
+/** The content key, once the recovery code opens it: three tries. */
+async function unlock(ring: Keyring): Promise<Buffer> {
+  out(dim('This code brings no key for remote control. At a machine that is in? Press Ctrl-C and use a code from sf trust machine there: it does, and so needs no recovery code.'));
   for (let tries = 1; ; tries++) {
-    const secret = await askSecret(recovery ? 'Recovery code:' : 'Session Foundry passphrase:');
     try {
-      return recovery ? unwrapKey(ring.by_recovery, normalizeRecovery(secret)) : unwrapKey(ring.by_passphrase, secret);
+      return unwrapKey(ring.by_recovery, normalizeRecovery(await askSecret('Recovery code (sf trust recovery, on a machine that is in, makes a new one):')));
     } catch (err) {
       if (tries >= 3) throw err;
-      out(`That ${recovery ? 'recovery code' : 'passphrase'} doesn't open it, try again.`);
+      out("That recovery code doesn't open it, try again.");
     }
   }
 }

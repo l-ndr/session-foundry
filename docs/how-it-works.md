@@ -325,13 +325,14 @@ code. Your machines check that signature before they take anything from the brow
 
 The web app makes codes too, on its **Add a machine** page, for whoever is signed in there. Such a
 code signs a machine in, but brings no key, because the web app never has it: the new
-machine asks for your passphrase, or has you choose one if it is the first. The app's server makes the
+machine asks for your recovery code, or shows you one to save if it is the first. The app's server makes the
 code and shows it to you; Supabase gets the same name and hash as above. A new code ends the
-one before, and signing out ends it as well.
+one before, and signing out ends it as well. A code from `sf-setup`, for the first machine of a
+project, is one of this kind too, made for the email you gave.
 
-With `sf login <website>`, sf asks that website which project it is for
-(`/.well-known/session-foundry.json`: the project's address and its public key).
-It always takes a code there, never an email.
+`sf login <address>` takes a website or a project. sf asks the website which project it is for
+(`/.well-known/session-foundry.json`: the project's address and its public key), and
+always takes a code there, never an email. A project says its own public key, through the `sf-pair` function.
 
 ## Security
 
@@ -342,9 +343,9 @@ It always takes a code there, never an email.
   sends them. Your Supabase login alone is not enough to read or forge one, or
   to let a [teammate](teams.md#working-in-a-teammates-session) send one: a
   machine takes a team's commands only after you agreed to that on it, with your keys.
-- **The key for that** is stored in Supabase only locked with your passphrase and
-  with your recovery code. If you lose both, no new machine can join remote
-  control, but your history stays readable.
+- **The key for that** is stored in Supabase only locked with your recovery code. Any
+  machine that is in can make a new one (`sf trust recovery`). If you lose the code and
+  every machine, no new machine can join remote control, but your history stays readable.
 - **A machine you lose** is cut off with `sf trust rm <name>`, at once and
   for good. Supabase can't end one sign-in alone, so every other one of yours ends
   with it: your other machines, every API token and the web app. Run `sf login`
@@ -367,7 +368,7 @@ loads as WebAssembly before applying SQL. In a checkout, rebuild it with
 `npm run native` if that check fails. If PostgreSQL rolls back the schema
 because of a deadlock, setup retries it up to twice before stopping.
 During `sf login`, the new credentials
-stay in memory until this machine registers. Cancelling at the passphrase
+stay in memory until this machine registers. Cancelling at the recovery code
 prompt leaves the previous login in place.
 
 `sf doctor` checks that the machine is registered and probes Storage without
@@ -404,9 +405,9 @@ it needs.
    limits guesses at a code by the address they come from, not by the account,
    so the code's length is what protects it, and the link in the email with it.
 
-4. On the first machine, sign in with the project's publishable key (Project
-   Settings, API Keys):
+4. On the first machine, sign in with an emailed code. On the free plan the email has a
+   link instead: copy it without opening it, and paste it where sf asks.
 
    ```sh
-   sf login --url https://<project-ref>.supabase.co --anon-key <publishable key> --email <your email>
+   sf login <project-ref>.supabase.co --email <your email>
    ```

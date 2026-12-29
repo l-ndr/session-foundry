@@ -110,13 +110,9 @@ sf-setup
 
 It asks for a Supabase [access token](https://supabase.com/dashboard/account/tokens),
 which project to use and your email, and sets the project up so that only you can
-use it. Then it prints the `sf login` command that signs this machine in. There
-you choose a passphrase, which protects control of your machines, and save a
-recovery code. After that, the machine syncs in the background.
-
-On the free plan the sign-in email has a link instead of a code: copy the link
-without opening it, and paste it where sf asks. That email only goes to
-members of your Supabase organization, so use the address you signed up with.
+use it. Then it shows the `sf login` command that signs this machine in, and a
+one-time code for it. `sf login` shows a recovery code: save it. You need it only
+to add a machine when you have none at hand.
 
 **Every other machine.**
 
@@ -126,7 +122,7 @@ members of your Supabase organization, so use the address you signed up with.
 
    ```sh
    npm install -g session-foundry
-   sf login --url https://<project-ref>.supabase.co --anon-key <publishable key>
+   sf login <project-ref>.supabase.co
    ```
 
    Or paste the line it also prints into Claude Code or Codex there, which does
@@ -138,8 +134,7 @@ typing `/hooks` in Codex once per account, so that Codex trusts sf's hooks.
 `sf machines` should show the machine online within a minute.
 
 A code from **Add a machine** in the [web app](docs/web-app.md) works too, with your
-passphrase. Without a code, press Enter: it asks for your email, the emailed code and
-your passphrase (`sf login --recovery` if you forgot it).
+recovery code. Lost that? `sf trust recovery` on any machine that is in makes a new one.
 
 **Who has access.** `sf trust` lists every machine, browser, app and token that can
 reach your sessions. `sf trust rm <name>` removes one, such as a machine you lost.

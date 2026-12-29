@@ -153,7 +153,7 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
 }
 
 /// NEEDS_SETUP_ADDONS in cli/src/sync/supabase.ts.
-const SETUP_FOR_ADDONS: u64 = 21;
+const SETUP_FOR_ADDONS: u64 = 22;
 
 pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.

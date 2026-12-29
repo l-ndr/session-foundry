@@ -16,7 +16,7 @@ const { allOk } = await import('../src/doctor.js');
 const { syncStatus } = await import('../src/sync/status.js');
 const { installSkills, skillsInstalled, uninstallSkills } = await import('../src/skills.js');
 const { loadProject, NEEDS_SETUP, projectBehind, saveProject, Supabase } = await import('../src/sync/supabase.js');
-const { isSecretKey, isSignUpRefused, projectKey } = await import('../src/sync/signin.js');
+const { isSecretKey, isSignUpRefused, newRecovery, projectKey } = await import('../src/sync/signin.js');
 const { deriveKeys, newContentKey, wrapKey } = await import('../src/sync/crypto.js');
 const { ensureDeviceKey, nameTag, signWith } = await import('../src/remote/device.js');
 const { setSecret } = await import('../src/sync/credstore.js');
@@ -62,21 +62,26 @@ async function typing<T>(answers: string[], run: () => Promise<T>): Promise<{ re
   }
 }
 
-test('the first sf login makes the key, and the next ones open it with the passphrase or the recovery code', async () => {
+test('the first sf login makes the key, and the next ones open it with the recovery code', async () => {
   setSecret('refresh-token', 'fake-refresh');
   const fake = fakeSupabase();
   fake.tables.sf_keyring = [];
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
-  const pass = 'a long enough one';
-  const first = await typing(['short', pass, pass, ''], () => projectKey(sb));
+  const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon' };
+  const sb = new Supabase(cfg, fake.impl);
+  const first = await typing([''], () => projectKey(sb));
   const [ring] = fake.tables.sf_keyring;
-  assert.ok(!JSON.stringify(ring).includes(first.result.toString('base64')), 'the key is stored locked');
-  assert.deepEqual((await typing(['a wrong one', pass], () => projectKey(sb))).result, first.result);
-  const recovery = /Recovery code: ([A-Z0-9-]+)/.exec(first.screen)![1];
-  ring.owner_id = 'user-1';
-  const next = 'another long one';
-  assert.deepEqual((await typing([recovery.toLowerCase(), next, next], () => projectKey(sb, true))).result, first.result);
-  assert.deepEqual((await typing([next], () => projectKey(sb))).result, first.result);
+  const codeOn = (screen: string) => /Recovery code: ([A-Z0-9-]+)/.exec(screen)![1];
+  const recovery = codeOn(first.screen);
+  assert.ok(!JSON.stringify(ring).includes(first.result.toString('base64')) && !JSON.stringify(ring).includes(recovery), 'the key is stored locked');
+  assert.deepEqual((await typing(['a wrong one', recovery.toLowerCase()], () => projectKey(sb))).result, first.result);
+  // A new recovery code: the old one, and a passphrase from an older sf, open nothing any more.
+  Object.assign(ring, { owner_id: 'user-1', by_passphrase: wrapKey(first.result, 'a long enough one') });
+  setSecret('content-key', first.result.toString('base64'));
+  const again = await typing([''], () => newRecovery({ sb, cfg, keys: undefined } as any));
+  assert.equal(ring.by_passphrase, null);
+  assert.notEqual(codeOn(again.screen), recovery);
+  assert.deepEqual((await typing([recovery, codeOn(again.screen)], () => projectKey(sb))).result, first.result);
+  await assert.rejects(typing([recovery, recovery, recovery], () => projectKey(sb)), /does not open/);
 });
 
 test('two machines set up at the same moment end with one key', async () => {
@@ -84,15 +89,15 @@ test('two machines set up at the same moment end with one key', async () => {
   const fake = fakeSupabase();
   fake.tables.sf_keyring = [];
   const other = newContentKey();
-  const [mine, theirs] = ['a long enough one', 'the other passphrase'];
-  // The other machine's key arrives while this one's is being typed.
+  const theirs = 'ABCDE-FGHJK';
+  // The other machine's key arrives while this one makes its own.
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, (async (url: any, init: any) => {
     if (init?.method !== 'POST' || !String(url).includes('sf_keyring')) return fake.impl(url, init);
     assert.match(new Headers(init.headers).get('prefer')!, /ignore-duplicates/);
-    fake.tables.sf_keyring = [{ owner_id: 'user-1', by_passphrase: wrapKey(other, theirs), by_recovery: wrapKey(other, 'X') }];
+    fake.tables.sf_keyring = [{ owner_id: 'user-1', by_recovery: wrapKey(other, theirs) }];
     return new Response(null, { status: 201 });
   }) as typeof fetch);
-  const { result, screen } = await typing([mine, mine, theirs], () => projectKey(sb));
+  const { result, screen } = await typing([theirs], () => projectKey(sb));
   assert.match(screen, /Another machine of yours/);
   assert.deepEqual(result, other);
 });
@@ -112,8 +117,7 @@ test('a chat saved before the first machine does not stand in the way of making 
   fake.tables.sf_keyring = [];
   fake.tables.sf_machines.push({ id: 'chats', name: 'web', platform: 'web' });
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
-  const pass = 'a long enough one';
-  assert.equal((await typing([pass, pass, ''], () => projectKey(sb))).result.length, 32);
+  assert.equal((await typing([''], () => projectKey(sb))).result.length, 32);
 });
 
 test('a value the credential store did not take is read before the older one it still has', { skip: process.platform !== 'linux' }, () => {
@@ -160,9 +164,9 @@ test('a project is behind when its setup is older than this sf needs, or was nev
 test('the text for another machine has what it needs and nothing secret', () => {
   setSecret('refresh-token', 'fake-refresh');
   const text = inviteText();
-  assert.match(text, /sf login --url https:\/\/abc\.supabase\.co --anon-key sb_publishable_fake$/m, 'no --email: that skips the pairing code');
+  assert.match(text, /^  sf login abc\.supabase\.co$/m, 'no --email: that skips the code');
   assert.match(text, /sf-setup\/SKILL\.md/);
-  assert.ok(!text.includes('fake-refresh'));
+  assert.ok(!text.includes('fake-refresh') && !text.includes('sb_publishable_fake'));
   assert.ok(!/https?:\/\/[^/\s]*@/.test(text), 'no login in the repo address');
   // Joined through a website, the other machine does too: nothing of the project is in the command.
   const joined = loadProject()!;
@@ -393,6 +397,8 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
   fake.tables.sf_browsers.push(letIn(BROWSER, 'Chrome on macOS'), { ...letIn(FORGED, 'Safari'), sig: 'AAAA' }, letIn(APP, 'Claude', 'app-'));
   fake.tables.sf_tokens.push({ id: TOKEN, name: 'ci', created_at: at, last_used_at: null, scope: { projects: ['payments'], actions: ['sf:ReadSession'] }, app: null }, { id: APPTOKEN, name: 'app Claude', created_at: at, last_used_at: at, scope: null, app: APP });
 
+  fake.tables.sf_keyring = [{ owner_id: 'user-1', created_at: '2026-12-01T00:00:00Z', rotated_at: at }];
+
   const { list } = await access(conn);
   const of = (x: string) => list.find((a) => a.id === x)!;
   assert.deepEqual([of(ME).access, of(ME).thisMachine, of(NEW).access, of(OLD), of(WEB).access], ['full', true, 'full', undefined, 'none']);
@@ -401,6 +407,7 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
   assert.deepEqual([of(APP).kind, of(APP).name, of(APP).access, of(APP).lastUsed, of(APPTOKEN)], ['app', 'app Claude', 'control', at, undefined], 'an app and its token are one');
   assert.deepEqual([of(TOKEN).kind, of(TOKEN).access, of(TOKEN).note], ['token', 'read', 'only projects payments; sf:ReadSession']);
   assert.equal(of(LOST).name, LOST.slice(0, 8));
+  assert.deepEqual([of('recovery').kind, of('recovery').since], ['recovery', at], 'the recovery code is a way in too');
 
   const said: string[] = [];
   const told: string[] = [];
@@ -414,6 +421,8 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
   const rm = (name: string, ask: (q: string) => Promise<boolean> = yes) => remove(conn, name, ask);
   const when = (x: string) => fake.tables.sf_machines.find((m) => m.id === x).revoked_at;
 
+  await assert.rejects(rm('recovery code'), /exit/);
+  assert.match(said.pop()!, /always one recovery code/);
   await rm('Chrome on macOS');
   await rm('ci');
   await rm('app Claude');

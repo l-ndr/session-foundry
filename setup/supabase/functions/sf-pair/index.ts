@@ -1,5 +1,9 @@
-// sf-pair: signs a new machine in with a one-time code from `sf trust machine` or
-// the web app, instead of an emailed one.
+// sf-pair: signs a new machine in with a one-time code from `sf trust machine`,
+// the web app or sf-setup, instead of an emailed one.
+//
+// GET: the project's publishable key, public by design, so that `sf login
+// <project-ref>.supabase.co` needs no key in the command (projectAt in
+// cli/src/sync/signin.ts).
 //
 // POST { id, auth } from a machine that has no session yet: the name of the
 // code's row and the proof of the code, both made from the whole code with
@@ -10,6 +14,8 @@
 // admin API, which sends no email, and returns its hash. The machine then
 // signs in with it as it would with the link from an email, so the session
 // it gets is its own and nothing long-lived passes through here.
+// A code from sf-setup names an email instead of an owner: the same call then makes
+// the account, if the project lets that email have one (sf_guard_signup).
 // Also returned: the owner's email and, for a code from `sf trust machine`, that
 // machine and the content key wrapped for the code (only the code opens it).
 //
@@ -42,26 +48,27 @@ async function call(method: string, path: string, body?: unknown) {
 const refuse = (status: number, error: string) => Response.json({ error }, { status });
 
 Deno.serve(async (req: Request) => {
+  if (req.method === 'GET') return Response.json({ anon_key: projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY') });
   if (req.method !== 'POST') return refuse(405, 'POST only');
   try {
     const body = await req.json().catch(() => ({}));
     const id = typeof body.id === 'string' ? body.id : '';
     const auth = typeof body.auth === 'string' ? body.auth : '';
-    if (!/^[0-9a-f]{32}$/.test(id) || !/^[0-9a-f]{64}$/.test(auth)) return refuse(400, 'That is not a pairing code (another version of sf made it; run sf upgrade).');
+    if (!/^[0-9a-f]{32}$/.test(id) || !/^[0-9a-f]{64}$/.test(auth)) return refuse(400, 'That is not a one-time code (another version of sf made it; run sf upgrade).');
     const rows = await call('POST', '/rest/v1/rpc/sf_pair_claim', { p_id: id, p_auth: auth });
     const row = rows?.[0];
     // One answer for wrong, used and old codes, so a guess learns nothing.
-    if (!row?.owner_id) return refuse(403, 'That code is wrong, used or more than 10 minutes old.');
-    const user = await call('GET', `/auth/v1/admin/users/${row.owner_id}`);
-    if (!user?.email) throw new Error('the owner has no email');
-    const link = await call('POST', '/auth/v1/admin/generate_link', { type: 'magiclink', email: user.email });
+    if (!row?.owner_id && !row?.email) return refuse(403, 'That code is wrong, used or more than 10 minutes old.');
+    const email = row.owner_id ? (await call('GET', `/auth/v1/admin/users/${row.owner_id}`))?.email : row.email;
+    if (!email) throw new Error('the owner has no email');
+    const link = await call('POST', '/auth/v1/admin/generate_link', { type: 'magiclink', email });
     // GoTrue answers with the token at the top level; supabase-js wraps it in properties.
     const p = link?.properties ?? link;
     if (!p?.hashed_token) throw new Error('no sign-in token');
     return Response.json({
       token_hash: p.hashed_token,
       type: p.verification_type ?? 'magiclink',
-      email: user.email,
+      email,
       wrapped_key: row.wrapped_key,
       machine_id: row.machine_id,
     });

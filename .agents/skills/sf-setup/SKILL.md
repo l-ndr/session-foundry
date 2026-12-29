@@ -22,12 +22,12 @@ them start, answer, stop and delete them there. While it runs, `sf mcp --local` 
 | --- | --- |
 | Check Node and git, clone, build, link | Sign in to GitHub, Claude Code and Codex |
 | Give the user the exact command for their part | First machine: create the Supabase project, and run `sf-setup` with an access token |
-| Say what comes next | `sf login`: the one-time code, or emailed code and passphrase; yes or no to remote control |
+| Say what comes next | `sf login`: the one-time code, saving the recovery code, yes or no to remote control |
 | Check that everything works | `sf trust`: letting anything in, or removing it |
 
 Ground rules:
 
-- **Never** ask for the passphrase, recovery code, an access token, the
+- **Never** ask for the recovery code, an access token, the
   one-time code or the emailed code in the chat, and never pass them as arguments or environment
   variables. `sf-setup`, `sf login` and `sf trust machine` need a real terminal and
   stop without one. Give the user the exact command, say what it will
@@ -146,20 +146,15 @@ database and the Edge Functions. It keeps the token only if the user says yes
 (in the OS credential store). It is safe to run again. If the project already
 belongs to a machine that is set up, this one should join instead (step 4).
 
-It ends with the `sf login` command for this machine, filled in. **The user runs
-that** in the same terminal. It asks for:
+It ends with the `sf login` command for this machine and a one-time code (10 minutes;
+`sf-setup --email <their email>` again shows a new one). **The user runs
+that** in the same terminal. It:
 
-1. The 10-digit code emailed to them, which works for 10 minutes. On a
-   free-tier project the email has a link instead: they copy it without opening
-   it and paste it at the same prompt. Supabase's own email service only sends
-   to members of their Supabase organization, a few emails an hour.
-2. A passphrase of 12 or more characters, typed twice. It encrypts and signs
-   remote control, which updates and sign-ins between machines use too.
-   Session content itself is redacted and stored readable, so it can be
-   searched.
-3. A recovery code to save in their password manager. Without the passphrase
-   and the recovery code, new machines can't join remote control.
-4. Whether their other machines and agents may use sf here.
+1. Asks for the code. They type it, it never goes in the chat.
+2. Shows a recovery code, to save in their password manager. It lets a new machine in
+   when they have none at hand to make a code. Any machine that is in makes a new
+   one with `sf trust recovery`.
+3. Asks whether their other machines and agents may use sf here.
 
 Then it starts syncing in the background. Go to step 5.
 
@@ -171,24 +166,22 @@ token") does the same by hand.
 **The user runs**, in their own terminal, the command that `sf trust machine` showed on the other machine:
 
 ```sh
-sf login --url https://<ref>.supabase.co --anon-key <publishable key>
+sf login <project-ref>.supabase.co     # or a website, such as sessionfoundry.ai
 ```
 
-Give it with the real values they pasted, never made-up ones. It
-first asks for the one-time code that came with it
-(10 minutes; they type it, it never goes in the chat).
-If the command is `sf login <website>` instead, they run that: it takes a code from the website's
-Add a machine page or from `sf trust machine`, and never an email. A code from a website, or from
-Add a machine in their own web app, brings no key, so sf then asks for
-their passphrase, or has them choose one on the first machine.
-With a code from `sf trust machine`, the machine is signed in and has the remote-control key: no email, no
-passphrase. If the code is used up or too old, they run `sf trust machine`
-there again. If they have no code, they press Enter and it asks for
-their email, the emailed code (if the email has a link, they copy it without
-opening it and paste it) and their passphrase. Either way it then asks whether their other machines and
-agents may use sf here, and starts syncing in the background. If they forgot the passphrase,
-`sf login --recovery` takes the recovery code and sets a new one. If the URL or
-key is missing, get them from `sf trust machine` on the other machine.
+Give it with the real address they pasted, never a made-up one. It asks for the one-time code
+that came with it (10 minutes; they type it, it never goes in the chat), then whether their
+other machines and agents may use sf here. Then it starts syncing in the background.
+If the code is used up or too old, they run `sf trust machine` there again.
+
+A code from a website's Add a machine page, or from Add a machine in their own web app, works
+too, but brings no key for remote control. So sf then asks for their recovery code, or shows
+one to save on the first machine. If they lost it, `sf trust recovery` on a machine that is in
+makes a new one, but a code from `sf trust machine` there needs none.
+
+Someone they let into their own project with `sf-setup --email <address>` can also sign in with
+`sf login <project-ref>.supabase.co --email <address>` and the code from the email. If the email has a link, they
+copy it without opening it and paste it.
 
 ## 5. Finish
 

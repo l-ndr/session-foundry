@@ -45,7 +45,7 @@ const DAY = Date.parse('2026-12-01T09:00:00Z') / 1000 - 978307200;
 let key = 0;
 /** One message: `minute` from 09:00 on 1 December. `who`: null is the person's own. */
 const say = (chat: number, who: number | null | 'them', minute: number, text: string | null, type = 0, media: number | null = null) =>
-  sql(`insert into ZWAMESSAGE values (${++key}, ${chat}, ${typeof who === 'number' ? who : 'null'}, ${who === null ? 1 : 0}, ${type}, ${DAY + minute * 60}, ${media ?? 'null'}, ${text === null ? 'null' : `'${text.replaceAll("'", "''")}'`});`);
+  sql(`insert into ZWAMESSAGE values (${++key}, ${chat}, ${typeof who === 'number' ? who : 'null'}, ${who === null ? 1 : 0}, ${type}, ${DAY + minute * 60}, ${media ?? 'null'}, ${text === null ? 'null' : `'${text.replaceAll("'", "''")}'`}, null);`);
 const ids = { ana: 'a1'.repeat(16), group: 'b2'.repeat(16) };
 const choose = (...chats: { id: string; jid: string; off?: boolean }[]) => writeFileSync(path.join(home, 'data', 'chats.json'), JSON.stringify(chats));
 const file = (id: string) => path.join(home, 'sessions', `${id}.jsonl`);
@@ -56,14 +56,14 @@ if (!skip) {
   writeFileSync(path.join(state, 'addons.json'), JSON.stringify({ whatsapp: path.join(PACKAGE_ROOT, 'addons', 'whatsapp') }));
   sql(`
     create table ZWACHATSESSION (Z_PK integer primary key, ZSESSIONTYPE integer, ZCONTACTJID text, ZPARTNERNAME text, ZLASTMESSAGEDATE real);
-    create table ZWAMESSAGE (Z_PK integer primary key, ZCHATSESSION integer, ZGROUPMEMBER integer, ZISFROMME integer, ZMESSAGETYPE integer, ZMESSAGEDATE real, ZMEDIAITEM integer, ZTEXT text);
+    create table ZWAMESSAGE (Z_PK integer primary key, ZCHATSESSION integer, ZGROUPMEMBER integer, ZISFROMME integer, ZMESSAGETYPE integer, ZMESSAGEDATE real, ZMEDIAITEM integer, ZTEXT text, ZSTANZAID text);
     create table ZWAGROUPMEMBER (Z_PK integer primary key, ZMEMBERJID text);
-    create table ZWAMEDIAITEM (Z_PK integer primary key, ZTITLE text);
+    create table ZWAMEDIAITEM (Z_PK integer primary key, ZTITLE text, ZMEDIALOCALPATH text, ZMOVIEDURATION real);
     create table ZWAPROFILEPUSHNAME (Z_PK integer primary key, ZJID text, ZPUSHNAME text);
     insert into ZWACHATSESSION values (1, 0, '${ANA}', 'Ana', ${DAY + 9000}), (2, 1, '${GROUP}', 'Allotment', ${DAY + 8000}), (3, 0, '447700900199@s.whatsapp.net', 'Bank', ${DAY}), (4, 3, '0@status', 'Status', ${DAY});
     insert into ZWAGROUPMEMBER values (1, '${ANA}'), (2, '111@lid'), (3, '447700900777@s.whatsapp.net');
     insert into ZWAPROFILEPUSHNAME values (1, '111@lid', 'Sam'), (2, '${ANA}', 'ana-banana');
-    insert into ZWAMEDIAITEM values (1, 'the new shed');`);
+    insert into ZWAMEDIAITEM values (1, 'the new shed', null, null);`);
   say(1, 'them', 0, 'zebrafish for dinner?');
   say(1, 'them', 1, "it's fresh");
   say(1, null, 2, 'yes');
@@ -125,7 +125,7 @@ test('new messages are added; an edit replaces the file; a chat WhatsApp lost ke
   run();
   assert.ok(readFileSync(file(ids.ana), 'utf8').startsWith(before) && read(ids.ana).at(-1).text === 'thanks');
   // Still being written: it waits until it can't grow.
-  sql(`insert into ZWAMESSAGE values (${++key}, 1, null, 0, 0, ${Date.now() / 1000 - 978307200 - 60}, null, 'one more thi');`);
+  sql(`insert into ZWAMESSAGE values (${++key}, 1, null, 0, 0, ${Date.now() / 1000 - 978307200 - 60}, null, 'one more thi', null);`);
   run();
   assert.equal(read(ids.ana).at(-1).text, 'thanks');
   sql(`update ZWAMESSAGE set ZTEXT = 'very good' where ZTEXT = 'good'; delete from ZWAMESSAGE where Z_PK = ${key};`);
@@ -152,7 +152,7 @@ test('every message goes up under its turn, redacted, and only to a project that
   const token = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
   say(1, 'them', 201, `use ${token}`);
   const fake = fakeSupabase();
-  let version = '20';
+  let version = '21';
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -171,7 +171,7 @@ test('every message goes up under its turn, redacted, and only to a project that
     const rows = () => (fake.tables.sf_messages ?? []) as any[];
     await sync();
     assert.deepEqual((fake.tables.sf_sessions as any[]).map((s) => s.agent), ['claude'], 'an older project gets the fork, and no chat');
-    version = '21';
+    version = '22';
     const said = await sync();
     const chat = (fake.tables.sf_sessions as any[]).find((s) => s.native_id === ids.ana);
     assert.ok(chat, said + (existsSync(path.join(state, 'daemon.log')) ? readFileSync(path.join(state, 'daemon.log'), 'utf8') : ''));
@@ -183,6 +183,46 @@ test('every message goes up under its turn, redacted, and only to a project that
   } finally {
     server.close();
   }
+});
+
+// Stand-ins for ffmpeg and whisper.cpp: scripts, which Windows can't start; the add-on is for a Mac.
+test('a voice message is a reference, then what was said, once the person wants that', { skip: skip || (process.platform === 'win32' && 'scripts only') }, () => {
+  const bin = path.join(tmp, 'bin');
+  const tools = { ffmpeg: 'for wav; do :; done; case "$*" in *broken*) exit 1;; esac; cp "$5" "$wav"', 'whisper-cli': 'test -s "$2" || exit 3; echo x >> "$COUNT"; echo " see you at"; echo " the $(cat "$4")"' };
+  mkdirSync(bin);
+  for (const [name, does] of Object.entries(tools)) writeFileSync(path.join(bin, name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
+  const count = path.join(tmp, 'count');
+  Object.assign(process.env, { PATH: `${bin}${path.delimiter}${process.env.PATH}`, COUNT: count });
+  const heard = () => (existsSync(count) ? readFileSync(count, 'utf8').trim().split('\n').length : 0);
+  mkdirSync(path.join(tmp, 'Message', 'Media', ANA), { recursive: true });
+  for (const [i, name] of ['zoo', 'broken', 'away'].entries()) {
+    if (name !== 'away') writeFileSync(path.join(tmp, 'Message', 'Media', ANA, `${name}.opus`), name);
+    sql(`insert into ZWAMEDIAITEM values (${10 + i}, null, 'Media/${ANA}/${name}.opus', ${62.4 + i});`);
+    say(1, i ? null : 'them', 300 + i, null, 3, 10 + i);
+    sql(`update ZWAMESSAGE set ZSTANZAID = '3EB0F00D0000${i}ABCDEF' where Z_PK = ${key};`);
+  }
+  const last = () => read(ids.ana).slice(-2).map((l) => l.text);
+  const named = ['Ana: [voice message 1:02, ref 00ABCDEF]', '[voice message 1:03, ref 01ABCDEF]\n[voice message 1:04, ref 02ABCDEF]'];
+  assert.equal(run(), null);
+  assert.deepEqual([last(), heard()], [named, 0]);
+  assert.match(sf('whatsapp', 'voice').stderr, /Only you can turn this on/);
+
+  const model = path.join(home, 'data', 'ggml-large-v3-turbo-q5_0.bin');
+  writeFileSync(model, '');
+  assert.match(run()!, /whisper-cli ended with 3/);
+  assert.deepEqual(last(), named, 'the chat comes in all the same');
+  writeFileSync(model, 'model');
+  assert.equal(run(), null);
+  assert.deepEqual(last(), ['Ana: [voice message 1:02, ref 00ABCDEF] see you at the zoo', named[1]]);
+  const file = readFileSync(path.join(home, 'sessions', `${ids.ana}.jsonl`), 'utf8');
+  assert.equal(run(), null);
+  assert.deepEqual([heard(), readFileSync(path.join(home, 'sessions', `${ids.ana}.jsonl`), 'utf8')], [1, file], 'each is written out once');
+  assert.deepEqual(JSON.parse(sf('search', 'zoo', '--local', '--json').stdout).results.map((r: any) => r.title), ['Ana']);
+  assert.match(sf('whatsapp', 'play', '02ABCDEF').stderr, /has not downloaded that one/);
+  assert.match(sf('whatsapp', 'play', 'ABCDEF').stderr, /No voice message "ABCDEF"/);
+  sql('delete from ZWAMESSAGE where ZMESSAGEDATE >= ' + (DAY + 300 * 60));
+  run();
+  assert.equal(readFileSync(path.join(home, 'data', 'voice.json'), 'utf8'), '{}');
 });
 
 test('sf rm ends the saving too, and a database that changed is said as such', { skip }, () => {

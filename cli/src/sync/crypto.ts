@@ -5,8 +5,7 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, ran
  * Client-side encryption. One random 256-bit content key per user encrypts
  * and signs remote control (commands between machines, their live events,
  * agent sign-in states); Supabase only ever stores it wrapped with a key
- * derived from the passphrase (and a second copy wrapped with the recovery
- * code).
+ * derived from the recovery code.
  *
  * Synced session content (records, messages, transcript files) is stored
  * readable, after redaction, so Supabase can search it; the native upload
@@ -58,7 +57,7 @@ export function unwrapKey(w: WrappedKey, secret: string): Buffer {
   try {
     return open(wk, Buffer.from(w.wrapped, 'base64'), 'sf-key-wrap');
   } catch {
-    throw new Error('Wrong passphrase.');
+    throw new Error('That does not open the key.');
   }
 }
 
@@ -189,7 +188,7 @@ export function normalizePairingCode(code: string): string | undefined {
  */
 export function pairingSecrets(code: string): { id: string; auth: string; wrap: Buffer } {
   const c = normalizePairingCode(code);
-  if (!c) throw new Error('That is not a pairing code (it looks like XXXX-XXXX-XXXX).');
+  if (!c) throw new Error('That is not a one-time code (it looks like XXXX-XXXX-XXXX).');
   return codeParts(scryptSync(c.replaceAll('-', ''), 'sf-pair-v2', 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }));
 }
 

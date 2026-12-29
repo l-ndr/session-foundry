@@ -38,14 +38,16 @@ end $$;
 create or replace trigger sf_guard_signup before insert on auth.users
   for each row execute function public.sf_guard_signup();
 
--- The content key, wrapped by the passphrase and by the recovery code.
+-- The content key, wrapped by the recovery code. by_passphrase is from an sf before 0.4, which
+-- wrapped it with a passphrase too; sf trust recovery empties it.
 create table if not exists public.sf_keyring (
   owner_id uuid primary key default auth.uid() references auth.users on delete cascade,
-  by_passphrase jsonb not null,
+  by_passphrase jsonb,
   by_recovery jsonb not null,
   created_at timestamptz not null default now(),
   rotated_at timestamptz
 );
+alter table public.sf_keyring alter column by_passphrase drop not null;
 
 create table if not exists public.sf_machines (
   id uuid primary key,
@@ -326,7 +328,7 @@ end $$;
 revoke execute on function public.sf_check_signin() from public, anon, authenticated;
 
 -- The keyring can be read, created and updated, never deleted through the API,
--- and both wrapped keys are always there. Otherwise a stolen Supabase login could
+-- and the wrapped key is always there. Otherwise a stolen Supabase login could
 -- empty it, and machines that sign in afterwards would have no key for remote control.
 create policy sf_read on public.sf_keyring for select to authenticated using (owner_id = (select auth.uid()));
 create policy sf_add on public.sf_keyring for insert to authenticated with check (owner_id = (select auth.uid()));
@@ -753,7 +755,7 @@ select cron.schedule('sf-prune-remote', '17 * * * *', 'select public.sf_prune_re
 -- is what a browser has) into three values that say nothing about each other.
 -- One names the row (`id`). One proves the code (`auth`, stored here only as
 -- its SHA-256). One wraps the content key (`wrapped_key`), so the new machine
--- needs no passphrase either. None gives the code back, so whoever reads this
+-- needs no recovery code either. None gives the code back, so whoever reads this
 -- table has all of the code's 60 bits left to guess.
 -- Nobody reads this table through the API, not even its owner: a stolen
 -- Supabase login must not get a wrapped key to guess at. Rows are made by
@@ -767,11 +769,13 @@ select cron.schedule('sf-prune-remote', '17 * * * *', 'select public.sf_prune_re
 -- in already, spends it (app_browser_claim). It signs nobody in.
 -- A code from the web app (app_pair_create) signs a machine in the same way, but
 -- brings no key, since the web app has none: wrapped_key and machine_id are null, and
--- the machine asks for the passphrase. It lasts no longer than the sign-in that made it
+-- the machine asks for the recovery code. It lasts no longer than the sign-in that made it
 -- (session_id), so ending that one ends the code too.
+-- A code from sf-setup is for an email and has no owner yet: whoever sets the project up is the
+-- database's owner, and nobody else can write such a row. sf-pair makes the account.
 create table if not exists public.sf_pairings (
   id text primary key,
-  owner_id uuid not null references auth.users on delete cascade,
+  owner_id uuid references auth.users on delete cascade,
   auth_hash text not null,
   wrapped_key text,
   machine_id uuid references public.sf_machines on delete cascade,
@@ -779,10 +783,12 @@ create table if not exists public.sf_pairings (
   created_at timestamptz not null default now(),
   browser uuid,
   browser_sig text,
-  session_id uuid
+  session_id uuid,
+  email text
 );
-alter table public.sf_pairings alter column wrapped_key drop not null, alter column machine_id drop not null;
-alter table public.sf_pairings add column if not exists session_id uuid;
+alter table public.sf_pairings alter column wrapped_key drop not null, alter column machine_id drop not null, alter column owner_id drop not null;
+alter table public.sf_pairings add column if not exists session_id uuid, add column if not exists email text;
+alter table public.sf_pairings drop constraint if exists sf_pairings_whose, add constraint sf_pairings_whose check (owner_id is not null or email is not null);
 alter table public.sf_pairings enable row level security;
 -- No policies.
 revoke all on public.sf_pairings from anon, authenticated;
@@ -821,16 +827,19 @@ create or replace function public.sf_pair_spend(p_id text, p_auth text, p_owner 
 returns setof public.sf_pairings language sql security definer set search_path = '' as $$
   delete from public.sf_pairings p
   where p.id = p_id and p.auth_hash = encode(sha256(convert_to(coalesce(p_auth, ''), 'UTF8')), 'hex') and p.expires_at > now()
-    and case when p.machine_id is null then exists (select 1 from auth.sessions s where s.id = p.session_id and s.user_id = p.owner_id)
+    and case when p.email is not null then true
+      when p.machine_id is null then exists (select 1 from auth.sessions s where s.id = p.session_id and s.user_id = p.owner_id)
       else exists (select 1 from public.sf_machines m where m.id = p.machine_id and m.revoked_at is null) end
     and case when p_owner is null then p.browser is null else p.browser is not null and p.owner_id = p_owner end
   returning p.*
 $$;
 
--- A new machine's code: whose it is, and the content key wrapped, if a machine made it. Service role only.
-create or replace function public.sf_pair_claim(p_id text, p_auth text)
-returns table (owner_id uuid, wrapped_key text, machine_id uuid) language sql security definer set search_path = '' as $$
-  select r.owner_id, r.wrapped_key, r.machine_id from public.sf_pair_spend(p_id, p_auth) r
+-- A new machine's code: whose it is (the owner, or the email it was made for), and the content key wrapped,
+-- if a machine made it. Service role only. Dropped first, since what it returns has changed.
+drop function if exists public.sf_pair_claim(text, text);
+create function public.sf_pair_claim(p_id text, p_auth text)
+returns table (owner_id uuid, wrapped_key text, machine_id uuid, email text) language sql security definer set search_path = '' as $$
+  select r.owner_id, r.wrapped_key, r.machine_id, r.email from public.sf_pair_spend(p_id, p_auth) r
 $$;
 
 -- A code nobody used goes within the hour, with what it wraps, and not only when the next one is made.
