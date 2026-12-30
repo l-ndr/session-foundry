@@ -171,10 +171,7 @@ export class Pipe {
     else this.beat();
     this.hello();
     const kind = plain.toString('latin1', 0, 1) as Kind;
-    if (kind === 'x') {
-      const why = plain.subarray(5).toString() || 'it ended';
-      return this.end(why, why === LOST);
-    }
+    if (kind === 'x') return this.end(plain.subarray(5).toString() || 'it ended');
     if (kind === 'p') return;
     if (this.side === 'm') {
       // What waits for a viewer who only watched goes with what the first key draws.
@@ -193,10 +190,10 @@ export class Pipe {
     if (this.over) return;
     this.flush();
     this.seal('x', Buffer.from(why));
-    this.end(why, why === LOST);
+    this.end(why);
   }
 
-  private end(why: string, broke = false) {
+  private end(why: string, broke = why === LOST) {
     if (this.over) return;
     this.over = true;
     this.broke = broke;
@@ -504,7 +501,7 @@ export async function attachScreen(client: RemoteClient, conn: Pick<Connection, 
   // The machine's Codex server, drawn by Codex here: instant typing. Without codex here, its screen like Claude's.
   const mode = e.agent === 'codex' && o.codex ? 'codex' : 'pty';
   let r = await openScreen(client, conn, e, mode, o);
-  if (!('pipe' in r)) return 'none' in r ? { none: r.none } : r;
+  if (!('pipe' in r)) return r;
   o.say(mode === 'codex' ? 'Codex here is connected to it. Quit Codex to leave; the session keeps running.' : 'Ctrl-] leaves; the session keeps running.');
   const here = viewer({ mode, input: o.input, output: o.output, codex: o.codex ? { program: o.codex, nativeId: e.nativeId } : undefined });
   try {

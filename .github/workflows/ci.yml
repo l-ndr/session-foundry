@@ -1,5 +1,6 @@
 # The tests of what a change touches: sf (unit tests, the database's rules in a real
-# Postgres, and the npm package installed the way a user would) and the web app.
+# Postgres) and the web app. A pull request that raises sf's version also installs the npm
+# package the way a user would.
 #
 # A private repository pays for its minutes, each job rounded up to one, and macOS 10x and
 # Windows 2x. So there a pull request is one Linux job, unless it has the full-ci label, and
@@ -62,8 +63,9 @@ jobs:
             grep -qvE '^web/(app|components|edition|public|test)/|^docs/|^[A-Z_]+(\.md)?$' <<< "$files" || sf=false
             grep -qE '^web/|^\.github/workflows/ci\.yml$' <<< "$files" || web=false
           fi
+          release=$(bash .github/scripts/is-release.sh package.json)
           [ '${{ matrix.web }}' = true ] || web=false
-          printf 'sf=%s\nweb=%s\n' $sf $web | tee -a "$GITHUB_OUTPUT"
+          printf 'sf=%s\nweb=%s\nrelease=%s\n' $sf $web $release | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.changed.outputs.sf == 'true' || steps.changed.outputs.web == 'true'
         with:
@@ -114,7 +116,7 @@ jobs:
           node --test --test-reporter=tap dist/cli/test/teams.test.js | tee out.txt
           grep -q '^# skipped 0' out.txt || { echo "::error::the Postgres tests were skipped"; exit 1; }
       - name: Install the package and run it
-        if: steps.changed.outputs.sf == 'true'
+        if: steps.changed.outputs.sf == 'true' && steps.changed.outputs.release == 'true'
         run: |
           npm pack --ignore-scripts
           npm install -g ./session-foundry-*.tgz

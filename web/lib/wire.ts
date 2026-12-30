@@ -246,10 +246,7 @@ export class Pipe {
     }
     this.on.ready();
     const kind = String.fromCharCode(f[0]);
-    if (kind === 'x') {
-      const why = read.decode(f.subarray(5)) || 'it ended';
-      this.end(why, why === LOST);
-    }
+    if (kind === 'x') this.end(read.decode(f.subarray(5)) || 'it ended');
     else if (kind === 'o') this.on.output(f.subarray(5));
     else if (kind === 'f') {
       const said = read.decode(f.subarray(5));
@@ -262,11 +259,11 @@ export class Pipe {
   /** Leaves. Resolves once the machine has been told. */
   async close(why = 'detached') {
     this.frame('x', text.encode(why));
-    this.end(why, why === LOST);
+    this.end(why);
     await this.out;
   }
 
-  end(why: string, broke = false) {
+  end(why: string, broke = why === LOST) {
     if (this.over) return;
     this.over = true;
     this.broke = broke;
