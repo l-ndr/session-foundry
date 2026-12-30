@@ -8,6 +8,8 @@ use crate::store::Account;
 use serde_json::{Map, Value};
 
 const CACHE: &str = "index-cache.json";
+/// catalog.ts CACHE_FORMAT: raised with what is read of a session, so that each is read again.
+const FORMAT: u64 = 2;
 
 pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
     let cache = paths::read_state(CACHE);
@@ -20,7 +22,7 @@ pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
             let key = f.to_string_lossy().into_owned();
             let (mtime, size) = (mtime_ms(&st), st.len());
             let hit = cache.get(&key).filter(|h| {
-                h.get("mtimeMs").and_then(Value::as_f64) == Some(mtime) && h.get("size").and_then(Value::as_u64) == Some(size)
+                h.get("format").and_then(Value::as_u64) == Some(FORMAT) && h.get("mtimeMs").and_then(Value::as_f64) == Some(mtime) && h.get("size").and_then(Value::as_u64) == Some(size)
                     && h.get("session").is_some_and(|i| i == false || i.get("account").and_then(Value::as_str) == Some(acct.name.as_str()))
             });
             let info = match hit {
@@ -32,6 +34,7 @@ pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
                 continue;
             }
             let mut entry = Map::new();
+            entry.insert("format".into(), FORMAT.into());
             entry.insert("mtimeMs".into(), mtime.into());
             entry.insert("size".into(), size.into());
             entry.insert("session".into(), info.as_ref().map_or(Value::Bool(false), SessionInfo::to_json));

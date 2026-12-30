@@ -18,7 +18,10 @@ const Mark = ({ s }: { s: Session }) => <span className={`glyph ${s.agent}`} tit
 export function TurnCard({ s }: { s: Session }) {
   const { label } = stateOf(s.state);
   // A question comes at the end of a reply, so that is the part to show.
-  const { lead, ask } = asked(s.last_message ? ending(s.last_message, 320) : '');
+  const end = asked(s.last_message ? ending(s.last_message, 320) : '');
+  // What it needs, in its agent's own words: a prompt is in no reply.
+  const needs = s.progress?.needs ? plainLine(s.progress.needs) : '';
+  const { lead, ask } = !needs || end.ask ? end : { lead: end.lead.replace(needs, '').trim(), ask: needs };
   return (
     <article className={`turn ${s.agent}`}>
       <header><Mark s={s} /><h3 className="t" dir="auto"><Link href={at(s)}>{s.title || 'Untitled session'}</Link></h3><span className="m">{where(s)}</span><span className="when"><Ago at={s.updated_at} /></span></header>

@@ -144,6 +144,13 @@ A session can also be waiting for something it started, such as a build or a
 subagent. sf then says `waiting for` it. A dev server left running looks the
 same, because the agent doesn't tell the two apart.
 
+`sf status` and the web app also say that a session needs you when its turn
+ended in a question, when it stands at a prompt, or when Claude Code wrote down
+what a session in the background needs. A question is one in the last lines of
+the reply, so an offer such as "Shall I also ...?" counts. It ends with your
+answer, or after a week. `sf inbox` lists the sessions that wait on a request
+sf can answer.
+
 `sf inbox --follow` keeps running and prints a line each time a session needs
 you, fails or finishes. It is made for an agent to watch. `sf inbox --wait <minutes>`
 ends with the first of them and shows both lists, for an agent that can only ask.

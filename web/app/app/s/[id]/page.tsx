@@ -9,7 +9,9 @@ import { Empty, kept, shownSession } from '@/components/dash';
 import { AgentMark } from '@/components/agent-mark';
 import { Icon } from '@/components/icons';
 import { Prose } from '@/components/prose';
+import { plainLine } from '@/lib/markdown';
 import { agentName, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
+import { conversation, didLine, toolLine } from '@/lib/talk';
 import { DEMO, demoScreen } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
 import { personName } from '@/lib/overlap';
@@ -66,20 +68,28 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   const waits = st.group === 'you' && !before;
   const works = st.group === 'work' && !before;
   const { plan, count, step } = progressOf(s.progress);
-  const last = shown.messages.at(-1);
+  const talk = conversation(shown.messages, shown.steps);
+  const last = talk.findLast((e) => e.kind === 'said');
+  // A prompt, and what Claude Code says it needs, are not in the reply itself.
+  const needs = waits && s.progress?.needs && !(last?.kind === 'said' && plainLine(last.text).includes(plainLine(s.progress.needs))) ? s.progress.needs : undefined;
+  if (needs) talk.push({ kind: 'said', key: 'needs', role: 'assistant', text: needs, ts: null });
 
-  const items: Item[] = shown.messages.map((m) => {
-    const asks = waits && m === last && m.role !== 'user';
-    const at = Date.parse(m.ts ?? s.updated_at);
-    return m.role === 'user' ? {
-      key: m.seq, at, mine: m.text,
-      node: <li key={m.seq} className="mine"><div className="text" dir="auto">{m.text}</div><div className="said-by">{s.owner && `${person} · `}<Ago at={m.ts} /></div></li>,
+  const items: Item[] = talk.map((e, i) => {
+    const at = Date.parse(e.ts ?? s.updated_at);
+    if (e.kind === 'did') return {
+      key: e.key, at,
+      node: <li key={e.key} className="did"><details><summary>{didLine(e.tools)}<Icon name="chevron" /></summary><ol>{e.tools.map((t, k) => <li key={k}>{toolLine(t)}</li>)}</ol></details></li>,
+    };
+    const asks = waits && i === talk.findLastIndex((x) => x.kind === 'said') && e.role !== 'user';
+    return e.role === 'user' ? {
+      key: e.key, at, mine: e.text,
+      node: <li key={e.key} className={`mine${e.from ? ' relayed' : ''}`}><div className="text" dir="auto">{e.text}</div><div className="said-by">{e.from ? `${e.from}, through sf · ` : s.owner && `${person} · `}<Ago at={e.ts} /></div></li>,
     } : {
-      key: m.seq, at,
+      key: e.key, at,
       node: (
-        <li key={m.seq} className={`theirs${asks ? ' waits' : ''}`}>
+        <li key={e.key} className={`theirs${asks ? ' waits' : ''}`}>
           <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
-          <div>{added ? <div className="text" dir="auto">{m.text}</div> : <Prose text={m.text} />}<div className="said-by"><Ago at={m.ts} />{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
+          <div>{added ? <div className="text" dir="auto">{e.text}</div> : <Prose text={e.text} />}<div className="said-by"><Ago at={e.ts} />{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
         </li>
       ),
     };

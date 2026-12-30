@@ -1,9 +1,9 @@
 //! Uploads: sessions, as cli/src/sync/engine.ts reads them back. sync-state.json
 //! holds how far each one went up, so the next run sends only what is new.
 
-use crate::agents::{mtime_ms, whole_words, Agent, Said, SessionInfo, TITLE};
+use crate::agents::{ends_turn, goes_on, mtime_ms, whole_words, Agent, Said, SessionInfo, TITLE};
 use crate::crypto::{plain_blob, plain_text, random, sha256_hex};
-use crate::js::{one_line, trim, truncate_middle, truthy};
+use crate::js::{one_line, str_of, trim, truncate_middle, truthy};
 use crate::redact::{Redactor, Redactors, REDACT_VERSION};
 use crate::slim::{slim_line, SLIM_VERSION};
 use crate::steps::{Steps, MAX_MESSAGE};
@@ -569,7 +569,6 @@ struct ClaudeCursor {
 }
 
 fn claude_chain(path: &str, from: u64, to: u64, mut cursor: ClaudeCursor) -> Result<(ClaudeCursor, Option<HashSet<u64>>), Failure> {
-    use crate::js::str_of;
     let mut links = std::collections::HashMap::new();
     let mut fork = false;
     let mut leaf = None;
@@ -718,6 +717,8 @@ fn read_session(
         }
     }
     let mut turn = prev.as_ref().map_or(0, |p| p.turn);
+    // The reply that ended the last turn (ends_turn); empty while one runs.
+    let mut ended = saved.filter(|_| prev.is_some()).and_then(|v| str_of(v, "ended")).unwrap_or_default().to_string();
     let mut bytes = prev.as_ref().map_or(0, |p| p.open_from);
     let mut lines = prev.as_ref().map_or(0, |p| p.lines - p.open_lines);
     let mut open_from = bytes;
@@ -789,8 +790,12 @@ fn read_session(
                             let said = agent.said(&j);
                             if matches!(agent, Agent::Addon(_)) {
                                 turn = j["turn"].as_u64().unwrap_or(turn);
-                            } else if said.as_ref().is_some_and(|s| s.role == "user") {
+                            } else if said.as_ref().is_some_and(|s| s.role == "user") || goes_on(agent, &j, &ended) {
                                 turn += 1;
+                                ended.clear();
+                            }
+                            if let Some(id) = ends_turn(agent, &j) {
+                                ended = id.into();
                             }
                             steps.read(agent, &j, said.as_ref(), lines, turn);
                             if let Some(said) = said {
@@ -872,6 +877,7 @@ fn read_session(
         "openFrom": open_from,
         "openLines": open_lines,
         "turn": turn,
+        "ended": ended,
         "titleHash": title_hash(e.title.as_deref()),
     });
     if local {

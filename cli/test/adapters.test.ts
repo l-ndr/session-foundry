@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import { codexInfo, parseCodex, readCodexSession, writeCodex } from '../src/agen
 import { portableEvents, handoffPrompt, fitBudget } from '../src/translate.js';
 import { startPrompt } from '../src/remote/claude-bg.js';
 import { forAgent } from '../src/remote/terminal.js';
+import { nativeCheck } from '../src/sync/daemon.js';
 import type { SfEvent } from '../src/model.js';
 
 const FIX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../cli/test/fixtures');
@@ -72,6 +74,27 @@ test('claude: a message sent with sf that a hook passed on reads as the message 
   writeFileSync(file, `${readFileSync(file, 'utf8')}\n${JSON.stringify({ type: 'custom-title', customTitle: 'sf-01234567' })}`);
   assert.equal(claudeInfo(file, 'default')?.title, 'Fix the login', 'not the name sf finds it by');
   assert.match(String(said[3]), /^<task-notification>/, 'what a command printed is no message');
+});
+
+test('claude: a session goes by the name Claude Code lists it under, and never by the summary of a compaction', () => {
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'sf-names-')), 'named.jsonl');
+  const prompt = (content: string, more = {}) => ({ type: 'user', uuid: content.slice(0, 4), parentUuid: null, timestamp: '2026-12-01T09:00:00Z', message: { role: 'user', content }, ...more });
+  const titled = (...lines: object[]) => {
+    writeFileSync(file, lines.map((e) => JSON.stringify(e) + '\n').join(''));
+    const native = nativeCheck();
+    if (native) assert.equal(JSON.parse(spawnSync(native, ['--probe', 'info', 'claude', 'default', file], { encoding: 'utf8' }).stdout).title, claudeInfo(file, 'default')?.title, 'the uploader reads the same');
+    return claudeInfo(file, 'default')?.title;
+  };
+  const first = prompt('Fix the login');
+  const ai = { type: 'ai-title', aiTitle: 'Login fix' };
+  const custom = { type: 'custom-title', customTitle: 'My login' };
+  const agent = { type: 'agent-name', agentName: 'login-fixer' };
+  assert.equal(titled(first), 'Fix the login');
+  assert.equal(titled(first, ai), 'Login fix');
+  assert.equal(titled(first, custom, ai), 'My login', 'whatever came last');
+  assert.equal(titled(first, agent, custom, ai), 'login-fixer');
+  assert.equal(titled(first, agent, { ...agent, agentName: 'sf-01234567' }, ai), 'login-fixer', 'not the name sf finds it by');
+  assert.equal(titled(first, prompt('This session is being continued from a previous conversation.', { isCompactSummary: true })), 'Fix the login');
 });
 
 test('codex: reads messages, shell calls in all three shapes, patches, and skips context', () => {

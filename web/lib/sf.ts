@@ -36,6 +36,8 @@ export interface Session {
 /** request: the id an answer names, so that it answers this and nothing that came after. */
 export interface Waiting { what: 'approval' | 'question'; text: string; request: string }
 export interface Message { seq: number; role: string | null; text: string; ts: string | null }
+/** What an agent said (text) or did (tool, and what it was given) on the way to its last reply; turn is that message's seq / 2. */
+export interface Step { turn: number; ts: string | null; text?: string; tool?: string; on?: string | null }
 export interface Machine {
   id: string;
   name: string;
@@ -52,11 +54,15 @@ export interface Skill { name: string; description: string; version: number; upd
 export interface Progress {
   plan?: { text: string; state: 'done' | 'doing' | 'todo' }[] | null;
   last?: string | null;
+  /** What it waits on its person for: a question its turn ended in, or a prompt. */
+  needs?: string | null;
 }
 /** A session as its page shows it (app_session), with the last of its messages or those before one. */
 export interface Shown {
   session: Session;
   messages: Message[];
+  /** Not for a teammate's session. */
+  steps?: Step[];
   more: boolean;
   files: FileRow[];
   online: boolean | null;

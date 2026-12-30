@@ -238,17 +238,26 @@ async function machineNames(c: Caller, rows: Json[] = []): Promise<Names> {
  * reads it: from its transcript, or its state when that is newer.
  */
 function movedAt(s: Json): string | null {
+  if (needs(s)) return null;
   const at = (t: unknown) => (t ? Date.parse(String(t)) : 0);
   const [state, moved] = [at(s.state_at), at(s.progress_at)];
   const last = s.state === 'waiting' ? 0 : s.state === 'running' ? Math.max(state, moved) : s.state && state >= moved ? 0 : moved;
   return last && Date.now() - last < 2 * 3600_000 ? new Date(last).toISOString() : null;
 }
 
+/** What a session waits on its person for, as app_state in schema.sql takes it: one left alone for a week no longer does. */
+function needs(s: Json): string | null {
+  if (!String(s.progress ?? '').includes('"needs":')) return null;
+  const p = plain(s.progress);
+  return typeof p.needs === 'string' && Date.now() - Date.parse(p.moved) < 7 * 86_400_000 ? p.needs : null;
+}
+
 /** The turn a session is in: its plan (each step done, doing or todo) or latest step, since when, and when it last moved. */
 function progress(s: Json): Json | null {
   const p = plain(s.progress);
   const moved = movedAt(s);
-  if (!moved && !p.plan) return null;
+  const asks = needs(s);
+  if (!moved && !p.plan && !asks) return null;
   const plan: Json[] | undefined = p.plan;
   return {
     since: p.since ?? null,
@@ -256,6 +265,7 @@ function progress(s: Json): Json | null {
     steps: plan ? { done: plan.filter((x) => x.state === 'done').length, total: plan.length } : null,
     plan: plan ?? null,
     last: p.last ?? null,
+    ...(asks && { needs: asks }),
   };
 }
 
@@ -271,7 +281,7 @@ function summary(s: Json, names: Names, c?: Caller): Json {
     account: s.account,
     folder: m.cwd ?? null,
     branch: m.gitBranch ?? null,
-    state: movedAt(s) ? 'running' : (s.state ?? null),
+    state: needs(s) ? 'waiting' : movedAt(s) ? 'running' : (s.state ?? null),
     updated_at: s.updated_at,
     // Native ids can repeat across accounts and machines. The cloud id identifies this exact session.
     // What an add-on brought is only read.
@@ -435,8 +445,8 @@ export const OPS: Record<string, Op> = {
       if (a.on) q += `&machine_id=in.(${machineIds(await machines, a.on).join(',')})`;
       const [names, rows] = await Promise.all([machines, c.all('sf_sessions', q, n + 1)]);
       const page = rows.slice(0, n);
-      // Only a session at work shows how far it is, so only those are asked about: often none.
-      const [named, read] = await Promise.all([withPeople(c, names, page), readable(c, page.filter(movedAt))]);
+      // Only a session at work or in need of its person shows how far it is, so only those are asked about: often none.
+      const [named, read] = await Promise.all([withPeople(c, names, page), readable(c, page.filter((s) => movedAt(s) || needs(s)))]);
       const last = page.at(-1);
       return {
         sessions: page.map((s) => ({ ...summary(s, named, c), ...(read.has(s.id) && { progress: progress(s) }) })),
@@ -485,7 +495,7 @@ export const OPS: Record<string, Op> = {
   },
 
   status: {
-    description: 'Where a session stands, at once: its state, the last thing the user typed, the reply to it, how far it is (its plan with each step done, doing or todo, or its latest step, reported once a minute while it works), and how old the rest is (when this session last synced successfully, if known). To ask the session itself, send it a message.',
+    description: 'Where a session stands, at once: its state, the last thing the user typed, the reply to it, how far it is (its plan with each step done, doing or todo, or its latest step, reported once a minute while it works), what it needs of the user (needs), and how old the rest is (when this session last synced successfully, if known). To ask the session itself, send it a message.',
     input: { id: ID },
     required: ['id'],
     async run(c, a) {

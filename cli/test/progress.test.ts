@@ -74,6 +74,13 @@ test('plans and steps as the agents write them', { skip: !native && 'not built; 
   assert.deepEqual([left[4].shown, left[4].open.last], [null, 'waiting for long build']);
   assert.equal(left[5].open.last, 'waiting for something it left running');
 
+  // A turn that ends in a question waits for its person; one that ends in anything else doesn't.
+  const reply = (text: string) => ({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
+  const go = { type: 'user', message: { role: 'user', content: 'go' } };
+  const asks = read('claude', [go, reply('Is it the limit? Yes, it was.\n\nFixed it.\n\nAll tests pass.\n\nPushed.'), go, reply('Tests pass.\n\n**Shall I push?**\n\nI will wait.'), go, bash('t3', 'push')]);
+  assert.deepEqual(asks.map((x) => x.shown?.needs), [undefined, undefined, undefined, '**Shall I push?**', undefined, undefined]);
+  assert.equal(asks[3].shown.moved, '2026-12-01T10:00:03Z', 'when it asked');
+
   const item = (payload: object) => ({ type: 'response_item', payload });
   const codex = read('codex', [
     { type: 'event_msg', payload: { type: 'task_started' } },
@@ -86,6 +93,7 @@ test('plans and steps as the agents write them', { skip: !native && 'not built; 
   assert.ok(codex[2].moved, 'a message in the middle does not end the turn');
   assert.deepEqual([codex[3].shown.plan.length, codex[3].shown.last], [2, 'npm test']);
   assert.equal(codex[4].moved, null);
+  assert.equal(read('codex', [item({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Which port?' }] })])[0].shown.needs, 'Which port?');
 });
 
 // ---- The commands, against a fake Supabase on loopback ----

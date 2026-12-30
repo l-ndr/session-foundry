@@ -61,7 +61,9 @@ you would a name, and tell the user if a machine they named shows up that way.
 Lead with what needs the user, one line each, then who is working and how
 far. `sf status <id> --json` has one session's whole plan (`progress.plan`,
 each step `done`, `doing` or `todo`), reported about once a minute, without
-interrupting it. Look again whenever the user comes back to this chat.
+interrupting it. A state of `waiting` with no `waiting` object means that its
+turn ended in a question, or that it needs something: `lastReply` has it, and
+`sf send` answers it. Look again whenever the user comes back to this chat.
 Don't run `sf status` in a loop to watch sessions: each look downloads from
 the user's Supabase, which has a monthly limit. One `sf inbox --json` covers
 them all, and `sf inbox --follow` or `--wait` (below) says when something changes.

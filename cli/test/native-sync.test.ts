@@ -236,10 +236,83 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     says('shell', spawnSync(process.execPath, ['-e', '']).pid);
     await go({ SF_PROGRESS: '1' });
     assert.equal(row().progress_at, null, 'left behind by a crash: nobody is there');
+
+    // It stands at a prompt, in the middle of a turn: Claude Code says so, and its last step is what it asks for.
+    line('user', { role: 'user', content: 'and publish it' });
+    tool('Bash', { command: 'npm publish' });
+    says('waiting');
+    await go({ SF_PROGRESS: '1' });
+    assert.deepEqual([shown().needs, Boolean(shown().moved)], ['npm publish', true]);
     rmSync(path.dirname(open), { recursive: true });
+
+    // One in the background wrote down what it needs, which its reply doesn't say as a question. It is redacted like the rest.
+    line('assistant', { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'I am stuck.' }] });
+    const job = path.join(home, '.claude', 'jobs', 'a1', 'state.json');
+    mkdirSync(path.dirname(job), { recursive: true });
+    const needs = (text: string | undefined) => writeFileSync(job, JSON.stringify({ sessionId: path.basename(file, '.jsonl'), needs: text, updatedAt: now() }));
+    needs(`a login for ${ghToken}`);
+    await go({ SF_PROGRESS: '1' });
+    assert.deepEqual([shown().needs, row().progress_at], ['a login for [REDACTED:github_token]', null]);
+    // Answered in another way than through that job, whose file stays as it was: no longer needed.
+    line('user', { role: 'user', content: 'done, go on' });
+    line('assistant', { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Published.' }] });
+    await go({ SF_PROGRESS: '1' });
+    assert.equal(shown().needs, undefined);
+    // Written down with nothing new in the transcript, of a session that was quiet long before the first look.
+    needs('a second pair of eyes');
+    utimesSync(file, long, long);
+    const seen = JSON.parse(readFileSync(saved, 'utf8'));
+    delete seen.sessions[file];
+    writeFileSync(saved, JSON.stringify(seen));
+    await go({ SF_PROGRESS: '1' });
+    assert.equal(shown().needs, 'a second pair of eyes');
+    rmSync(path.dirname(path.dirname(job)), { recursive: true });
 
     const codex = fake.tables.sf_sessions.find((r: any) => r.agent === 'codex');
     assert.equal(codex.progress_at ?? null, null, 'one that ended before is not at work');
+  } finally {
+    process.env.SF_STATE_DIR = was;
+    server.close();
+    rmSync(file, { force: true });
+    rmSync(rollout, { force: true });
+  }
+});
+
+test('what Claude says after a turn that ended is a reply of its own, and leaves the one before as it was', { skip }, async () => {
+  const fake = fakeSupabase();
+  const server = await serve(fake);
+  const was = process.env.SF_STATE_DIR;
+  const { file, rollout, old } = sessions();
+  try {
+    writeFileSync(path.join(home, '.profile'), `export SF_TEST_ONLY_TOKEN=${shellSecret}\n`);
+    const dir = path.join(tmp, 'state-goes-on');
+    state(dir, server.url, 'm-1');
+    const go = () => runBin([dir], { SF_SERVICE: '1', SHELL: '/bin/sh', HOME: home, ENV: path.join(home, '.profile') });
+    let parent = 'zz';
+    let at = 20;
+    const add = (type: string, message: object) => {
+      const uuid = `g${at}`;
+      appendFileSync(file, JSON.stringify({ type, uuid, parentUuid: parent, message, sessionId: 'x', timestamp: `2026-12-01T09:00:${at++}.000Z` }) + '\n');
+      parent = uuid;
+      utimesSync(file, old, new Date(old.getTime() + at * 1000));
+    };
+    const reply = (id: string, text: string) => add('assistant', { id, role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] });
+    const said = () => {
+      const id = fake.tables.sf_sessions.find((r: any) => r.agent === 'claude').id;
+      return fake.tables.sf_messages.filter((m: any) => m.session_id === id).sort((a: any, b: any) => a.seq - b.seq).map((m: any) => JSON.parse(plain(m.body))).map((m: any) => `${m.role}: ${m.text}`).slice(-4);
+    };
+    add('user', { role: 'user', content: 'what is going on?' });
+    reply('r1', 'Three things.');
+    reply('r1', 'Three things, and here they are.'); // one reply on two lines
+    await go();
+    // Uploaded in between, so the next run has to know that the turn had ended.
+    reply('r2', 'The watch is running again.');
+    await go();
+    const all = ['user: what is going on?', 'assistant: Three things, and here they are.', 'assistant: The watch is running again.'];
+    assert.deepEqual(said().slice(-3), all);
+    add('user', { role: 'user', content: 'thanks' });
+    await go();
+    assert.deepEqual(said(), [...all, 'user: thanks']);
   } finally {
     process.env.SF_STATE_DIR = was;
     server.close();

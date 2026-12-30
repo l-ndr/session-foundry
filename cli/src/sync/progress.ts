@@ -24,6 +24,8 @@ export interface Progress {
   since?: string;
   /** When it last moved, once that is long ago and its machine only confirms that it is still at work. */
   moved?: string;
+  /** What it waits on its person for: a question its last turn ended in, or a prompt. `moved` is then when it asked. */
+  needs?: string;
 }
 
 /** What the sf_sessions row says about a session's turn. */
@@ -74,7 +76,7 @@ export function parseProgress(text: string | null | undefined): Progress {
     const p = JSON.parse(text.replace(/^p1\./, ''));
     const out: Progress = {};
     if (Array.isArray(p.plan)) out.plan = p.plan.filter((s: any) => typeof s?.text === 'string' && ['done', 'doing', 'todo'].includes(s.state));
-    for (const k of ['last', 'since', 'moved'] as const) if (typeof p[k] === 'string') out[k] = p[k];
+    for (const k of ['last', 'since', 'moved', 'needs'] as const) if (typeof p[k] === 'string') out[k] = p[k];
     return out;
   } catch {
     return {};

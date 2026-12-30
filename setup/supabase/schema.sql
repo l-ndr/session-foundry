@@ -3558,17 +3558,42 @@ end $$;
 revoke execute on function public.app_team_access(text) from public, anon;
 grant execute on function public.app_team_access(text) to authenticated;
 
+-- When a session asked for what it needs of its person; null when its progress doesn't say.
+create or replace function public.app_asked(progress text) returns timestamptz
+language plpgsql stable parallel safe set search_path = '' as $$
+declare p jsonb;
+begin
+  p := public.sf_json(progress);
+  return case when jsonb_typeof(p -> 'needs') = 'string' then (p ->> 'moved')::timestamptz end;
+exception when others then
+  return null;
+end $$;
+revoke execute on function public.app_asked(text) from public, anon;
+grant execute on function public.app_asked(text) to authenticated;
+
 -- Only visible dashboard rows need titles, progress or replies. A team
 -- also needs the last day of work to find overlaps on a branch.
-create or replace function public.app_state(state text, state_at timestamptz, progress_at timestamptz) returns text
+-- A session that needs something of its person says so in its progress (progress.rs); one left
+-- alone for a week has been answered some other way, or never will be.
+drop function if exists public.app_state(text, timestamptz, timestamptz);
+create or replace function public.app_state(state text, state_at timestamptz, progress_at timestamptz, progress text) returns text
 language sql stable security invoker set search_path = '' as $$
   select case
+    when progress like '%"needs":%' and public.app_asked(progress) > now() - interval '7 days' then 'waiting'
     when state not in ('waiting','running') and state_at >= progress_at then state
     when state is distinct from 'waiting' and progress_at > now() - interval '2 hours' then 'running'
     else state end
 $$;
-revoke execute on function public.app_state(text,timestamptz,timestamptz) from public, anon;
-grant execute on function public.app_state(text,timestamptz,timestamptz) to authenticated;
+revoke execute on function public.app_state(text,timestamptz,timestamptz,text) from public, anon;
+grant execute on function public.app_state(text,timestamptz,timestamptz,text) to authenticated;
+
+-- A very long message is cut in the middle, as sf-api cuts it.
+create or replace function public.app_cut(t text) returns text
+language sql immutable parallel safe set search_path = '' as $$
+  select case when length(t) > 8000 then left(t, 4000) || E'\n[... ' || length(t) - 8000 || E' characters left out ...]\n' || right(t, 4000) else coalesce(t, '') end
+$$;
+revoke execute on function public.app_cut(text) from public, anon;
+grant execute on function public.app_cut(text) to authenticated;
 
 -- How far a session is, as the app draws it. Its machine wrote it, or whoever has that sign-in:
 -- a damaged one shows nothing, and never takes the page of the whole team with it.
@@ -3585,11 +3610,36 @@ end $$;
 revoke execute on function public.app_progress(text) from public, anon;
 grant execute on function public.app_progress(text) to authenticated;
 
+-- What a turn did on its way to its last reply, for app_session: each text of the agent's, and each
+-- tool in a line. Output stays out, and only the newest are sent, so that a long turn costs little.
+-- sf_steps shows a caller their own sessions only, so a teammate's come without.
+create or replace function public.app_steps(session text, first_turn integer, last_turn integer) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  with rows as materialized (
+    select y.turn, y.seq, public.sf_json(y.body) as body from public.sf_steps y
+    where y.session_id = session and y.turn between first_turn and last_turn and y.body like 'p1.[%'
+    order by y.seq desc limit 60
+  ), steps as (
+    select r.turn, r.seq, e.at, e.step from rows r cross join lateral jsonb_array_elements(r.body) with ordinality e(step, at)
+    where e.step ->> 'kind' in ('message', 'tool_call')
+    order by r.seq desc, e.at desc limit 400
+  )
+  select coalesce(jsonb_agg(case when s.step ->> 'kind' = 'message'
+      then jsonb_build_object('turn', s.turn, 'ts', s.step ->> 'ts', 'text', public.app_cut(s.step ->> 'text'))
+      else jsonb_build_object('turn', s.turn, 'ts', s.step ->> 'ts', 'tool', s.step ->> 'name', 'on', left(case jsonb_typeof(s.step -> 'input')
+        when 'object' then coalesce(s.step #>> '{input,command}', s.step #>> '{input,file_path}', s.step #>> '{input,description}', s.step #>> '{input,pattern}',
+          s.step #>> '{input,query}', s.step #>> '{input,url}', s.step #>> '{input,path}')
+        when 'string' then substring(s.step ->> 'input' from '\*\*\* (?:Update|Add|Delete) File: ([^\n]+)') end, 160)) end
+    order by s.seq, s.at), '[]') from steps s
+$$;
+revoke execute on function public.app_steps(text, integer, integer) from public, anon;
+grant execute on function public.app_steps(text, integer, integer) to authenticated;
+
 create or replace function public.app_now(team_name text default null, project_name text default null) returns jsonb
 language sql stable security invoker set search_path = '' as $$
   with directory as materialized (select case when team_name is not null then public.sf_directory() end as names),
   candidates as (
-    select s.id, s.owner_id, s.updated_at, public.app_state(s.state, s.state_at, s.progress_at) as current_state
+    select s.id, s.owner_id, s.updated_at, public.app_state(s.state, s.state_at, s.progress_at, s.progress) as current_state
     from public.sf_sessions s
     where s.deleted_at is null and s.meta like 'p1.%'
       and case when team_name is null then s.owner_id = (select auth.uid())
@@ -3626,6 +3676,7 @@ grant execute on function public.app_now(text,text) to authenticated;
 
 -- One session as its page shows it, in one read: the last n messages (or those before a seq), the
 -- documents it wrote and whether its machine is online. Null when there is none the caller may see.
+-- (app_steps, above, is what came between those messages.)
 create or replace function public.app_session(session text, n integer default 20, before integer default null) returns jsonb
 language sql stable security invoker set search_path = '' as $$
   with s as materialized (
@@ -3644,17 +3695,15 @@ language sql stable security invoker set search_path = '' as $$
   select jsonb_build_object(
     'session', jsonb_build_object(
       'id', s.id, 'agent', s.agent, 'account', s.account, 'machine', coalesce(m.name, 'unknown'),
-      'state', public.app_state(s.state, s.state_at, s.progress_at), 'updated_at', s.updated_at,
+      'state', public.app_state(s.state, s.state_at, s.progress_at, s.progress), 'updated_at', s.updated_at,
       'title', meta.v ->> 'title', 'folder', meta.v ->> 'cwd', 'branch', meta.v ->> 'gitBranch',
       'team', (select names -> 'teams' from directory) ->> s.team_id::text, 'project', s.project,
       'owner', case when s.owner_id <> (select auth.uid()) then (select names -> 'people' from directory) ->> s.owner_id::text end,
       'attach', case when s.owner_id = (select auth.uid()) and s.agent in ('claude', 'codex') and m.platform <> 'web' then 'sf attach ' || s.id end,
       -- Its plan is part of what was said: only with a message the caller could read.
       'progress', case when exists (select 1 from found) then public.app_progress(s.progress) end),
-    -- A very long message is cut in the middle, as sf-api cuts it.
-    'messages', coalesce((select jsonb_agg(jsonb_build_object('seq', p.seq, 'role', p.role, 'ts', p.ts, 'text',
-        case when length(p.text) > 8000 then left(p.text, 4000) || E'\n[... ' || length(p.text) - 8000 || E' characters left out ...]\n' || right(p.text, 4000)
-          else coalesce(p.text, '') end) order by p.seq) from page p), '[]'),
+    'messages', coalesce((select jsonb_agg(jsonb_build_object('seq', p.seq, 'role', p.role, 'ts', p.ts, 'text', public.app_cut(p.text)) order by p.seq) from page p), '[]'),
+    'steps', (select public.app_steps(session, min(p.seq) / 2, max(p.seq) / 2) from page p),
     'more', (select count(*) from found) > least(greatest(n, 1), 200),
     'files', coalesce((select jsonb_agg(to_jsonb(f) order by f.updated_at desc, f.path) from (
       select x.path, x.size_bytes, x.updated_at from public.sf_files x where x.session_id = session order by x.updated_at desc, x.path limit 30) f), '[]'),
@@ -3673,7 +3722,7 @@ language sql stable security invoker set search_path = '' as $$
   from (
     select s.machine_id, count(*) as n, coalesce(jsonb_agg(jsonb_build_object(
       'id', s.id, 'agent', s.agent, 'title', public.sf_json(s.meta) ->> 'title',
-      'updated_at', s.updated_at, 'state', public.app_state(s.state, s.state_at, s.progress_at)
+      'updated_at', s.updated_at, 'state', public.app_state(s.state, s.state_at, s.progress_at, s.progress)
     ) order by s.updated_at desc) filter (where s.updated_at >= now() - interval '1 day'), '[]') as recent
     from public.sf_sessions s join public.sf_machines m on m.id = s.machine_id
     where s.owner_id = (select auth.uid()) and s.deleted_at is null and s.meta like 'p1.%'

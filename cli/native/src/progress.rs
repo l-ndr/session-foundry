@@ -17,18 +17,24 @@
 //! (`sessions/<pid>.json`) is read too: while it says the session is at work,
 //! so do we, and `progress_at` is moved on now and then, with when it really
 //! last moved in the text.
+//!
+//! A session also waits for its person when its turn ended in a question. Claude
+//! Code writes down what a session in the background needs (`jobs/<id>/state.json`),
+//! and that one waits on a prompt (`sessions/<pid>.json`); elsewhere the reply's own
+//! last lines say it. It goes up as `needs`, with when it asked in `moved`, and
+//! readers then take the session as waiting (app_state in schema.sql).
 
 use crate::agents::{mtime_ms, Agent, SessionInfo, whole_words, RAW_TEXT};
 use crate::catalog::list_sessions;
 use crate::crypto::{plain_text, sha256_hex};
 use crate::engine::{cloud_id, lines_between};
-use crate::js::{one_line, str_of, truthy};
+use crate::js::{one_line, str_of, text_of, truthy};
 use crate::redact::Redactor;
 use crate::store::{list_accounts, load_project, Account};
 use crate::supabase::Supabase;
 use crate::work::{alive, log, now_ms, Lock};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 const STATE: &str = "progress-state.json";
 /// A session seen for the first time is read from this far before its end.
@@ -44,6 +50,10 @@ const MAX_STEPS: usize = 50;
 /// The calls kept to name what a session waits on.
 const MAX_CALLS: usize = 20;
 const MAX_TEXT: usize = 120;
+/// A question is shown in full where it can be: it is what the person answers.
+const MAX_NEEDS: usize = 400;
+/// The lines at the end of a reply that a question is looked for in: a note may follow it.
+const ASK_LINES: usize = 3;
 
 #[derive(Clone, Default)]
 pub struct Step {
@@ -66,6 +76,14 @@ pub struct Progress {
     marked: bool,
     /// Claude's calls that run, or were left running in the background: the call's id, and what it does.
     calls: Vec<(String, String)>,
+    /// The question the latest reply ends in, if any.
+    asks: String,
+}
+
+/// The line near the end of a reply that asks something.
+fn question(text: &str) -> String {
+    let asks = |l: &&str| l.trim_end_matches(['*', '_', '"', '\'', ')', ']', '`']).ends_with(['?', '？', '؟']);
+    text.lines().rev().map(str::trim).filter(|l| !l.is_empty()).take(ASK_LINES).find(asks).map(short).unwrap_or_default()
 }
 
 fn step_state(s: Option<&str>) -> &'static str {
@@ -81,12 +99,12 @@ fn short(s: &str) -> String {
     whole_words(&one_line(s, RAW_TEXT)).into_owned()
 }
 
-/// Every text of what is shown, cut to MAX_TEXT.
-fn cut(v: Value) -> Value {
+/// Every text of what is shown, cut to `max`.
+fn cut(v: Value, max: usize) -> Value {
     match v {
-        Value::String(s) => one_line(&s, MAX_TEXT).into(),
-        Value::Array(a) => a.into_iter().map(cut).collect(),
-        Value::Object(o) => o.into_iter().map(|(k, v)| (k, cut(v))).collect(),
+        Value::String(s) => one_line(&s, max).into(),
+        Value::Array(a) => a.into_iter().map(|v| cut(v, max)).collect(),
+        Value::Object(o) => o.into_iter().map(|(k, v)| { let max = if k == "needs" { MAX_NEEDS } else { max }; (k, cut(v, max)) }).collect(),
         other => other,
     }
 }
@@ -100,6 +118,7 @@ impl Progress {
         if !self.active {
             self.since = ts.map(String::from);
             self.last.clear();
+            self.asks.clear();
             // A list that was finished belongs to the turn before.
             if self.plan.iter().all(|s| s.state == "done") {
                 self.plan.clear();
@@ -175,6 +194,7 @@ impl Progress {
                 if let Some(said) = agent_said(Agent::Claude, line) {
                     if said.starts_with("[Request interrupted by user") {
                         self.active = false;
+                        self.asks.clear();
                     } else {
                         self.begin(ts);
                     }
@@ -184,7 +204,10 @@ impl Progress {
                 let (mut called, mut text) = (false, false);
                 for b in blocks() {
                     match str_of(b, "type") {
-                        Some("text") => text = true,
+                        Some("text") => {
+                            text = true;
+                            self.asks = question(str_of(b, "text").unwrap_or(""));
+                        }
                         Some("tool_use") => {
                             called = true;
                             self.claude_call(str_of(b, "name").unwrap_or("a tool"), b.get("input").unwrap_or(&Value::Null));
@@ -254,7 +277,10 @@ impl Progress {
             (Some("event_msg"), Some("task_complete" | "turn_aborted")) => self.active = false,
             (Some("response_item"), Some("message")) => match str_of(p, "role") {
                 Some("user") if agent_said(Agent::Codex, line).is_some() => self.begin(ts),
-                Some("assistant") if !self.marked => self.active = false,
+                Some("assistant") => {
+                    self.asks = question(&text_of(p.get("content").unwrap_or(&Value::Null)));
+                    self.active &= self.marked;
+                }
                 _ => {}
             },
             (Some("response_item"), Some("function_call" | "custom_tool_call" | "local_shell_call")) => {
@@ -302,11 +328,22 @@ impl Progress {
         }
     }
 
-    /// What readers get, before redaction: {"plan": [{"text", "state"}], "last", "since", "moved"}, or nothing to say.
-    /// `open`: its agent says it is at work. `confirmed`: `progress_at` says when that was, not when it last moved.
-    pub fn shown(&self, open: bool, confirmed: bool) -> Option<Value> {
-        let at_work = self.active || open;
-        if self.plan.is_empty() && !at_work {
+    /// What it waits on its person for. In the middle of a turn only its agent can say that it does.
+    fn needs(&self, says: &Says) -> Option<String> {
+        // Written down before the turn it is in, or was last in, began: that was answered since.
+        let told = says.needs.as_ref().filter(|(_, at)| self.since.as_ref().is_none_or(|since| at >= since)).map(|(n, _)| short(n)).filter(|n| !n.is_empty());
+        if says.prompt {
+            return Some(told.unwrap_or_else(|| if self.last.is_empty() { "an answer".into() } else { self.last.clone() }));
+        }
+        told.or_else(|| Some(self.asks.clone()).filter(|a| !a.is_empty())).filter(|_| !self.active)
+    }
+
+    /// What readers get, before redaction: {"plan": [{"text", "state"}], "last", "since", "moved", "needs"}, or nothing to say.
+    /// `confirmed`: `progress_at` says when its agent last said it is at work, not when it last moved.
+    pub fn shown(&self, says: &Says, confirmed: bool) -> Option<Value> {
+        let at_work = self.active || says.open;
+        let needs = self.needs(says);
+        if self.plan.is_empty() && !at_work && needs.is_none() {
             return None;
         }
         let mut v = Map::new();
@@ -321,8 +358,11 @@ impl Progress {
         if at_work {
             v.insert("since".into(), json!(self.since));
         }
-        if at_work && confirmed {
+        if needs.is_some() || (at_work && confirmed) {
             v.insert("moved".into(), json!(self.moved));
+        }
+        if let Some(needs) = needs {
+            v.insert("needs".into(), needs.into());
         }
         Some(Value::Object(v))
     }
@@ -331,7 +371,7 @@ impl Progress {
         json!({
             "active": self.active, "since": self.since, "moved": self.moved, "last": self.last, "marked": self.marked,
             "plan": self.plan.iter().map(|s| json!([s.id, s.text, s.state])).collect::<Vec<_>>(),
-            "calls": self.calls,
+            "calls": self.calls, "asks": self.asks,
         })
     }
 
@@ -345,26 +385,42 @@ impl Progress {
             last: s("last").unwrap_or_default(),
             plan: v.get("plan").and_then(Value::as_array).map(|a| a.iter().filter_map(step).collect()).unwrap_or_default(),
             marked: truthy(v.get("marked")),
+            asks: s("asks").unwrap_or_default(),
             calls: v.get("calls").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default(),
         }
     }
 }
 
-/// The Claude sessions open on this machine that are at work, as Claude Code itself says in
-/// `sessions/<pid>.json`: `busy` in a turn or with a subagent at work, `shell` with a command
-/// or a monitor left running. Not there in older versions, for `claude -p`, or for Codex.
-fn open_at_work(accounts: &[Account]) -> HashSet<String> {
-    let mut out = HashSet::new();
+/// What Claude Code itself says of a session. Not there in older versions, for `claude -p`, or for Codex.
+#[derive(Clone, Default)]
+pub struct Says {
+    /// It is open and at work: `busy` in a turn or with a subagent at work, `shell` with a command or a monitor left running.
+    pub open: bool,
+    /// It is open and waits on a prompt: a permission, or a question with choices.
+    pub prompt: bool,
+    /// What it needs of its person, for one in the background, and when that was written down. Stays once the session is stopped.
+    pub needs: Option<(String, String)>,
+}
+
+/// Of every Claude session on this machine that Claude Code has something to say of, by its id.
+fn agent_says(accounts: &[Account]) -> HashMap<String, Says> {
+    let mut out: HashMap<String, Says> = HashMap::new();
+    let files = |dir: std::path::PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path());
+    let read = |f: std::path::PathBuf| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     for a in accounts.iter().filter(|a| a.agent == Agent::Claude) {
-        for f in std::fs::read_dir(a.dir.join("sessions")).into_iter().flatten().flatten() {
-            if f.path().extension().is_none_or(|x| x != "json") {
-                continue;
-            }
-            let Some(s) = std::fs::read_to_string(f.path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
-            let (Some("busy" | "shell"), Some(id), Some(pid)) = (str_of(&s, "status"), str_of(&s, "sessionId"), s.get("pid").and_then(Value::as_u64)) else { continue };
+        for s in files(a.dir.join("sessions")).filter(|f| f.extension().is_some_and(|x| x == "json")).filter_map(read) {
+            let (Some(status @ ("busy" | "shell" | "waiting")), Some(id), Some(pid)) = (str_of(&s, "status"), str_of(&s, "sessionId"), s.get("pid").and_then(Value::as_u64)) else { continue };
             // Left behind by a crash: nobody is there.
             if alive(pid as u32) {
-                out.insert(id.to_string());
+                let says = out.entry(id.into()).or_default();
+                says.prompt |= status == "waiting";
+                says.open |= status != "waiting";
+            }
+        }
+        for s in files(a.dir.join("jobs")).map(|d| d.join("state.json")).filter_map(read) {
+            let needs = str_of(&s, "needs").or_else(|| s.get("needsAsk").and_then(|n| str_of(n, "text"))).filter(|n| !n.is_empty());
+            if let (Some(id), Some(needs)) = (str_of(&s, "sessionId"), needs) {
+                out.entry(id.into()).or_default().needs = Some((needs.into(), str_of(&s, "updatedAt").unwrap_or_default().into()));
             }
         }
     }
@@ -389,10 +445,10 @@ fn catch_up(p: &mut Progress, agent: Agent, path: &str, from: u64, size: u64) ->
     Ok(at)
 }
 
-/// One session's new progress and its row's changes, if any. `open` says whether its agent
-/// has it open and at work (open_at_work), `loaded` says whether
+/// One session's new progress and its row's changes, if any. `says` is what its agent says
+/// of it (agent_says), `loaded` says whether
 /// your shell's variables are here, asked for only when there is text to redact.
-fn changes(e: &SessionInfo, was: Option<&Value>, open: bool, loaded: &mut dyn FnMut() -> bool) -> Result<(Value, Option<Value>), String> {
+fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, loaded: &mut dyn FnMut() -> bool) -> Result<(Value, Option<Value>), String> {
     let st = std::fs::metadata(&e.path).map_err(|x| x.to_string())?;
     let read = was.and_then(|w| w.get("bytes")).and_then(Value::as_u64).filter(|b| *b <= st.len());
     let mut p = was.filter(|_| read.is_some()).map(Progress::from_json).unwrap_or_default();
@@ -401,13 +457,14 @@ fn changes(e: &SessionInfo, was: Option<&Value>, open: bool, loaded: &mut dyn Fn
     let sent = |k: &str| was.and_then(|w| str_of(w, k));
     // When it last moved; or, once that is long ago and its agent still has it at work, when that was last confirmed.
     let long_ago = |ms: f64| now_ms() - ms >= CONFIRM_MS;
+    let open = says.open;
     let quiet = open && long_ago(mtime_ms(&st));
     let confirmed = quiet.then(|| was.and_then(|w| w.get("confirmedMs")).and_then(Value::as_f64).filter(|c| !long_ago(*c)).unwrap_or_else(now_ms));
     let at = match confirmed {
         Some(ms) => Some(crate::agents::iso(ms)),
         None => p.moved.clone().filter(|_| p.active || open),
     };
-    let shown = p.shown(open, quiet);
+    let shown = p.shown(says, quiet);
     let hash = shown.as_ref().map(|s| sha256_hex(s.to_string().as_bytes())[..16].to_string());
     let mut patch = Map::new();
     if hash.as_deref() != sent("sent") {
@@ -419,7 +476,7 @@ fn changes(e: &SessionInfo, was: Option<&Value>, open: bool, loaded: &mut dyn Fn
                     return Err("could not read your shell's environment, so its progress was not sent".into());
                 }
                 let red = Redactor::for_upload(e.cwd.as_deref())?;
-                plain_text(&cut(red.json(s)).to_string()).into()
+                plain_text(&cut(red.json(s), MAX_TEXT).to_string()).into()
             }
         };
         patch.insert("progress".into(), text);
@@ -433,6 +490,8 @@ fn changes(e: &SessionInfo, was: Option<&Value>, open: bool, loaded: &mut dyn Fn
     next["sent"] = json!(hash);
     next["sentMoved"] = json!(at);
     next["open"] = open.into();
+    next["said"] = json!(says.needs.as_ref().map(|(n, _)| n));
+    next["prompt"] = says.prompt.into();
     next["confirmedMs"] = json!(confirmed);
     Ok((next, (!patch.is_empty()).then_some(Value::Object(patch))))
 }
@@ -450,9 +509,11 @@ fn at_work(s: &Value) -> bool {
     truthy(s.get("active")) || truthy(s.get("open"))
 }
 
-/// Whether any was: then the heartbeat looks again, since one that waits writes nothing that would call for it.
+/// Whether any was, or ended only now: then the heartbeat looks again. One that waits writes nothing that would
+/// call for it, and what a session needs is written down a moment after its last reply.
 pub fn any_at_work() -> bool {
-    crate::paths::read_state(STATE).get("sessions").and_then(Value::as_object).is_some_and(|s| s.values().any(at_work))
+    let ended = |s: &Value| s.get("mtimeMs").and_then(Value::as_f64).is_some_and(|m| now_ms() - m < RECENT_MS);
+    crate::paths::read_state(STATE).get("sessions").and_then(Value::as_object).is_some_and(|s| s.values().any(|s| at_work(s) || ended(s)))
 }
 
 pub fn report() -> Outcome {
@@ -473,7 +534,8 @@ pub fn report() -> Outcome {
     let mut out = Outcome::Done;
     let mut failure: Option<String> = None;
     let accounts = list_accounts();
-    let open = open_at_work(&accounts);
+    let says = agent_says(&accounts);
+    let nothing = Says::default();
     for e in list_sessions(&accounts) {
         // What an add-on read is never at work.
         if matches!(e.agent, Some(Agent::Addon(_))) {
@@ -482,10 +544,12 @@ pub fn report() -> Outcome {
         let Ok(st) = std::fs::metadata(&e.path) else { continue };
         let was = sessions.get(&e.path);
         let mtime = mtime_ms(&st);
-        let is_open = e.agent == Some(Agent::Claude) && open.contains(&e.native_id);
-        // Seen as it is, or from before the first look. One at work is looked at again although it wrote nothing.
+        let says = says.get(&e.native_id).filter(|_| e.agent == Some(Agent::Claude)).unwrap_or(&nothing);
+        let told = was.and_then(|w| str_of(w, "said")) != says.needs.as_ref().map(|(n, _)| n.as_str()) || was.is_some_and(|w| truthy(w.get("prompt"))) != says.prompt;
+        // Seen as it is, or from before the first look. One at work is looked at again although it wrote nothing,
+        // and so is one its agent says something new of.
         let same = was.map_or(mtime < since, |w| w.get("mtimeMs").and_then(Value::as_f64) == Some(mtime));
-        if same && !is_open && !was.is_some_and(at_work) {
+        if same && !says.open && !told && !was.is_some_and(at_work) {
             continue;
         }
         crate::work::moving();
@@ -496,7 +560,7 @@ pub fn report() -> Outcome {
             }
             continue;
         }
-        let sent = changes(&e, was, is_open, &mut || *env.get_or_insert_with(crate::shellenv::load)).and_then(|(next, patch)| {
+        let sent = changes(&e, was, says, &mut || *env.get_or_insert_with(crate::shellenv::load)).and_then(|(next, patch)| {
             if let Some(patch) = patch {
                 if sb.is_none() {
                     sb = Some(Supabase::new(&project)?);
