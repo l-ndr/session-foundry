@@ -24,17 +24,10 @@ jobs:
       build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
         with: { persist-credentials: false, fetch-depth: 2 }
-      # A pull request is checked out as its merge, so the first parent is what it would land on.
-      - name: A pull request builds only when it changes a version
-        id: version
+      - id: version
         run: |
-          build=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff HEAD^1 HEAD -- 'addons/*/package.json' > diff.txt
-            grep '^+  "version":' diff.txt || build=false
-          fi
+          build=$(bash .github/scripts/is-release.sh 'addons/*/package.json')
           echo "build=$build" | tee -a "$GITHUB_OUTPUT"
   build:
     needs: release

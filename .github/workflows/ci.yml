@@ -55,16 +55,15 @@ jobs:
         id: changed
         run: |
           # Everything when started by hand or refilling the caches.
-          sf=true web=true release=true
+          sf=true web=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             files=$(git diff --name-only HEAD^1 HEAD)
             echo "$files"
             # sf's tests read web/lib: the format of a browser's commands and the setup version.
             grep -qvE '^web/(app|components|edition|public|test)/|^docs/|^[A-Z_]+(\.md)?$' <<< "$files" || sf=false
             grep -qE '^web/|^\.github/workflows/ci\.yml$' <<< "$files" || web=false
-            git diff HEAD^1 HEAD -- package.json > "$RUNNER_TEMP/package.diff"
-            grep '^+  "version":' "$RUNNER_TEMP/package.diff" || release=false
           fi
+          release=$(bash .github/scripts/is-release.sh package.json)
           [ '${{ matrix.web }}' = true ] || web=false
           printf 'sf=%s\nweb=%s\nrelease=%s\n' $sf $web $release | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

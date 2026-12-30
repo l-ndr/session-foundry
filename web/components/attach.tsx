@@ -91,11 +91,11 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
         t.write(sample!);
       } else {
         // What a screen that broke showed stays until the new one draws.
-        let blank = false;
+        let drawn = false;
         const screen: Pipe = await openScreen(me, await whereIs(session), { cols: t.cols, rows: t.rows, ...(move && { move: true as const }) }, {
           output: (d) => {
-            if (!blank) t.reset();
-            blank = true;
+            if (!drawn) t.reset();
+            drawn = true;
             t.write(d);
           },
           end: (why) => {
@@ -107,8 +107,8 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
         }, signal);
         pipe.current = screen;
         // Closed while the machine was answering.
-        if (signal.aborted) return void pipe.current.close();
-        pipe.current.size(t.cols, t.rows);
+        if (signal.aborted) return void screen.close();
+        screen.size(t.cols, t.rows);
         // Opening it again is not using it.
         if (again) screen.used = again.used;
       }
