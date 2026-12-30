@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.6.2';
+export const VERSION = '0.6.3';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
@@ -143,12 +143,12 @@ Work with running sessions, on any machine:
                               interrupt a session's current turn. With a message's id from sf replies:
                               take back that message, if its machine hasn't picked it up
   sf attach <id>              sit at a session's own screen, live, on whichever machine it runs; Ctrl-]
-                              leaves it running. A Claude session idle in a terminal there moves to
-                              the background for it, if you say yes. Where there is no such screen
-                              (Windows, or a session at work in a terminal or an editor), sf's view of
-                              it: replies and what needs you (Ctrl-O shows every step; y/a/n answer an
-                              approval; Esc or /stop interrupts; /now <text>; Ctrl-D leaves). For a
-                              person at a terminal
+                              leaves it running, and so does not using it for 5 minutes. A Claude
+                              session idle in a terminal there moves to the background for it, if you
+                              say yes. Where there is no such screen (Windows, or a session at work in
+                              a terminal or an editor), sf's view of it: replies and what needs you
+                              (Ctrl-O shows every step; y/a/n answer an approval; Esc or /stop
+                              interrupts; /now <text>; Ctrl-D leaves). For a person at a terminal
 
   send, new --on, approve, deny and stop return at once; sf replies says what came of them.
   With --json they print the outcome, with how soon the session should have it ("expect").

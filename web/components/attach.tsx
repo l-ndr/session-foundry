@@ -14,6 +14,9 @@ type At =
   /** Over, or it never opened. talk: only this session has no screen, so a message may still reach it. move: it has one once it leaves its terminal. */
   | { at: 'over'; why: string; talk?: boolean; move?: boolean };
 
+/** A screen in a tab that is out of sight closes after this long: it costs messages all the time it is open. */
+const AWAY_MS = 60_000;
+
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
@@ -100,6 +103,22 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
     }
   }, [session, machine, sample]);
 
+  // One nobody uses is closed by its machine (IDLE_MS in cli/src/remote/screen.ts), which can't tell that a tab is hidden.
+  useEffect(() => {
+    if (now.at !== 'live') return;
+    let away: ReturnType<typeof setTimeout>;
+    const look = () => {
+      clearTimeout(away);
+      if (document.hidden) away = setTimeout(() => void pipe.current?.close('this page was out of sight for a minute'), AWAY_MS);
+    };
+    look();
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      clearTimeout(away);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [now.at]);
+
   // Leaving the page leaves the session.
   useEffect(() => () => {
     stop.current?.abort();
@@ -171,7 +190,7 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
               {now.talk && <p>You can still send it a message in the chat.</p>}
               <div>{now.move && <button type="button" className="button sm primary" onClick={() => void start(true)}>Move it here</button>}
                 {now.talk && <button type="button" className="button sm primary" onClick={leave}>Back to the chat</button>}
-                {!now.move && <button type="button" className={`button sm${now.talk ? '' : ' primary'}`} onClick={() => void start()}>Try again</button>}</div>
+                {!now.move && <button type="button" className={`button sm${now.talk ? '' : ' primary'}`} onClick={() => void start()}>Attach again</button>}</div>
             </div>
           </div>
         )}

@@ -79,7 +79,7 @@ To look around first, without a project: `npm run demo` shows sample sessions.
 Write in the box under a session, or on its card on Now, and the message goes to it, as
 `sf send` does. If its machine is asleep, the message waits there for up to a day, and you can
 take it back. To allow something it asks permission for, press **Attach**: its own screen
-shows, live, and you type in it.
+shows, live, and you type in it. It closes when you leave the page or stop using it, and the session keeps running.
 
 The first time you do either, run `sf trust browser` on any of your machines and type the code
 it shows. The session's machine needs `sf remote on`.

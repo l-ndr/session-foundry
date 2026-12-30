@@ -35,6 +35,7 @@ import { Nudges, type WebSocketCtor } from './realtime.js';
  * a gap ends the attach rather than garble a screen or Codex's WebSocket.
  * Output waits BATCH_MS to go as one message, which keeps a working Claude to
  * about 6 messages a second and a Codex screen's animation to at most 25.
+ * That is most of what sf sends through Realtime, so a pty nobody uses closes (IDLE_MS).
  */
 
 const BATCH_MS = 40;
@@ -43,6 +44,8 @@ const CHUNK = 96 * 1024;
 const PING_MS = 15_000;
 /** Nothing heard for this long: the other end is gone. */
 const QUIET_MS = 45_000;
+/** A terminal without a key, the mouse, a new size or a file for this long closes. Codex drawn by the viewer costs next to nothing, and stays. */
+const IDLE_MS = 5 * 60_000;
 
 type Kind = 'o' | 'i' | 'z' | 'p' | 'x' | 'n' | 'f';
 
@@ -246,22 +249,31 @@ export function receiver(say: (s: string) => void, type: (keys: string) => void)
  * ends. pty: the program runs in a terminal (sf-check --pty); codex: its
  * bytes go as they are (Codex's proxy). Resolves when it is over.
  */
-export function serve(pipe: Pipe, o: { mode: 'pty' | 'codex'; native: string; program: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; cols: number; rows: number }): Promise<string> {
+export function serve(pipe: Pipe, o: { mode: 'pty' | 'codex'; native: string; program: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; cols: number; rows: number; idleMs?: number }): Promise<string> {
   const argv = o.mode === 'pty' ? [o.native, ['--pty', String(o.cols), String(o.rows), o.program, ...o.args]] : [o.program, o.args];
   const child = spawn(argv[0] as string, argv[1] as string[], { env: o.env, cwd: o.cwd, stdio: ['pipe', 'pipe', 'ignore'] });
   return new Promise((resolve) => {
     let done = false;
+    let idle: NodeJS.Timeout | undefined;
+    const used = () => {
+      if (o.mode !== 'pty') return;
+      clearTimeout(idle);
+      idle = setTimeout(() => pipe.close('nobody used it for 5 minutes'), o.idleMs ?? IDLE_MS);
+    };
     const files = receiver((s) => pipe.send('f', Buffer.from(s)), (keys) => child.stdin.write(ptyFrame(0, Buffer.from(keys))));
     const finish = (why: string) => {
       if (done) return;
       done = true;
+      clearTimeout(idle);
       files.drop();
       // sf-check --pty ends the program when its input closes, which can take it 3 seconds (pty.rs); the proxy ends with its client.
       child.stdin.end();
       setTimeout(() => child.kill(), 10_000).unref();
       resolve(why);
     };
+    used();
     pipe.onFrame = (kind, data) => {
+      used();
       if (kind === 'i') child.stdin.write(o.mode === 'pty' ? ptyFrame(0, data) : data);
       else if (kind === 'z' && o.mode === 'pty') child.stdin.write(ptyFrame(1, data));
       else if ((kind === 'n' || kind === 'f') && o.mode === 'pty') files.take(kind, data);
