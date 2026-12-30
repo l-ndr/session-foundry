@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
@@ -32,13 +32,19 @@ import { Nudges, type WebSocketCtor } from './realtime.js';
  * Frames: kind (o output, i input, z size, p ping, x end with why, and from a
  * browser n and f, a file for the session: `receiver`), a
  * sequence number per side, then the bytes. Realtime may drop a message, so
- * a gap ends the attach rather than garble a screen or Codex's WebSocket.
- * Output waits BATCH_MS to go as one message, which keeps a working Claude to
- * about 6 messages a second and a Codex screen's animation to at most 25.
- * That is most of what sf sends through Realtime, so a pty nobody uses closes (IDLE_MS).
+ * a gap ends the screen rather than garble it or Codex's WebSocket, and sf
+ * attach opens a new one, which the agent draws whole (attachScreen).
+ * Output is most of what sf sends through Realtime, so it goes together: every
+ * BATCH_MS while the viewer types, else every WATCH_MS. And a pty nobody uses
+ * closes (IDLE_MS).
  */
 
 const BATCH_MS = 40;
+/** The same for a viewer who only watches: no key, mouse or new size for TYPING_MS. */
+const WATCH_MS = 1000;
+/** What a key draws after a pause waits only this long: the rest of it. */
+const KEY_MS = 5;
+const TYPING_MS = 2000;
 /** Realtime takes up to 256 KB a message; base64 and the frame head fit below it. */
 const CHUNK = 96 * 1024;
 const PING_MS = 15_000;
@@ -46,6 +52,11 @@ const PING_MS = 15_000;
 const QUIET_MS = 45_000;
 /** A terminal without a key, the mouse, a new size or a file for this long closes. Codex drawn by the viewer costs next to nothing, and stays. */
 const IDLE_MS = 5 * 60_000;
+/** How long a screen that broke is tried again, and how often. One that breaks again within it stays closed. */
+const AGAIN_MS = 60_000;
+const RETRY_MS = 3000;
+/** Why a screen ends on a gap. The end that saw it says so to the other, which knows it by these words (web/lib/wire.ts too). */
+const LOST = 'part of the screen was lost on the way';
 
 type Kind = 'o' | 'i' | 'z' | 'p' | 'x' | 'n' | 'f';
 
@@ -58,6 +69,12 @@ export class Pipe {
   private ping: NodeJS.Timeout | undefined;
   private heard = 0;
   private over = false;
+  /** When output last went out. */
+  private drew = 0;
+  /** When the viewer last did something: a key, the mouse, a new size, a file. */
+  used = Date.now();
+  /** It ended because the way between the two broke, not because an end wanted it. */
+  broke = false;
   private hello!: () => void;
   /** Resolves when the other end is heard from the first time (the machine's first frame says it is ready). */
   ready = new Promise<void>((ok) => (this.hello = ok));
@@ -79,7 +96,7 @@ export class Pipe {
     private side: 'v' | 'm',
   ) {
     ch.onBroadcast = (event, payload) => event === 'f' && this.take(payload?.d);
-    ch.listener = () => !ch.live && this.end('the connection to Supabase Realtime ended');
+    ch.listener = () => !ch.live && this.end('the connection to Supabase Realtime ended', true);
     // The machine speaks first, to a viewer that joined before it asked, and ends when that viewer is never heard.
     // The viewer keeps quiet until it hears the machine (take): a ping sent before the machine has joined reaches
     // nobody, the machine would take the next frame's number for a lost message, and a machine that needs a
@@ -91,7 +108,7 @@ export class Pipe {
   private beat() {
     this.heard = Date.now();
     this.ping = setInterval(() => {
-      if (Date.now() - this.heard > QUIET_MS) this.end('the other end went quiet');
+      if (Date.now() - this.heard > QUIET_MS) this.end('the other end went quiet', true);
       else this.send('p');
     }, PING_MS);
     this.ping.unref?.();
@@ -100,19 +117,24 @@ export class Pipe {
   send(kind: Kind, data: Buffer = Buffer.alloc(0)) {
     if (this.over) return;
     if (kind === 'o') return this.later(data);
+    if (this.side === 'v' && kind !== 'p') this.used = Date.now();
     this.flush();
     for (let at = 0; at === 0 || at < data.length; at += CHUNK) this.seal(kind, data.subarray(at, at + CHUNK));
   }
 
-  /** Output waits a moment, so a burst of drawing goes as one message. */
+  /** Output waits for what is drawn right after it, and until enough time has passed since the last. */
   private later(data: Buffer) {
     this.batch.push(data);
-    this.timer ??= setTimeout(() => this.flush(), BATCH_MS);
+    const now = Date.now();
+    const typing = now - this.used < TYPING_MS;
+    this.timer ??= setTimeout(() => this.flush(), Math.max(typing ? KEY_MS : BATCH_MS, this.drew + (typing ? BATCH_MS : WATCH_MS) - now));
   }
 
   private flush() {
     clearTimeout(this.timer);
     this.timer = undefined;
+    if (!this.batch.length) return;
+    this.drew = Date.now();
     const all = Buffer.concat(this.batch);
     this.batch = [];
     for (let at = 0; at < all.length; at += CHUNK) this.seal('o', all.subarray(at, at + CHUNK));
@@ -143,14 +165,25 @@ export class Pipe {
     if (plain.length < 5) return;
     const seq = plain.readUInt32BE(1);
     if (seq < this.next) return;
-    if (seq > this.next) return this.end('part of the screen was lost on the way (Realtime dropped a message)');
+    if (seq > this.next) return this.close(LOST);
     this.next++;
     if (this.ping) this.heard = Date.now();
     else this.beat();
     this.hello();
     const kind = plain.toString('latin1', 0, 1) as Kind;
-    if (kind === 'x') return this.end(plain.subarray(5).toString() || 'it ended');
+    if (kind === 'x') {
+      const why = plain.subarray(5).toString() || 'it ended';
+      return this.end(why, why === LOST);
+    }
     if (kind === 'p') return;
+    if (this.side === 'm') {
+      // What waits for a viewer who only watched goes with what the first key draws.
+      if (this.timer && Date.now() - this.used >= TYPING_MS) {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.flush(), BATCH_MS);
+      }
+      this.used = Date.now();
+    }
     if (this.taker) this.taker(kind, plain.subarray(5));
     else this.early.push([kind, plain.subarray(5)]);
   }
@@ -160,12 +193,13 @@ export class Pipe {
     if (this.over) return;
     this.flush();
     this.seal('x', Buffer.from(why));
-    this.end(why);
+    this.end(why, why === LOST);
   }
 
-  private end(why: string) {
+  private end(why: string, broke = false) {
     if (this.over) return;
     this.over = true;
+    this.broke = broke;
     clearInterval(this.ping);
     clearTimeout(this.timer);
     // The last frame needs a moment on the socket before it closes.
@@ -293,68 +327,107 @@ const RESET = '\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004
 /** Ctrl-]: leaves the real screen from sf's side, whatever the agent does with other keys. */
 const DETACH = 0x1d;
 
+/** A terminal's modes, to put back what a Codex that was ended leaves (raw, as it dies on the signal). */
+const stty = (arg: string) => spawnSync('stty', [arg], { stdio: ['inherit', 'pipe', 'ignore'], encoding: 'utf8' }).stdout?.trim();
+
+export interface Viewer {
+  /** Shows a screen once its machine said it is ready, in place of one that broke. Resolves with why it ended. */
+  show(pipe: Pipe): Promise<string>;
+  /** The person left while no screen was there to tell. */
+  gone(): boolean;
+  /** No more screens: this terminal is as it was. */
+  done(): Promise<void>;
+}
+
 /**
- * The viewer's end, once the machine said it is ready. pty: this terminal
- * shows what the machine sends, raw, and sends keys and size. codex: the
- * local Codex draws, talking to the machine's server through a socket here.
- * Resolves with why it ended.
+ * The viewer's end. pty: this terminal shows what the machine sends, raw, and
+ * sends keys and size. codex: the local Codex draws, talking to the machine's
+ * server through a socket here. It dials again when that socket closes, so
+ * while a new screen is opened it stays as it is, with what was typed in it.
  */
-export function view(pipe: Pipe, o: { mode: 'pty' | 'codex'; input: NodeJS.ReadStream; output: NodeJS.WriteStream; codex?: { program: string; nativeId: string } }): Promise<string> {
-  return new Promise((resolve) => {
-    let local: ChildProcess | undefined;
-    let sock: Socket | undefined;
-    let tidy = () => {};
-    pipe.onEnd = (why) => {
-      tidy();
-      resolve(why);
-    };
-    if (o.mode === 'codex' && o.codex) {
-      makeStateDir();
-      const file = path.join(sfStateDir(), `screen-${randomBytes(6).toString('hex')}.sock`);
-      const server = createServer((s) => {
-        // One link: Codex's own. A second is not expected.
-        if (sock) return void s.destroy();
-        sock = s;
-        s.on('data', (d) => pipe.send('i', d));
-        s.on('error', () => undefined);
-        s.on('close', () => pipe.close('detached'));
-      });
-      server.on('error', (err) => pipe.close(`could not open a socket for codex here: ${err.message}`));
-      pipe.onFrame = (kind, data) => kind === 'o' && sock?.write(data);
-      server.listen(file, () => {
-        local = spawn(o.codex!.program, ['resume', o.codex!.nativeId, '--remote', `unix://${file}`], { stdio: 'inherit' });
-        local.on('error', (err) => pipe.close(`could not start codex here: ${err.message}`));
-        local.on('exit', () => pipe.close('detached'));
-      });
-      tidy = () => {
-        sock?.destroy();
-        server.close();
-        local?.kill();
+export function viewer(o: { mode: 'pty' | 'codex'; input: NodeJS.ReadStream; output: NodeJS.WriteStream; codex?: { program: string; nativeId: string } }): Viewer {
+  if (o.mode === 'codex' && o.codex) return codexViewer(o.codex);
+  return {
+    gone: () => false,
+    done: async () => undefined,
+    show: (pipe) => new Promise((resolve) => {
+      const keys = (d: Buffer) => {
+        const at = d.indexOf(DETACH);
+        if (at >= 0) {
+          if (at > 0) pipe.send('i', d.subarray(0, at));
+          return pipe.close('detached');
+        }
+        pipe.send('i', d);
       };
-      return;
-    }
-    const keys = (d: Buffer) => {
-      const at = d.indexOf(DETACH);
-      if (at >= 0) {
-        if (at > 0) pipe.send('i', d.subarray(0, at));
-        return pipe.close('detached');
-      }
-      pipe.send('i', d);
-    };
-    const resize = () => pipe.send('z', sizeFrame(o.output.columns ?? 80, o.output.rows ?? 24));
-    pipe.onFrame = (kind, data) => kind === 'o' && o.output.write(data);
-    o.input.setRawMode?.(true);
-    o.input.on('data', keys);
-    o.input.resume();
-    o.output.on('resize', resize);
-    tidy = () => {
-      o.input.off('data', keys);
-      o.output.off('resize', resize);
-      o.input.setRawMode?.(false);
-      o.input.pause();
-      o.output.write(RESET);
-    };
+      const resize = () => pipe.send('z', sizeFrame(o.output.columns ?? 80, o.output.rows ?? 24));
+      pipe.onEnd = (why) => {
+        o.input.off('data', keys);
+        o.output.off('resize', resize);
+        o.input.setRawMode?.(false);
+        o.input.pause();
+        o.output.write(RESET);
+        resolve(why);
+      };
+      pipe.onFrame = (kind, data) => kind === 'o' && o.output.write(data);
+      o.input.setRawMode?.(true);
+      o.input.on('data', keys);
+      o.input.resume();
+      o.output.on('resize', resize);
+    }),
+  };
+}
+
+function codexViewer(codex: { program: string; nativeId: string }): Viewer {
+  makeStateDir();
+  const file = path.join(sfStateDir(), `screen-${randomBytes(6).toString('hex')}.sock`);
+  const modes = stty('-g');
+  let pipe: Pipe;
+  let sock: Socket | undefined;
+  let local: ChildProcess | undefined;
+  let gone = false;
+  const left = (why: string) => {
+    gone = true;
+    pipe.close(why);
+  };
+  const server = createServer((s) => {
+    // One link: Codex's own. A second is not expected.
+    if (sock) return void s.destroy();
+    sock = s;
+    s.on('data', (d) => pipe.send('i', d));
+    s.on('error', () => undefined);
+    s.on('close', () => s === sock && left('detached'));
   });
+  server.on('error', (err) => left(`could not open a socket for codex here: ${err.message}`));
+  return {
+    gone: () => gone,
+    show: (next) => new Promise((resolve) => {
+      const first = !pipe;
+      pipe = next;
+      pipe.onEnd = resolve;
+      pipe.onFrame = (kind, data) => kind === 'o' && sock?.write(data);
+      if (!first) {
+        // Codex dials again, and this time reaches the new screen.
+        const old = sock;
+        sock = undefined;
+        return void old?.destroy();
+      }
+      server.listen(file, () => {
+        local = spawn(codex.program, ['resume', codex.nativeId, '--remote', `unix://${file}`], { stdio: 'inherit' });
+        local.on('error', (err) => left(`could not start codex here: ${err.message}`));
+        local.on('exit', () => left('detached'));
+      });
+    }),
+    done: async () => {
+      sock?.destroy();
+      server.close();
+      if (!local?.pid || local.exitCode !== null || local.signalCode !== null) return;
+      const over = new Promise((ok) => local!.on('exit', ok));
+      local.kill();
+      await over;
+      if (modes) stty(modes);
+      process.stdout.write(RESET);
+    },
+  };
 }
 
 /** A fresh channel name and key for one attach. */
@@ -365,36 +438,27 @@ export function newScreen(): { channel: string; key: Buffer } {
 /** How long the machine has to answer: a second or two with its listener, a minute without. */
 const ANSWER_MS = 75_000;
 
-/**
- * sf attach's first try: the real screen. Joins a fresh channel, asks the
- * session's machine for it, and once that machine is ready hands this
- * terminal over until either side leaves. Resolves with why it ended, with
- * why there is no real screen (then sf attach shows its own view instead), or
- * with `ask`: the session must first close where it is open, so the person
- * decides, and a second try with `move` does it.
- */
-export async function attachScreen(
-  client: RemoteClient,
-  conn: Pick<Connection, 'sb' | 'cfg'>,
-  e: Entry,
-  o: { input: NodeJS.ReadStream; output: NodeJS.WriteStream; say: (s: string) => void; codex?: string; move?: boolean; WebSocket?: WebSocketCtor | null },
-): Promise<{ ended: string } | { none: string } | { ask: string }> {
+/** A screen that is ready; or why there is none (unasked: its machine never said, so asking again may help); or what to ask the person. */
+type Opened = { pipe: Pipe } | { none: string; unasked?: boolean } | { ask: string };
+
+interface AttachOptions { input: NodeJS.ReadStream; output: NodeJS.WriteStream; say: (s: string) => void; codex?: string; move?: boolean; WebSocket?: WebSocketCtor | null }
+
+/** Joins a fresh channel, asks the session's machine for its screen, and waits until it is ready. */
+async function openScreen(client: RemoteClient, conn: Pick<Connection, 'sb' | 'cfg'>, e: Entry, mode: 'pty' | 'codex', o: AttachOptions): Promise<Opened> {
   const t = client.target(e);
   const { channel, key } = newScreen();
-  const ch = await Nudges.insist(conn.sb, conn.cfg, `sf-screen:${await conn.sb.userId()}:${channel}`, o.WebSocket).catch((err: Error) => err);
-  if (ch instanceof Error) return { none: ch.message };
+  const ch = await conn.sb.userId().then((user) => Nudges.insist(conn.sb, conn.cfg, `sf-screen:${user}:${channel}`, o.WebSocket)).catch((err: Error) => err);
+  if (ch instanceof Error) return { none: ch.message, unasked: true };
   const pipe = new Pipe(ch, key, 'v');
   let gone: string | undefined;
   pipe.onEnd = (why) => (gone = why);
-  // The machine's Codex server, drawn by Codex here: instant typing. Without codex here, its screen like Claude's.
-  const mode = e.agent === 'codex' && o.codex ? 'codex' : 'pty';
   let id: string;
   try {
     const sent = await client.send(e, (ref) => ({ kind: 'screen', channel, key: key.toString('base64'), mode, cols: o.output.columns ?? 80, rows: o.output.rows ?? 24, ...(o.move ? { move: true } : {}), ...ref }));
     id = sent.row.id;
   } catch (err) {
     pipe.close('not sent');
-    return { none: (err as Error).message };
+    return { none: (err as Error).message, unasked: true };
   }
   o.say(`Opening the real screen of ${e.id} on ${t.machineName}…`);
   const until = Date.now() + ANSWER_MS;
@@ -420,8 +484,53 @@ export async function attachScreen(
   }
   if (gone) {
     if (!ready) await client.takeBack(id).catch(() => undefined);
-    return { none: gone };
+    return { none: gone, unasked: pipe.broke };
   }
+  return { pipe };
+}
+
+/**
+ * sf attach's first try: the real screen. Once its machine is ready, hands
+ * this terminal over until either side leaves. Resolves with why it ended,
+ * with why there is no real screen (then sf attach shows its own view
+ * instead), or with `ask`: the session must first close where it is open, so
+ * the person decides, and a second try with `move` does it.
+ *
+ * A screen that broke is opened again, within what that may cost: for
+ * AGAIN_MS, not twice in that time, and not for a pty nobody used lately
+ * (IDLE_MS), which its machine would have closed.
+ */
+export async function attachScreen(client: RemoteClient, conn: Pick<Connection, 'sb' | 'cfg'>, e: Entry, o: AttachOptions): Promise<{ ended: string } | { none: string } | { ask: string }> {
+  // The machine's Codex server, drawn by Codex here: instant typing. Without codex here, its screen like Claude's.
+  const mode = e.agent === 'codex' && o.codex ? 'codex' : 'pty';
+  let r = await openScreen(client, conn, e, mode, o);
+  if (!('pipe' in r)) return 'none' in r ? { none: r.none } : r;
   o.say(mode === 'codex' ? 'Codex here is connected to it. Quit Codex to leave; the session keeps running.' : 'Ctrl-] leaves; the session keeps running.');
-  return { ended: await view(pipe, { mode, input: o.input, output: o.output, codex: o.codex ? { program: o.codex, nativeId: e.nativeId } : undefined }) };
+  const here = viewer({ mode, input: o.input, output: o.output, codex: o.codex ? { program: o.codex, nativeId: e.nativeId } : undefined });
+  try {
+    for (let until = 0; ; ) {
+      const { pipe } = r;
+      const why = await here.show(pipe);
+      const now = Date.now();
+      if (!pipe.broke || here.gone() || now < until || (mode === 'pty' && now - pipe.used > IDLE_MS)) return { ended: why };
+      until = now + AGAIN_MS;
+      // Codex is still on this terminal, and nothing may be written over it.
+      if (mode === 'pty') o.say(`The screen broke off (${why}). Opening it again; Ctrl-C leaves.`);
+      let next: Opened;
+      for (;;) {
+        next = await openScreen(client, conn, e, mode, { ...o, move: false, say: () => undefined });
+        if (!('unasked' in next && next.unasked) || Date.now() + RETRY_MS > until || here.gone()) break;
+        await new Promise((ok) => setTimeout(ok, RETRY_MS));
+      }
+      if (here.gone()) {
+        if ('pipe' in next) next.pipe.close();
+        return { ended: 'detached' };
+      }
+      if (!('pipe' in next)) return { ended: `${why}, and it didn't open again: ${'none' in next ? next.none : next.ask}` };
+      next.pipe.used = pipe.used;
+      r = next;
+    }
+  } finally {
+    await here.done();
+  }
 }

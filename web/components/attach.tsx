@@ -16,6 +16,10 @@ type At =
 
 /** A screen in a tab that is out of sight closes after this long: it costs messages all the time it is open. */
 const AWAY_MS = 60_000;
+/** A screen that broke is opened again as sf attach does (AGAIN_MS, RETRY_MS and IDLE_MS in cli/src/remote/screen.ts). */
+const AGAIN_MS = 60_000;
+const RETRY_MS = 3000;
+const IDLE_MS = 5 * 60_000;
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -70,7 +74,8 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
     term.current?.focus();
   }, []);
 
-  const start = useCallback(async (move = false) => {
+  /** again: the one that broke was last used then, and this is tried until then. */
+  const start = useCallback(async (move = false, again?: { used: number; until: number }): Promise<void> => {
     stop.current?.abort();
     const { signal } = (stop.current = new AbortController());
     setNow({ at: 'opening' });
@@ -81,22 +86,42 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
       const t = await terminal(frame.current!, () => pipe.current, setUncopied);
       if (signal.aborted) return;
       term.current = t;
-      t.reset();
-      if (!me) t.write(sample!);
-      else {
-        pipe.current = await openScreen(me, await whereIs(session), { cols: t.cols, rows: t.rows, ...(move && { move: true as const }) }, {
-          output: (d) => t.write(d),
-          end: (why) => !signal.aborted && setNow({ at: 'over', why: `${upper(why)}.` }),
+      if (!me) {
+        t.reset();
+        t.write(sample!);
+      } else {
+        // What a screen that broke showed stays until the new one draws.
+        let blank = false;
+        const screen: Pipe = await openScreen(me, await whereIs(session), { cols: t.cols, rows: t.rows, ...(move && { move: true as const }) }, {
+          output: (d) => {
+            if (!blank) t.reset();
+            blank = true;
+            t.write(d);
+          },
+          end: (why) => {
+            if (signal.aborted) return;
+            const at = Date.now();
+            if (screen.broke && !document.hidden && at > (again?.until ?? 0) && at - screen.used < IDLE_MS) void start(false, { used: screen.used, until: at + AGAIN_MS });
+            else setNow({ at: 'over', why: `${upper(why)}.` });
+          },
         }, signal);
+        pipe.current = screen;
         // Closed while the machine was answering.
         if (signal.aborted) return void pipe.current.close();
         pipe.current.size(t.cols, t.rows);
+        // Opening it again is not using it.
+        if (again) screen.used = again.used;
       }
       setNow({ at: 'live' });
       t.focus();
     } catch (err) {
       if (signal.aborted) return;
       const why = (err as Error).message;
+      if (again && !(err instanceof AskFirst || err instanceof Refused) && Date.now() + RETRY_MS < again.until) {
+        await new Promise((ok) => setTimeout(ok, RETRY_MS));
+        if (!signal.aborted) await start(false, again);
+        return;
+      }
       if (err instanceof AskFirst) return setNow({ at: 'over', move: true, why: `${upper(why)}. To type in it as yourself, it has to leave that terminal: Claude closes there (a line typed but not sent is lost), and the conversation goes on in the background, on its screen here.` });
       // A refusal that names a fix on that machine would refuse a message too.
       setNow(err instanceof Refused ? { at: 'over', why: `${machine} can't show this session's screen: ${why}.`, talk: !/\(sf (remote on|upgrade)/.test(why) } : { at: 'over', why });

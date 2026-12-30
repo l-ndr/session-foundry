@@ -221,7 +221,7 @@ export async function openScreen(me: Me, t: Target, size: { cols: number; rows: 
       channel.on('broadcast', { event: 'f' }, (m) => pipe.take(m.payload?.d)).subscribe((status) => {
         if (status === 'SUBSCRIBED') return ok();
         no(new Error("Supabase Realtime can't be reached."));
-        pipe.end('the connection was lost');
+        pipe.end('the connection was lost', true);
       });
     });
     id = await send(me, t, { kind: 'screen', channel: s.channel, key: s.raw, mode: 'pty', ...size });
