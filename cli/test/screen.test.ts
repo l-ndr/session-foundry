@@ -29,7 +29,7 @@ const { RemoteService } = await import('../src/remote/service.js');
 const { RemoteClient } = await import('../src/remote/client.js');
 const { savePolicy } = await import('../src/remote/policy.js');
 const { Nudges } = await import('../src/remote/realtime.js');
-const { Pipe, attachScreen, newScreen, serve, view } = await import('../src/remote/screen.js');
+const { Pipe, attachScreen, newScreen, serve, viewer } = await import('../src/remote/screen.js');
 const T = await import('../src/remote/terminal.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 
@@ -119,6 +119,51 @@ test('frames: encrypted, in order, never taken back as the sender\'s own, and a 
   v.send('i', Buffer.from('next'));
   await until('the end', () => ended !== '');
   assert.match(ended, /lost on the way/);
+  v.close();
+});
+
+test('output goes every second while the viewer only watches, and at once while it types', async (t) => {
+  const h = hub();
+  const { v, m } = await pair(h);
+  let shown = '';
+  v.onFrame = (_k, d) => (shown += d);
+  m.send('p');
+  await v.ready;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const settle = () => new Promise((ok) => setImmediate(() => setImmediate(ok)));
+  /** Draws every 10 ms for so long; how many messages that took. */
+  const draw = async (ms: number) => {
+    const before = h.sent.length;
+    for (let at = 0; at < ms; at += 10) {
+      m.send('o', Buffer.from('.'));
+      t.mock.timers.tick(10);
+    }
+    await settle();
+    return h.sent.length - before;
+  };
+  t.mock.timers.tick(2000);
+  await draw(1000);
+  const watching = await draw(10_000);
+  assert.ok(watching >= 9 && watching <= 11, `watching: ${watching} in 10 s`);
+  // A key in the middle of a slow step: what waited comes with what the key draws, and doesn't wait for the step's end.
+  await draw(300);
+  shown = '';
+  v.send('i', Buffer.from('k'));
+  await settle();
+  m.send('o', Buffer.from('K'));
+  t.mock.timers.tick(40);
+  await settle();
+  assert.match(shown, /^\.+K$/);
+  // The next one, with nothing waiting, goes sooner still.
+  t.mock.timers.tick(200);
+  v.send('i', Buffer.from('k'));
+  await settle();
+  m.send('o', Buffer.from('L'));
+  t.mock.timers.tick(5);
+  await settle();
+  assert.match(shown, /L$/);
+  const typing = await draw(1000);
+  assert.ok(typing >= 20 && typing <= 26, `typing: ${typing} in 1 s`);
   v.close();
 });
 
@@ -312,6 +357,24 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     assert.deepEqual(await r, { ended: 'detached' });
     await until('the machine closing it', () => logs.some((l) => /real screen of claude .* closed: detached/.test(l)));
     assert.equal(svc.busy, false);
+    // A message lost on the way breaks the screen, and it opens again by itself, once in a minute.
+    said.length = 0;
+    const broken = attachScreen(client, conn, entry(known[0]), { input, output, say: (s) => said.push(s), WebSocket: h.WS as any });
+    const lose = () => {
+      h.o.drop = 1;
+      input.write('a');
+      setImmediate(() => input.write('b'));
+    };
+    await until('the screen to break', () => said.some((s) => s.startsWith('Ctrl-]')));
+    screen = '';
+    lose();
+    await until('it opening again', () => screen.includes('ATTACHED'));
+    assert.match(said.at(-1)!, /broke off \(part of the screen was lost/);
+    input.write('back\r');
+    await until('the keys there again', () => screen.includes('KEY:back'));
+    lose();
+    assert.match(JSON.stringify(await broken), /"ended":"part of the screen was lost/);
+    await until('the machine closing it', () => !svc.busy);
     // sf remote off there closes a screen that is open.
     const again = attachScreen(client, conn, entry(known[0]), { input, output, say: () => undefined, WebSocket: h.WS as any });
     await until('the screen again', () => svc.busy);
@@ -462,8 +525,54 @@ test("Codex: the viewer's own Codex talks to the machine's server through a sock
      s.on('data', (d) => { fs.writeFileSync(${JSON.stringify(out)}, String(d)); s.end(); process.exit(0); });`,
     { mode: 0o755 },
   );
-  const why = await view(v, { mode: 'codex', input: process.stdin, output: process.stdout, codex: { program: codex, nativeId: 'th-1' } });
-  assert.equal(why, 'detached');
+  const here = viewer({ mode: 'codex', input: process.stdin, output: process.stdout, codex: { program: codex, nativeId: 'th-1' } });
+  assert.equal(await here.show(v), 'detached');
+  assert.ok(here.gone());
+  await here.done();
   assert.equal(readFileSync(out, 'utf8'), 'THREAD/RESUME TH-1 VIA RESUME --REMOTE');
   assert.equal(await served, 'detached');
+});
+
+test('Codex stays on the terminal when the screen breaks, and dials again into the new one', { skip }, async () => {
+  const h = hub();
+  const echo = path.join(tmp, 'echo.mjs');
+  writeFileSync(echo, "process.stdin.on('data', (d) => process.stdout.write('re:' + d));");
+  const open = async () => {
+    const { v, m } = await pair(h);
+    const served = serve(m, { mode: 'codex', native: NATIVE!, program: process.execPath, args: [echo], env: process.env, cwd: tmp, cols: 80, rows: 24 });
+    await v.ready;
+    return { v, m, served };
+  };
+  // As Codex does: one process, which dials again when its connection closes.
+  const codex = path.join(tmp, 'codex-again.mjs');
+  const out = path.join(tmp, 'codex-again.out');
+  writeFileSync(
+    codex,
+    `#!/usr/bin/env node
+     import net from 'node:net'; import fs from 'node:fs';
+     let n = 0;
+     const dial = () => { const s = net.connect(process.argv[5].replace('unix://', ''), () => s.write(process.pid + ' link ' + ++n + ';'));
+       s.on('data', (d) => fs.appendFileSync(${JSON.stringify(out)}, String(d))); s.on('error', () => {}); s.on('close', () => setTimeout(dial, 50)); };
+     dial();`,
+    { mode: 0o755 },
+  );
+  writeFileSync(out, '');
+  const said = () => readFileSync(out, 'utf8');
+  const here = viewer({ mode: 'codex', input: process.stdin, output: process.stdout, codex: { program: codex, nativeId: 'th-2' } });
+  const one = await open();
+  const first = here.show(one.v);
+  await until('the first link', () => /link 1;/.test(said()));
+  h.o.drop = 1;
+  one.m.send('p');
+  one.m.send('p');
+  assert.match(await first, /lost on the way/);
+  assert.ok(one.v.broke && !here.gone());
+  const two = await open();
+  const second = here.show(two.v);
+  await until('the second link', () => /link 2;/.test(said()));
+  assert.equal(new Set(said().match(/\d+(?= link)/g)).size, 1, 'the same Codex');
+  two.v.close();
+  assert.equal(await second, 'detached');
+  await here.done();
+  await Promise.all([one.served, two.served]);
 });

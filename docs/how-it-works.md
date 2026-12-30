@@ -272,14 +272,20 @@ To give the session a file (up to 20 MB), press Upload, drop it on the screen or
 it is saved in a temporary folder on the session's machine and its path is typed into the prompt.
 Selecting text in the agent's screen copies it, and pasting works as in any page.
 
-The screen travels encrypted between the two machines and is never stored. For
-Claude, a key takes about 0.1 to 0.3 seconds to show; in Codex, typing is
-instant. Watching Claude work uses about 6 Supabase Realtime messages a second,
-so the free plan's 2 million a month last about 40 hours. A whole Codex attach from
-a terminal with Codex on it uses about 60.
+The screen travels encrypted between the two machines and is never stored. What you type goes at
+once, and what it draws comes straight back: for Claude that takes about as long as the way there
+and back, and Codex drawn by your own Codex doesn't wait for it. While you only watch, the screen
+moves once a second, because each update is a Supabase Realtime message sent and one received.
+Watching for an hour uses about 9,000 of them, so the free plan's 2 million a month last about 200
+hours. Typing uses more, up to 25 updates a second. A whole Codex attach from a terminal with Codex
+on it uses about 60.
 
-So a screen doesn't stay open for nobody: it closes after 5 minutes without a key, the mouse or a
-file, and in a browser when you leave the page or its tab is out of sight for a minute. The session
+If the connection breaks, the screen opens again by itself. It tries for a minute, and stops there
+if it breaks twice in that time; attach again then.
+
+A screen doesn't stay open for nobody: it closes after 5 minutes without a key, the mouse or a
+file, and in a browser when you leave the page or its tab is out of sight for a minute. One you
+haven't used for 5 minutes, or in a tab that is out of sight, isn't opened again either. The session
 keeps running, and you can attach again. Codex drawn by your own Codex stays open until you quit it.
 
 ## Sessions open in a terminal

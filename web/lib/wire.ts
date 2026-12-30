@@ -117,6 +117,7 @@ const CHUNK = 96 * 1024;
 const MAX_FILE = 20 * 1024 ** 2;
 const PING_MS = 15_000;
 const QUIET_MS = 45_000;
+const LOST = 'part of the screen was lost on the way';
 
 /** A fresh channel and key for one screen. The key goes to the machine inside the encrypted command. */
 export async function newScreen() {
@@ -147,6 +148,10 @@ export class Pipe {
   private got: number | string = -1;
   private giving = false;
   over = false;
+  /** When the person last did something here: a key, the mouse, a new size, a file. */
+  used = Date.now();
+  /** It ended because the way to the machine broke, not because an end wanted it. */
+  broke = false;
 
   constructor(key: CryptoKey, post: (d: string) => void, on: Heard) {
     // Written out: Node runs this file as it is in the tests, and takes no shorthand for these.
@@ -204,6 +209,7 @@ export class Pipe {
   private frame(kind: string, data: Bytes) {
     if (this.over) return;
     this.spoke = Date.now();
+    if (kind !== 'p') this.used = this.spoke;
     for (let at = 0; at === 0 || at < data.length; at += CHUNK) {
       const part = data.subarray(at, at + CHUNK);
       const plain = new Uint8Array(5 + part.length);
@@ -229,18 +235,21 @@ export class Pipe {
     if (this.over) return;
     const seq = new DataView(f.buffer).getUint32(1);
     if (seq < this.next) return;
-    if (seq > this.next) return this.end('part of the screen was lost on the way');
+    if (seq > this.next) return void this.close(LOST);
     this.next++;
     this.heard = Date.now();
     // The machine is on the channel only once it has the screen, which can take it a minute. A ping before its
     // first frame reaches nobody, and it ends the screen when a frame is missing. So both clocks start here.
     if (this.timer === undefined) {
       this.spoke = this.heard;
-      this.timer = setInterval(() => (Date.now() - this.heard > QUIET_MS ? this.end('the machine went quiet') : this.ping()), PING_MS);
+      this.timer = setInterval(() => (Date.now() - this.heard > QUIET_MS ? this.end('the machine went quiet', true) : this.ping()), PING_MS);
     }
     this.on.ready();
     const kind = String.fromCharCode(f[0]);
-    if (kind === 'x') this.end(read.decode(f.subarray(5)) || 'it ended');
+    if (kind === 'x') {
+      const why = read.decode(f.subarray(5)) || 'it ended';
+      this.end(why, why === LOST);
+    }
     else if (kind === 'o') this.on.output(f.subarray(5));
     else if (kind === 'f') {
       const said = read.decode(f.subarray(5));
@@ -253,13 +262,14 @@ export class Pipe {
   /** Leaves. Resolves once the machine has been told. */
   async close(why = 'detached') {
     this.frame('x', text.encode(why));
-    this.end(why);
+    this.end(why, why === LOST);
     await this.out;
   }
 
-  end(why: string) {
+  end(why: string, broke = false) {
     if (this.over) return;
     this.over = true;
+    this.broke = broke;
     clearInterval(this.timer);
     this.on.end(why);
   }

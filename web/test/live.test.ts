@@ -129,8 +129,9 @@ test('the live screen starts its clocks at the machine\'s first frame', async (c
   const settle = () => new Promise((ok) => setTimeout(ok, 30));
   const s = await newScreen();
   const machine = await crypto.subtle.importKey('raw', Buffer.from(s.raw, 'base64'), 'AES-GCM', false, ['encrypt']);
-  const frame = (seq: number, kind: string) => {
-    const plain = new Uint8Array(5);
+  const frame = (seq: number, kind: string, says = '') => {
+    const plain = new Uint8Array(5 + says.length);
+    plain.set(new TextEncoder().encode(says), 5);
     plain[0] = kind.charCodeAt(0);
     new DataView(plain.buffer).setUint32(1, seq);
     return seal(machine, plain, 'm');
@@ -154,6 +155,17 @@ test('the live screen starts its clocks at the machine\'s first frame', async (c
   ctx.mock.timers.tick(45_000);
   await settle();
   assert.equal(ended, 'the machine went quiet', 'and gives up on a machine that says nothing more');
+  assert.ok(pipe.broke, 'which the page may open again');
+
+  // A lost message breaks it too, whichever end sees it. An end that was wanted doesn't.
+  for (const [frames, broke] of [[[[0, 'p'], [2, 'p']], true], [[[0, 'x', 'part of the screen was lost on the way']], true], [[[0, 'x', 'nobody used it for 5 minutes']], false]] as const) {
+    let why = '';
+    const p = new Pipe(s.key, () => {}, { ready: () => {}, output: () => {}, end: (w) => (why = w) });
+    for (const [n, kind, says] of frames) p.take(await frame(n, kind, says));
+    await settle();
+    assert.ok(why);
+    assert.equal(p.broke, broke, why);
+  }
 });
 
 test('signing an agent in again: the link, how it ended, and why a machine would not', async () => {
