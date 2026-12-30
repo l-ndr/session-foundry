@@ -45,13 +45,17 @@ npm run docs                # the documentation site, in dist/site/; fails on a 
   `fork.ts`, `cli/src/remote/host.ts` or the hooks (`cli/src/remote/hook.ts`,
   `cli/src/hooks.ts`); unit tests alone don't prove the agents accept what we
   write.
-- CI: `ci.yml` runs the tests of the parts a change touches and installs the package;
+- CI: `ci.yml` runs the tests of the parts a change touches;
   `native.yml` builds the native program for each system and publishes it from main;
   `e2e.yml` runs the e2e test, weekly too; `full-ci.yml` starts those three when a pull request
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
   and then skips counts as passed); `release.yml` stages a version on npm, for a maintainer to approve there, from a version
   tag, and `addon.yml` an add-on from its own (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
-- **A pull request here runs everything**: Linux, macOS and Windows, the native builds and the e2e
+- **Packages are built only for a release**: a pull request that raises the version in `package.json` also runs
+  `native.yml` and installs the npm package, and one that raises an add-on's version tries its package (`addon.yml`).
+  The others only test. After a change to the scheduler or other platform code, start `native.yml` by hand on the branch:
+  only it installs the background service for real, and otherwise main is the first to try.
+- **A pull request here is tested on every system**: Linux, macOS and Windows, and the e2e
   test, at no cost, because the repository is public. A private copy pays for its minutes, so there a
   pull request gets one Linux job, and the `full-ci` label adds the rest. Run the tests on your own
   machine before you push, and push once rather than often.

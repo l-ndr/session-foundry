@@ -2,15 +2,18 @@
 # tries it there, the check with the system's own scheduler. On main it is published as a release, which
 # npm run native downloads on machines without Rust.
 #
-# A private repository pays for its minutes (macOS 10x, Windows 2x), so there it runs on main, where the
-# release needs it, when started by hand, and on a pull request labelled full-ci (for changes to the
-# scheduler or other platform code); ci.yml tests the program on Linux for the others. A public one always runs it.
+# Of the pull requests, only one that raises sf's version builds here, as a rehearsal of the release. For the
+# others ci.yml builds and tests the program on each system, and main tries it with the schedulers before
+# it publishes. For a change to the scheduler or other platform code, start this by hand on the branch.
+#
+# A private repository pays for its minutes (macOS 10x, Windows 2x), so there even that pull request
+# needs the full-ci label.
 name: native check
 on:
   # Not labeled: full-ci.yml starts this when the full-ci label is added.
   pull_request:
     types: [opened, synchronize, reopened]
-    paths: ['cli/native/**', 'cli/src/sync/**', '.github/workflows/native.yml', '.github/scripts/check-package.sh']
+    paths: [package.json] # it has the version
   push:
     branches: [main]
     paths: ['cli/native/**']
@@ -22,8 +25,30 @@ concurrency:
   # Never on main: a publish cut short leaves a draft release behind. The next run waits instead.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
-  build:
+  release:
+    name: is it a release
     if: ${{ !github.event.repository.private || github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with: { persist-credentials: false, fetch-depth: 2 }
+      # A pull request is checked out as its merge, so the first parent is what it would land on.
+      - name: A pull request builds only when it changes the version
+        id: version
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff HEAD^1 HEAD -- package.json > diff.txt
+            grep '^+  "version":' diff.txt || build=false
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+  build:
+    needs: release
+    if: needs.release.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:

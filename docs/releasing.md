@@ -9,7 +9,8 @@ For maintainers. Three things are published, each once per version:
 | The native program `sf-check` | `native-v2.21.2` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
 
 The npm package brings the native program from its own release, so that one comes first.
-A run of the native builds anywhere but on main has a `package` job. It rehearses the
+A pull request that raises the version in `package.json` runs the native builds, and no other does.
+A run of them anywhere but on main has a `package` job. It rehearses the
 installation with all five programs and the WebAssembly module from the same run,
 with the same archive checks as the release workflow, and publishes nothing.
 To recheck a platform after a fix, start the CI workflow manually on the
@@ -60,7 +61,7 @@ An add-on in `addons/` has its own version and its own package, and needs no rel
    ```
 
 `addon.yml` checks the tag, tries the package with the sf that is on npm, makes the GitHub release
-and hands the package to npm. A pull request that touches an add-on rehearses that, and publishes nothing.
+and hands the package to npm. A pull request that raises an add-on's version rehearses that, and publishes nothing.
 
 One that needs more than the [standard](addons.md#the-standard) has waits for an sf release that brings it.
 

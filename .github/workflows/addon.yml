@@ -1,7 +1,7 @@
 # A tag such as whatsapp-v1.2.3 (addons/whatsapp, the version in its package.json) becomes a GitHub
 # release and a version that waits on npm for a maintainer, with no release of sf.
-# docs/releasing.md has the steps. For a pull request that touches an add-on it only tries every
-# package, as a rehearsal.
+# docs/releasing.md has the steps. For a pull request that raises an add-on's version it only tries
+# every package, as a rehearsal.
 #
 # npm trusts this workflow by name, as it does release.yml.
 name: add-on
@@ -9,14 +9,36 @@ on:
   push:
     tags: ['*-v[0-9]*', '!native-v*']
   pull_request:
-    paths: ['addons/**', .github/workflows/addon.yml, .github/scripts/check-addon.sh]
+    paths: ['addons/*/package.json'] # it has the version
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
+  release:
+    name: is it a release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with: { persist-credentials: false, fetch-depth: 2 }
+      # A pull request is checked out as its merge, so the first parent is what it would land on.
+      - name: A pull request builds only when it changes a version
+        id: version
+        run: |
+          build=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff HEAD^1 HEAD -- 'addons/*/package.json' > diff.txt
+            grep '^+  "version":' diff.txt || build=false
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
   build:
+    needs: release
+    if: needs.release.outputs.build == 'true'
     runs-on: macos-latest # an add-on may be for one system, and WhatsApp's is for this one
     timeout-minutes: 15
     steps:
