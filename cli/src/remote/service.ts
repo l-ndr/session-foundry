@@ -10,7 +10,8 @@ import { looksRunning } from '../fork.js';
 import { atWorkHere } from '../sync/progress.js';
 import type { Keys } from '../sync/crypto.js';
 import { redact, redactText, REDACTION_FAILED, RedactionUnavailable } from '../sync/redact.js';
-import { refused, type Supabase } from '../sync/supabase.js';
+import { refused } from '../sync/api.js';
+import type { Supabase } from '../sync/supabase.js';
 import { cloudId, envWith, expandHome, homeDir, LOG_SAYS_WHY, oneLine, makeStateDir, sfStateDir, shortRequest, topicName, uuidv4, writeJson } from '../util.js';
 import { bgList, bgStart, bgStop, bgSupported, closeOpen, whereIs } from './claude-bg.js';
 import { connectServer } from './codex-server.js';
@@ -369,7 +370,7 @@ export class RemoteService {
 
   private async trust() {
     if (!this.trusted || Date.now() - this.trustedAt > TRUST_REFRESH_MS) {
-      this.trusted = await trustedMachines(this.sb, this.keys);
+      this.trusted = await trustedMachines(this.sb.api, this.keys);
       this.trustedAt = Date.now();
     }
     return this.trusted;
@@ -713,7 +714,7 @@ export class RemoteService {
 
   /** Throws once the browser or machine that sent this may not any more. */
   private async stillAllowed(row: CommandRow) {
-    const trusted = await trustedMachines(this.sb, this.keys);
+    const trusted = await trustedMachines(this.sb.api, this.keys);
     if (row.sender_browser) await letInBy(this.sb, trusted, row.sender_browser);
     else if (!trusted.has(row.sender_machine)) throw new Rejected('that machine was revoked');
   }

@@ -388,9 +388,10 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
     if (down) throw new TypeError('fetch failed');
     return new Response('');
   }) as typeof fetch;
-  const conn = { sb: new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl), keys, cfg: { machineId: ME } } as any;
+  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
+  const conn = { api: sb.api, sb, keys, cfg: { machineId: ME } } as any;
   // This machine lets a browser and an app in, as their codes do.
-  const dk = await ensureDeviceKey(conn.sb, keys, { machineId: ME, machineName: 'here' });
+  const dk = await ensureDeviceKey(conn.sb.api, keys, { machineId: ME, machineName: 'here' });
   const letIn = (x: string, name: string, app = '') => ({ id: x, name, machine_id: ME, sig: signWith(dk, `sf-letin-${app}v1|${ME}|${x}`), created_at: at, removed_at: null });
   fake.tables.sf_browsers.push(letIn(BROWSER, 'Chrome on macOS'), { ...letIn(FORGED, 'Safari'), sig: 'AAAA' }, letIn(APP, 'Claude', 'app-'));
   fake.tables.sf_tokens.push({ id: TOKEN, name: 'ci', created_at: at, last_used_at: null, scope: { projects: ['payments'], actions: ['sf:ReadSession'] }, app: null }, { id: APPTOKEN, name: 'app Claude', created_at: at, last_used_at: at, scope: null, app: APP });

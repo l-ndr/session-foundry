@@ -156,6 +156,8 @@ export async function fakeProvider(): Promise<Fake> {
         && (!q.ids || q.ids.includes(s.id)) && (!q.machines || q.machines.includes(s.machine_id!)) && s.machine_id !== q.not_machine
         && (!q.agent || s.agent === q.agent) && (!q.account || s.account === q.account) && (!q.states || q.states.includes(s.state!))
         && (!q.updated_since || s.updated_at! >= q.updated_since) && (!q.state_since || (s.state_at ?? '') >= q.state_since)
+        && (!q.native_id || s.native_id === q.native_id) && (!q.needs || s.progress?.includes('"needs":'))
+        && (!q.moved_since || (s.progress_at ?? '') > q.moved_since || (s.state === 'running' && (s.state_at ?? '') > q.moved_since))
         && (!q.stored || s.chunks || s.prune_chunks));
       const by = { id: undefined, updated: 'updated_at', state: 'state_at' }[q.order ?? 'id'] as 'updated_at' | 'state_at' | undefined;
       rows.sort((a, b) => (by ? (b[by] ?? '').localeCompare(a[by] ?? '') : 0) || (a.id < b.id ? -1 : 1));

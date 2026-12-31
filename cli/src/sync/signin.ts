@@ -15,7 +15,8 @@ import { ensureDeviceKey, MACHINE_NAME, nameTag, safeMachineName, trustedMachine
 import { remoteOff, remoteOn } from '../remote/switch.js';
 import { installService, nativeCheck, NEEDS_NATIVE, serviceStatus, uninstallService } from './daemon.js';
 import { lightFetch } from './http.js';
-import { loadProject, saveProject, secureUrl, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
+import type { Fetch } from './api.js';
+import { loadProject, saveProject, secureUrl, Supabase, type ProjectConfig } from './supabase.js';
 
 const out = (s: string) => process.stdout.write(s + '\n');
 
@@ -217,7 +218,7 @@ export async function pairIn(sb: Supabase, code: string): Promise<{ email: strin
   await sb.verifyTokenHash(claim.token_hash, claim.type);
   if (!claim.wrapped_key || !claim.machine_id) return { email: claim.email };
   const key = openFromPairing(claim.wrapped_key, wrap);
-  if (!(await trustedMachines(sb, deriveKeys(key))).has(claim.machine_id)) {
+  if (!(await trustedMachines(sb.api, deriveKeys(key))).has(claim.machine_id)) {
     out(dim('Could not check the key from the other machine, so it was not used.'));
     return { email: claim.email };
   }
@@ -254,7 +255,7 @@ export async function login(opts: { address?: string; email?: string }) {
   }
   const key = paired ?? (await projectKey(sb));
   cfg = await registerMachine(sb, signedInAs(before, { ...cfg, email }));
-  sb.saveSession();
+  sb.api.saveSession();
   setSecret('content-key', key.toString('base64'));
   saveProject({ ...cfg, loginAt: cfg.loginAt ?? new Date().toISOString() });
   out(`Signed in as ${email}. This machine is "${cfg.machineName}".`);
@@ -289,7 +290,7 @@ async function unlock(ring: Keyring): Promise<Buffer> {
 async function offerRemote(sb: Supabase, me: { machineId: string; machineName?: string }): Promise<string | undefined> {
   const keys = loadKeys()!;
   // Every machine gets a key so it can send; accepting commands is a separate choice.
-  await ensureDeviceKey(sb, keys, me);
+  await ensureDeviceKey(sb.api, keys, me);
   out('');
   const yes = await confirm('May your other machines and your agents use sf here? They can then start sessions, and message and approve those here, also ones open in a terminal. It adds sf\'s skill and hooks to Claude Code and Codex; sf remote off undoes it. (Updates and agent sign-ins from your machines come either way.)', true);
   try {

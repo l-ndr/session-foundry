@@ -200,9 +200,15 @@ export interface LsIn {
   not_machine?: Id;
   agent?: string;
   account?: string;
+  /** The id its agent gave it. */
+  native_id?: string;
   states?: string[];
   updated_since?: Time;
   state_since?: Time;
+  /** Only those at work: their progress_at is after this, or they are running and their state_at is. */
+  moved_since?: Time;
+  /** Only those whose `progress` has a "needs": they wait for their person. */
+  needs?: boolean;
   /** Only those in the trash. Without it, only those that are not. */
   deleted?: boolean;
   /** Only those with transcript files, or with files being taken away. */
@@ -232,7 +238,12 @@ export interface SyncPruneIn { id: Id; expected: string; finished: boolean }
 /** Whether the record still had the files that were expected. */
 export interface SyncPruneOut { changed: boolean }
 /** What the caller's sign-in reaches. `write`: which of `sessions` they may change, in place of which they may read. */
-export interface AccessIn { sessions?: Id[]; write?: boolean }
+export interface AccessIn {
+  sessions?: Id[];
+  write?: boolean;
+  /** sf doctor: say in `warnings` what is wrong with how the provider is set up. */
+  check?: boolean;
+}
 export interface AccessOut {
   user: Person;
   /** The people and teams whose sessions the caller can read: id to email, id to name. */
@@ -240,7 +251,11 @@ export interface AccessOut {
   teams: Record<string, string>;
   /** When `sessions` was given: those of them that the caller may read, or change. One that is not there is left out the same way. */
   sessions?: Id[];
+  /** With `check`: what its person should put right, such as files that anyone could read. */
+  warnings?: Warning[];
 }
+/** What is wrong, and what to do about it, in plain words: sf doctor shows both. */
+export interface Warning { what: string; fix: string }
 
 // ---- What was said ----
 

@@ -2,7 +2,8 @@ import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, di
 import type { Keys } from '../sync/crypto.js';
 import { sign, verify } from '../sync/crypto.js';
 import { getSecret, setSecret } from '../sync/credstore.js';
-import type { MachineRow, Supabase } from '../sync/supabase.js';
+import type { MachinesSaveIn } from '../../../api/types.js';
+import type { Api } from '../sync/api.js';
 
 /**
  * Each machine signs what it sends with its own Ed25519 key. The private key
@@ -100,16 +101,18 @@ export function teamName(r: Pick<NamedRow, 'id' | 'name'>): string {
  * database keeps the sessions saved through sf-api: no machine, so it has no key to sign with, and
  * is told by its platform.
  */
-export async function machineNames(sb: Pick<Supabase, 'selectAll' | 'userId'>, keys: Keys): Promise<Map<string, string>> {
-  const me = await sb.userId();
+export const machineNames = async (api: Pick<Api, 'all'>, keys: Keys): Promise<Map<string, string>> => (await machinesSeen(api, keys)).names;
+
+/** The same, with which of them are this person's. */
+export async function machinesSeen(api: Pick<Api, 'all'>, keys: Keys): Promise<{ names: Map<string, string>; mine: Set<string> }> {
   const [mine, others] = await Promise.all([
-    sb.selectAll<NamedRow>('sf_machines', `select=id,name,name_tag,platform&owner_id=eq.${me}&order=id.asc`),
-    sb.selectAll<NamedRow>('sf_machines', `select=id,name&owner_id=neq.${me}&order=id.asc`),
+    api.all('machines', { whose: 'mine', fields: ['name', 'name_tag', 'platform'] }),
+    api.all('machines', { whose: 'others', fields: ['name'] }),
   ]);
-  const out = new Map<string, string>();
-  for (const r of others) out.set(r.id, teamName(r));
-  for (const r of mine) out.set(r.id, r.platform === 'web' ? 'web' : ownName(keys, r));
-  return out;
+  const names = new Map<string, string>();
+  for (const r of others) names.set(r.id, teamName(r as NamedRow));
+  for (const r of mine) names.set(r.id, r.platform === 'web' ? 'web' : ownName(keys, r as NamedRow));
+  return { names, mine: new Set(mine.map((r) => r.id)) };
 }
 
 export function signWith(dk: DeviceKey, message: string): string {
@@ -170,19 +173,18 @@ export function openSealed(sk: SealKey, sealed: string, aad: string): string {
  * the tag that vouches for it. The name is the one this machine keeps (`me`), never the row's: what
  * someone changed there is put right the next time this runs, which the background work does every hour.
  */
-export async function ensureDeviceKey(sb: Supabase, keys: Keys, me: { machineId: string; machineName?: string }, seal = loadSealKey() ?? newSealKey()): Promise<DeviceKey> {
+export async function ensureDeviceKey(api: Api, keys: Keys, me: { machineId: string; machineName?: string }, seal = loadSealKey() ?? newSealKey()): Promise<DeviceKey> {
   const dk = loadDeviceKey() ?? newDeviceKey();
   const id = me.machineId;
-  type Row = { name: string; name_tag: string | null; device_key: string | null; device_key_tag: string | null; seal_key: string | null };
-  const rows = await sb.select<Row>('sf_machines', `select=name,name_tag,device_key,device_key_tag,seal_key&id=eq.${id}`);
-  const want: Partial<Row> = { device_key: dk.publicKey, device_key_tag: keyTag(keys, id, dk.publicKey), seal_key: seal.publicKey };
+  const [row] = (await api.call('machines', { ids: [id], fields: ['name', 'name_tag', 'device_key', 'device_key_tag', 'seal_key'] })).machines;
+  const want: Omit<MachinesSaveIn, 'id'> = { device_key: dk.publicKey, device_key_tag: keyTag(keys, id, dk.publicKey), seal_key: seal.publicKey };
   const name = me.machineName && safeMachineName(me.machineName);
   if (name) Object.assign(want, { name, name_tag: nameTag(keys, id, name) });
-  if (Object.entries(want).some(([k, v]) => rows[0]?.[k as keyof Row] !== v)) await sb.update('sf_machines', `id=eq.${id}`, want);
+  if (Object.entries(want).some(([k, v]) => row?.[k as keyof typeof want] !== v)) await api.call('machines_save', { id, ...want });
   return dk;
 }
 
-/** A teammate's machine, as the database shows it to you (sf_read on sf_machines). */
+/** A teammate's machine, as the provider shows it to you. */
 export interface TeamMachine {
   id: string;
   name: string;
@@ -193,13 +195,12 @@ export interface TeamMachine {
 }
 
 /** Teammates' machines you can see, with their keys: identity comes from the database, as for every team decision. */
-export async function teamMachines(sb: Supabase): Promise<Map<string, TeamMachine>> {
-  type Row = MachineRow & { owner_id: string; device_key: string | null; seal_key: string | null };
-  const rows = await sb.selectAll<Row>('sf_machines', `select=id,name,owner_id,device_key,seal_key,last_seen,revoked_at&owner_id=neq.${await sb.userId()}&order=id.asc`);
+export async function teamMachines(api: Api): Promise<Map<string, TeamMachine>> {
+  const rows = await api.all('machines', { whose: 'others', fields: ['name', 'owner_id', 'device_key', 'seal_key', 'last_seen', 'revoked_at'] });
   const out = new Map<string, TeamMachine>();
   for (const r of rows) {
     if (r.revoked_at || !r.device_key) continue;
-    out.set(r.id, { id: r.id, name: teamName(r), owner: r.owner_id, publicKey: r.device_key, sealKey: r.seal_key ?? undefined, lastSeen: r.last_seen });
+    out.set(r.id, { id: r.id, name: teamName(r as NamedRow), owner: r.owner_id!, publicKey: r.device_key, sealKey: r.seal_key ?? undefined, lastSeen: r.last_seen });
   }
   return out;
 }
@@ -214,17 +215,16 @@ export interface TrustedMachine {
 /**
  * Machines whose keys this machine accepts: tagged with our content key and
  * not revoked. A machine missing from this list is never trusted, so deleting
- * or editing rows in Supabase can only remove trust, never add it.
+ * or editing rows at the provider can only remove trust, never add it.
  */
-export async function trustedMachines(sb: Supabase, keys: Keys): Promise<Map<string, TrustedMachine>> {
+export async function trustedMachines(api: Api, keys: Keys): Promise<Map<string, TrustedMachine>> {
   // Only this person's machines: a team member's show up in reads too, and are never trusted (their tag needs their key).
-  type Row = MachineRow & NamedRow & { device_key: string | null; device_key_tag: string | null };
-  const rows = await sb.selectAll<Row>('sf_machines', `select=id,name,name_tag,platform,device_key,device_key_tag,revoked_at,last_seen&owner_id=eq.${await sb.userId()}&order=id.asc`);
+  const rows = await api.all('machines', { whose: 'mine', fields: ['name', 'name_tag', 'device_key', 'device_key_tag', 'revoked_at', 'last_seen'] });
   const out = new Map<string, TrustedMachine>();
   for (const r of rows) {
     if (r.revoked_at || !r.device_key || !r.device_key_tag) continue;
     if (!verify(keys, `sf-device-v1:${r.id}:${r.device_key}`, r.device_key_tag)) continue;
-    out.set(r.id, { id: r.id, name: ownName(keys, r), publicKey: r.device_key, lastSeen: r.last_seen });
+    out.set(r.id, { id: r.id, name: ownName(keys, r as NamedRow), publicKey: r.device_key, lastSeen: r.last_seen });
   }
   return out;
 }

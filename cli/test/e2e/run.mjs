@@ -284,7 +284,7 @@ async function remoteChecks() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const dkB = { privateKey, publicKey: Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64') };
   fake.tables.sf_machines.push({ id: A, name: 'laptop' }, { id: B, name: 'mini', name_tag: nameTag(keys, B, 'mini'), last_seen: new Date().toISOString(), device_key: dkB.publicKey, device_key_tag: keyTag(keys, B, dkB.publicKey) });
-  const client = await new RemoteClient({ sb, keys, cfg: { url: '', anonKey: '', machineId: A, machineName: 'laptop' } }).init();
+  const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: A, machineName: 'laptop' } }).init();
   savePolicy({ enabled: true, start: true });
   // Codex through its own server, as on a real machine (without it, codex app-server runs as sf's child).
   const svc = new RemoteService(sb, keys, dkB, B, { binaries: { claude: CLAUDE, codex: CODEX }, codexServer: true, sessions: () => listSessions() });

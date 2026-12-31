@@ -1485,9 +1485,15 @@
           "not_machine": { "$ref": "#/components/schemas/Id", "description": "All but this machine's, which knows its own." },
           "agent": { "type": "string" },
           "account": { "type": "string" },
+          "native_id": { "type": "string", "description": "The id its agent gave it." },
           "states": { "type": "array", "items": { "type": "string" } },
           "updated_since": { "$ref": "#/components/schemas/Time" },
           "state_since": { "$ref": "#/components/schemas/Time" },
+          "moved_since": {
+            "$ref": "#/components/schemas/Time",
+            "description": "Only those at work: their progress_at is after this, or they are running and their state_at is."
+          },
+          "needs": { "type": "boolean", "description": "Only those whose `progress` has a \"needs\": they wait for their person." },
           "deleted": { "type": "boolean", "description": "Only those in the trash. Without it, only those that are not." },
           "stored": { "type": "boolean", "description": "Only those with transcript files, or with files being taken away." },
           "order": {
@@ -1564,7 +1570,8 @@
         "description": "What the caller's sign-in reaches. `write`: which of `sessions` they may change, in place of which they may read.",
         "properties": {
           "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
-          "write": { "type": "boolean" }
+          "write": { "type": "boolean" },
+          "check": { "type": "boolean", "description": "sf doctor: say in `warnings` what is wrong with how the provider is set up." }
         }
       },
       "AccessOut": {
@@ -1582,8 +1589,19 @@
             "type": "array",
             "items": { "$ref": "#/components/schemas/Id" },
             "description": "When `sessions` was given: those of them that the caller may read, or change. One that is not there is left out the same way."
+          },
+          "warnings": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Warning" },
+            "description": "With `check`: what its person should put right, such as files that anyone could read."
           }
         }
+      },
+      "Warning": {
+        "type": "object",
+        "description": "What is wrong, and what to do about it, in plain words: sf doctor shows both.",
+        "required": [ "what", "fix" ],
+        "properties": { "what": { "type": "string" }, "fix": { "type": "string" } }
       },
       "Message": {
         "type": "object",

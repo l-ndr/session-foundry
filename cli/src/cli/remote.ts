@@ -121,7 +121,7 @@ export async function roomHere(agent: AgentName): Promise<boolean> {
   process.stderr.write(yellow(`This machine is busy (${describeLoad(me)}).`) + '\n');
   const conn = connect();
   if (conn) {
-    const loads = await Promise.race([fetchLoads(conn.sb, conn.keys, conn.cfg.machineId), new Promise<undefined>((r) => (setTimeout(r, 3000) as unknown as NodeJS.Timeout).unref())]).catch(() => undefined);
+    const loads = await Promise.race([fetchLoads(conn.api, conn.keys, conn.cfg.machineId), new Promise<undefined>((r) => (setTimeout(r, 3000) as unknown as NodeJS.Timeout).unref())]).catch(() => undefined);
     const top = loads ? suggestInstead(loads, conn.cfg.machineId).slice(0, 3) : [];
     if (top.length) process.stderr.write(`Less busy: ${top.map((x) => `${x.name} (${describeLoad(x)})`).join('; ')}. Start there: sf new ${agent} --on ${top[0].name} --dir <folder there> "prompt"\n`);
   }

@@ -24,7 +24,7 @@ export interface Overview {
 }
 
 export async function overview(client: RemoteClient, conn: Connection): Promise<Overview> {
-  const [needs, active] = await Promise.all([client.inbox(), activeSessions(conn.sb)]);
+  const [needs, active] = await Promise.all([client.inbox(), activeSessions(conn.api)]);
   // One you typed to since it finished is at work again, and needs nothing. One that waits does, whatever else it does.
   const waiting = new Set(needs.filter((n) => n.state === 'waiting').map((n) => n.session));
   const working = active.filter((a) => !waiting.has(a.session));

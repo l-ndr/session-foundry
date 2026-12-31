@@ -48,7 +48,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
   // Not `terminals`: that takes sf's hooks in the agents' own settings, which are the real sf's to change (sf remote on).
   savePolicy({ enabled: true, start: true });
   const conn = connect()!;
-  const { sb, keys, cfg } = conn;
+  const { api, sb, keys, cfg } = conn;
   const tools = localTools(cfg.machineName!);
   const client = await remoteClient(conn);
 
@@ -58,7 +58,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
     uploading = next;
     return next;
   };
-  const service = new RemoteService(sb, keys, await ensureDeviceKey(sb, keys, cfg), cfg.machineId, {
+  const service = new RemoteService(sb, keys, await ensureDeviceKey(api, keys, cfg), cfg.machineId, {
     log: o.log,
     native: nativeCheck(),
     upload: async (e) => {
@@ -104,7 +104,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
       const out: any = await runCommand(argv, stdin).catch(async (err: Error) => {
         // Its transcript is gone, so there is nothing for sf to put in the trash: what is here is hidden.
         if (command !== 'rm' || !/^No session /.test(err.message)) throw err;
-        await markDeleted(sb, String(given.id), true);
+        await markDeleted(api, String(given.id), true);
         return { trashed: true };
       });
       if (typeof out?.message !== 'string') return out;
@@ -116,7 +116,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
         const s: Started = JSON.parse(r.message);
         const id = cloudId(cfg.machineId, String(given.agent), s.account, s.nativeId);
         for (const shows = Date.now() + SHOWS_MS; Date.now() < shows; await wait(300)) {
-          if ((await sb.select('sf_sessions', `select=id&id=eq.${id}`)).length) return { id };
+          if ((await api.call('ls', { ids: [id], fields: ['id'] })).sessions.length) return { id };
         }
         return {};
       }
@@ -129,8 +129,8 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
     async followTrash() {
       // One its agent wrote anew is there again, whatever the trash has of it.
       const now = new Map(listTrash().filter(({ info }) => !existsSync(info.path)).map(({ info }) => [cloudId(cfg.machineId, info.agent, info.account, info.nativeId), info.path]));
-      for (const id of now.keys()) if (!trashed.has(id)) await markDeleted(sb, id, true);
-      for (const [id, file] of trashed) if (!now.has(id) && existsSync(file)) await markDeleted(sb, id, false);
+      for (const id of now.keys()) if (!trashed.has(id)) await markDeleted(api, id, true);
+      for (const [id, file] of trashed) if (!now.has(id) && existsSync(file)) await markDeleted(api, id, false);
       trashed = now;
     },
     async close() {

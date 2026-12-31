@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentName } from '../model.js';
 import { oneLine, sfStateDir } from '../util.js';
-import type { Supabase } from './supabase.js';
+import type { Api } from './api.js';
 
 /**
  * How far active sessions are, as their machines report it about once a
@@ -81,12 +81,9 @@ export function waitsHere(now = Date.now()): Set<string> {
   return new Set(seenHere().filter(([, s]) => s.waits && now - at(s.moved) < WAITS_MS).map(([file]) => file));
 }
 
-/** The person's own sessions on other machines that wait for them, by id in Supabase: a row for each, not the list again. */
-export async function waitsElsewhere(sb: Supabase, ownMachineId: string): Promise<Set<string>> {
-  const rows = await sb.selectAll<{ id: string; progress: string }>(
-    'sf_sessions',
-    `select=id,progress&owner_id=eq.${await sb.userId()}&deleted_at=is.null&machine_id=neq.${ownMachineId}&progress=like.${encodeURIComponent('*"needs":*')}&order=id.asc`,
-  );
+/** The person's own sessions on other machines that wait for them, by id in the cloud: a row for each, not the list again. */
+export async function waitsElsewhere(api: Api, ownMachineId: string): Promise<Set<string>> {
+  const rows = await api.all('ls', { whose: 'mine', not_machine: ownMachineId, needs: true, fields: ['progress'] });
   return new Set(rows.filter((r) => parseProgress(r.progress).needs).map((r) => r.id));
 }
 
@@ -106,7 +103,7 @@ export function parseProgress(text: string | null | undefined): Progress {
 }
 
 export interface ActiveSession extends Progress {
-  /** Its id in Supabase. */
+  /** Its id in the cloud. */
   session: string;
   machineId: string;
   agent: AgentName;
@@ -114,20 +111,16 @@ export interface ActiveSession extends Progress {
 }
 
 /** Your own sessions in a turn now, on every machine, the one that moved last first. */
-export async function activeSessions(sb: Supabase): Promise<ActiveSession[]> {
-  const from = new Date(Date.now() - ACTIVE_WITHIN_MS).toISOString();
-  type Row = TurnRow & { id: string; machine_id: string; agent: AgentName };
-  const rows = await sb.selectAll<Row>(
-    'sf_sessions',
-    `select=id,machine_id,agent,state,state_at,progress,progress_at&owner_id=eq.${await sb.userId()}&deleted_at=is.null&or=(progress_at.gt.${from},and(state.eq.running,state_at.gt.${from}))&order=id.asc`,
-  );
+export async function activeSessions(api: Api): Promise<ActiveSession[]> {
+  const moved_since = new Date(Date.now() - ACTIVE_WITHIN_MS).toISOString();
+  const rows = await api.all('ls', { whose: 'mine', moved_since, fields: ['machine_id', 'agent', 'state', 'state_at', 'progress', 'progress_at'] });
   const out: ActiveSession[] = [];
   for (const r of rows) {
     const moved = r.state === 'waiting' ? undefined : movedAt(r);
     // Without a turn in the transcript yet, an old report is about the turn before.
     if (!moved) continue;
     const { moved: quietSince, ...p } = r.progress_at ? parseProgress(r.progress) : {};
-    out.push({ session: r.id, machineId: r.machine_id, agent: r.agent, movedAt: quietSince ?? moved, ...p });
+    out.push({ session: r.id, machineId: r.machine_id!, agent: r.agent as AgentName, movedAt: quietSince ?? moved, ...p });
   }
   return out.sort((a, b) => b.movedAt.localeCompare(a.movedAt));
 }

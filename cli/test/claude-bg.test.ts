@@ -232,7 +232,7 @@ test('daemon: a session Claude could not resume in the background does not count
   setSecret('refresh-token', 'rt');
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const client = await new RemoteClient({ sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
   const session = cloudId(B, 'claude', 'default', NATIVE);
   const entry: any = { id: 'k3f9', agent: 'claude', account: 'default', nativeId: NATIVE, cwd: home, path: transcript, updatedAt: '' };
   savePolicy({ enabled: true });
@@ -577,7 +577,7 @@ test('daemon: a background session’s approval withheld during redaction is sho
   const fake = fakeSupabase();
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const client = await new RemoteClient({ sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
   const session = cloudId(B, 'claude', 'default', NATIVE);
   T.writeOwner(KEY, { session, dir: tmp });
   const svc = new RemoteService(sb(), keys, dkB, B, { binaries: { claude: FAKE }, claudeBg: true, sessions: () => [] });
@@ -665,7 +665,7 @@ test('daemon: the sender hears when a session never read the message it was star
     T.writeOwner(KEY, { session: 's-new', start: 'fedcfedcfedcfedc' });
     for (const n of readdirSync(T.inboxDir())) utimesSync(path.join(T.inboxDir(), n), 1, 1);
     await svc.tick();
-    const client = await new RemoteClient({ sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+    const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
     for (const s of [session, 's-new']) assert.match(((await client.events(s)).at(-1)?.ev as any)?.text ?? '', /did not read your message/, s);
     assert.deepEqual(readdirSync(T.inboxDir()), []);
   } finally {
@@ -685,7 +685,7 @@ test('daemon: a new Claude session runs in the background, survives sf, is appro
   setSecret('refresh-token', 'rt');
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const client = await new RemoteClient({ sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
   const known: any[] = [{ agent: 'claude', account: 'default', nativeId: 'x', cwd: work, path: 'x', updatedAt: '' }];
   const logs: string[] = [];
   const service = () =>

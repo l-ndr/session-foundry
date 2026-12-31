@@ -106,7 +106,7 @@ test('new --on never routes an ambiguous name to a teammate', async () => {
   setSecret('refresh-token', 'rt');
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push({ id: CAROL, name: 'mini', owner_id: 'user-carol', device_key: deviceKey().publicKey });
-  const client = new RemoteClient({ sb, keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } });
+  const client = new RemoteClient({ api: sb.api, sb, keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } });
   client.trusted = new Map();
   assert.equal((await client.anyMachine('Mini')).id, CAROL);
   client.trusted.set(BEN, { id: BEN, name: 'mini', publicKey: deviceKey().publicKey });
@@ -128,7 +128,7 @@ test('a copy of a session\'s events counts only from its own machine, and never 
     { id: FAY, owner_id: 'user-fay', name: 'fay-laptop', platform: 'test', last_seen: now, device_key: dkFay.publicKey, seal_key: newSealKey(false).publicKey },
   );
   const keys = deriveKeys(newContentKey());
-  const ben = await new RemoteClient({ sb, keys, cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: newSealKey(false) }).init();
+  const ben = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: newSealKey(false) }).init();
   ben.trusted.set(BEN, { id: BEN, name: 'ben-laptop', publicKey: dkBen.publicKey });
   const reader = { id: BEN, publicKey: dkBen.publicKey, sealKey: fake.tables.sf_machines.find((m) => m.id === BEN).seal_key, owner: 'user-1' };
   let seq = 0;
@@ -193,7 +193,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   );
   const session = cloudId(CAROL, 'claude', 'default', NATIVE);
   // Ben's client knows Carol's keys only from the database; his own content key is his.
-  const ben = await new RemoteClient({ sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
+  const ben = await new RemoteClient({ api: sb().api, sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
   assert.equal(fake.tables.sf_machines.find((m) => m.id === BEN).seal_key, sealBen.publicKey, 'Ben published his seal key');
   fake.team.sender = 'user-1';
 
@@ -352,7 +352,7 @@ test("a teammate's command is taken only where the machine itself agreed, whatev
   fake.tables.sf_machines.push(row, { id: BEN, name: 'ben-laptop', platform: 'test', last_seen: new Date().toISOString() });
   fake.team.sender = 'user-1';
   const session = cloudId(CAROL, 'claude', 'default', NATIVE);
-  const ben = await new RemoteClient({ sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
+  const ben = await new RemoteClient({ api: sb().api, sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
   const logs: string[] = [];
   const svc = new RemoteService(sb(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
   const entry = { ...listSessions()[0], path: `remote:${session}`, remoteId: session, machineId: CAROL, machine: 'carol-laptop', owner: 'carol@example.test', team: 'acme' };

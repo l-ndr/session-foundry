@@ -123,16 +123,6 @@ test('writeJson writes the whole file at once, readable only by this user', () =
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
 });
 
-test('sf doctor sees a bucket that was made public, asking without a key', async () => {
-  const db = fakeSupabase();
-  const asked: any[] = [];
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, (async (url: any, init: any) => (asked.push(init), db.impl(url, init))) as typeof fetch);
-  assert.equal(await sb.isPublic('sf-traces'), false);
-  db.storage.public = true;
-  assert.equal(await sb.isPublic('sf-traces'), true);
-  assert.ok(asked.every((init) => !init.headers), 'as a stranger would');
-});
-
 test('redaction distinguishes missing folders from denied access to a folder or .env', {
   skip: process.platform === 'win32' || process.getuid?.() === 0,
 }, () => {
@@ -150,14 +140,6 @@ test('redaction distinguishes missing folders from denied access to a folder or 
     chmodSync(cwd, 0o700);
   }
   assert.deepEqual(redact(['fixture-value'], { cwd }), ['[REDACTED:env_value]']);
-});
-
-test('a failed bucket check cannot report private storage', async () => {
-  const check = (response: Response) => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' },
-    async () => response).isPublic('sf-traces');
-  assert.equal(await check(new Response('file')), true);
-  await assert.rejects(check(new Response('unavailable', { status: 503 })), /Could not verify/);
-  await assert.rejects(check(Response.json({ message: 'Not found' }, { status: 404 })), /Could not verify/);
 });
 
 test('commands that run at once replace and read the same secret, and none is refused', async () => {

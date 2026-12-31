@@ -85,7 +85,7 @@ export function syncSettings(name: string | undefined, value: string | undefined
 export async function skillsCommand(rest: string[], v: Flags) {
   const conn = requireConnection();
   const sk = await import('../sync/skills.js');
-  const names = () => machineNames(conn.sb, conn.keys);
+  const names = () => machineNames(conn.api, conn.keys);
   const [sub, ...args] = rest;
   const one = () => args[0] ?? die(`usage: sf skills ${sub} <name>`);
   /** The saved ones, or (sf skills restore alone) the removed ones. */
@@ -167,7 +167,7 @@ export async function reportHere(states?: AuthState[]) {
   const conn = connect();
   if (!conn) return;
   const send = import('../auth.js').then(async ({ checkAll, sendReport }) =>
-    sendReport(conn.sb, conn.keys, conn.cfg.machineId, states ?? await checkAll()));
+    sendReport(conn.api, conn.keys, conn.cfg.machineId, states ?? await checkAll()));
   await Promise.race([send.catch(() => undefined), new Promise((r) => setTimeout(r, 3000).unref())]);
 }
 
@@ -192,7 +192,7 @@ export async function accountsList(v: Flags) {
   const conn = requireConnection();
   let reports: MachineAccounts[];
   try {
-    reports = await readReports(conn.sb, conn.keys);
+    reports = await readReports(conn.api, conn.keys);
   } catch (err) {
     die((err as Error).message);
   }

@@ -68,7 +68,7 @@ export class Nudges {
     // null: none at all (tests), so nothing reaches the network.
     const WS = given === null ? undefined : (given ?? ((globalThis as any).WebSocket as WebSocketCtor | undefined));
     if (!WS) throw new Error(oldNode() ?? 'this Node has no WebSocket');
-    const token = await sb.accessToken();
+    const token = await sb.api.accessToken();
     const topic = `realtime:${channel}`;
     const ws = new WS(realtimeUrl(cfg.url, cfg.anonKey));
     const n = new Nudges(ws, topic, sb);
@@ -131,7 +131,7 @@ export class Nudges {
   private async heartbeat() {
     // A fresh access token for the channel before the one it joined with runs out (accessToken renews it when due).
     try {
-      this.push(this.topic, 'access_token', { access_token: await this.sb.accessToken() });
+      this.push(this.topic, 'access_token', { access_token: await this.sb.api.accessToken() });
     } catch {
       /* the next look says so */
     }

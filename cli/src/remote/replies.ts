@@ -4,7 +4,7 @@ import type { Source } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { ACTIVE_WITHIN_MS } from '../sync/progress.js';
-import { untilAnswered } from '../sync/supabase.js';
+import { untilAnswered } from '../sync/api.js';
 import { cloudId, LOG_SAYS_WHY, makeStateDir, relativeTime, sfStateDir, writeJson } from '../util.js';
 import type { Outcome, RemoteClient, Seen, Sent } from './client.js';
 import { isHidden, pendingAfter, requestId, type LiveEvent, type LoginStarted, type Started, type UpgradeStarted, type Waiting } from './protocol.js';

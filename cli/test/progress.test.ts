@@ -126,7 +126,7 @@ fake.tables.sf_machines.push(
 );
 // The other machine's own key, so what it says is trusted here.
 signIn(path.join(tmp, 'mini'), MINI);
-const mini = await ensureDeviceKey(new Supabase({ url, anonKey: 'anon' }, fake.impl), keys, { machineId: MINI, machineName: 'mini' });
+const mini = await ensureDeviceKey(new Supabase({ url, anonKey: 'anon' }, fake.impl).api, keys, { machineId: MINI, machineName: 'mini' });
 signIn(path.join(tmp, 'laptop'), HERE);
 
 const p1 = (o: object) => 'p1.' + JSON.stringify(o);
@@ -148,7 +148,7 @@ function sf(args: string[], env: Record<string, string> = {}): Promise<{ out: st
 }
 
 test('active sessions: those of the last two hours, latest first', async () => {
-  const list = await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl));
+  const list = await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl).api);
   assert.deepEqual(list.map((a) => a.session[0]), ['c', 'd']);
 });
 
@@ -200,7 +200,7 @@ test('a session that waits on a long command is not idle: here, and by its last 
   // Confirmed 20 minutes ago by its machine, and quiet for three hours before that.
   add('e', 'Train it', { state: 'idle', state_at: ago(300), progress_at: ago(20), progress: p1({ since: ago(200), moved: ago(190), last: 'waiting for the training run' }) });
   try {
-    const [e] = (await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl))).filter((a) => a.last?.includes('training'));
+    const [e] = (await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl).api)).filter((a) => a.last?.includes('training'));
     assert.equal(e.movedAt, ago(190));
     assert.match(progressTime(e, now), /quiet for 3 h 10 min/);
   } finally {

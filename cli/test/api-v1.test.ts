@@ -99,7 +99,8 @@ test('a search gets its vector here, but for words in quotes or when there is no
   assert.equal(asked.pop()!.body.vector, '[0.5,1]');
   await ask('store_search', { text: '"zebra"', vector: '[9]' }, 'at');
   assert.equal(asked.pop()!.body.vector, undefined, "a caller's own is not taken");
-  await ask('store_search', { text: 'zebra' }, 'at', { embed: async () => { throw new Error('no model'); } });
+  const words = await ask('store_search', { text: 'zebra' }, 'at', { embed: async () => { throw new Error('no model'); } });
+  assert.deepEqual(words.body, { mode: 'hybrid', hits: [], note: 'not searched by meaning (no model)' }, 'and it says so');
   assert.equal(asked.pop()!.body.vector, undefined);
 });
 
@@ -115,7 +116,7 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   assert.deepEqual(asked.at(-1)!.body, { whose: 'mine', fields: ['name'] });
   await ask('machines', {}, token);
   assert.ok(!asked.at(-1)!.body.fields.includes('accounts'));
-  assert.equal((await ask('ls', { deleted: true }, token)).body.code, 'denied');
+  for (const q of [{ deleted: true }, { needs: true }]) assert.equal((await ask('ls', q, token)).body.code, 'denied');
   assert.equal((await ask('store_read', { id: 's', what: 'steps' }, token)).body.code, 'denied');
   assert.equal((await ask('store_read', { id: 's', what: 'messages' }, token)).status, 200);
   asked = [];

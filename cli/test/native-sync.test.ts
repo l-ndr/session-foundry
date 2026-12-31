@@ -87,16 +87,16 @@ function runRust(env: Record<string, string> = {}) {
 /** Everything a reader gets back: titles, messages, search, and the whole transcript. */
 async function readBack(sb: InstanceType<typeof Supabase>) {
   const out: any[] = [];
-  for (const e of (await remoteSessions(sb, 'reader')).sort((a, b) => a.agent.localeCompare(b.agent))) {
+  for (const e of (await remoteSessions(sb.api, 'reader')).sort((a, b) => a.agent.localeCompare(b.agent))) {
     const was = process.env.SF_STATE_DIR;
     process.env.SF_STATE_DIR = path.join(tmp, `pull-${out.length}-${Math.random()}`);
-    const file = await pull(sb, e);
+    const file = await pull(sb.api, e);
     process.env.SF_STATE_DIR = was;
     out.push({
       agent: e.agent,
       title: e.title,
       cwd: e.cwd,
-      messages: (await remoteMessages(sb, e)).events,
+      messages: (await remoteMessages(sb.api, e)).events,
       transcript: readFileSync(file, 'utf8'),
     });
   }
@@ -130,7 +130,7 @@ test('the scheduled upload: redacted, readable, read back by sf, and only what c
     assert.ok(fromRust[0].transcript.includes('[REDACTED:github_token]'));
     if (process.platform !== 'win32') assert.ok(!fromRust[0].transcript.includes(shellSecret), 'a secret set only in the login shell was redacted');
     assert.ok(fromRust[0].messages.some((m: any) => /login bug/.test(m.text)));
-    assert.ok((await cloudSearch(rustSb, 'login')).hits.length > 0);
+    assert.ok((await cloudSearch(rustSb.api, 'login')).hits.length > 0);
     const before = rustFake.requests.length;
     assert.doesNotMatch(await runRust(), /pushed/);
     assert.deepEqual(asked(rustFake.requests.slice(before)).filter((op) => op !== 'login_renew' && op !== 'beat'), [], 'nothing new: nothing uploaded');
@@ -369,7 +369,7 @@ test('by default what the console shows goes up, redacted, and no transcript', {
     const rows = fake.tables.sf_sessions.map((r: any) => ({ ...r, meta: JSON.parse(plain(r.meta)) }));
     assert.ok(rows.length === 2 && rows.every((r: any) => r.meta.local && !('chunks' in r)));
     const rustSb = new Supabase({ url: server.url, anonKey: 'anon' }, fetch);
-    for (const e of await remoteSessions(rustSb, 'reader')) assert.ok((await remoteMessages(rustSb, e)).events.length > 0);
+    for (const e of await remoteSessions(rustSb.api, 'reader')) assert.ok((await remoteMessages(rustSb.api, e)).events.length > 0);
 
     // The steps in between go up as readable rows, so what a command printed is redacted there too.
     const steps = fake.tables.sf_steps.map((r: any) => plain(r.body)).join('\n');
@@ -512,7 +512,7 @@ test('a Codex rename alone updates the title, and nothing else', { skip }, async
     // The scheduled check starts the work when the title file changes.
     assert.ok(readFileSync(path.join(st, 'schedule'), 'utf8').split('\n').includes(`config\t${index}`));
     const sb = new Supabase({ url: srv.url, anonKey: 'anon' }, fetch);
-    const codexTitle = async () => (await remoteSessions(sb, 'reader')).find((e) => e.agent === 'codex')?.title;
+    const codexTitle = async () => (await remoteSessions(sb.api, 'reader')).find((e) => e.agent === 'codex')?.title;
     assert.notEqual(await codexTitle(), 'Renamed in Codex');
     const files = fake.files.size;
 

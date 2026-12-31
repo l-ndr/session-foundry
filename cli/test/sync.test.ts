@@ -22,9 +22,10 @@ const { setSecret } = await import('../src/sync/credstore.js');
 const { pull, remoteMessages, remoteSessions } = await import('../src/sync/engine.js');
 const { upload: send, slimLine } = await import('./upload.js');
 const { cloudSearch } = await import('../src/sync/search.js');
-const found = async (sb: any, text: string) => new Set((await cloudSearch(sb, text)).hits.map((h) => h.session));
+const found = async (sb: any, text: string) => new Set((await cloudSearch(sb.api, text)).hits.map((h) => h.session));
 const { listSessions } = await import('../src/catalog.js');
 const { readClaudeSession } = await import('../src/agents/claude.js');
+const { asked } = await import('./fake-api.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 
 const FIX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../cli/test/fixtures');
@@ -149,13 +150,13 @@ test('push stores the conversation in the database and the transcript as files; 
   assert.equal(fake.tables.sf_messages.length, messages + 1);
 
   // Another machine sees it, can search it, and can pull it back.
-  const remote = await remoteSessions(sb, 'm-2');
+  const remote = await remoteSessions(sb.api, 'm-2');
   assert.equal(remote.length, 1);
   assert.equal(remote[0].title, "Fix the login bug: users with a + in their email can't sign in");
   const hits = await found(sb, 'also test');
   assert.ok(hits.has(remote[0].remoteId!));
   // Without downloading: every input, and one final reply per input.
-  const brief = (await remoteMessages(sb, remote[0])).events as any[];
+  const brief = (await remoteMessages(sb.api, remote[0])).events as any[];
   assert.ok(brief.every((m) => m.kind === 'message'));
   assert.equal(brief.at(-1).text, 'thanks, also add a test');
   assert.ok(brief.some((m) => m.role === 'assistant'));
@@ -163,10 +164,10 @@ test('push stores the conversation in the database and the transcript as files; 
   assert.equal((await found(sb, 'nonexistentword')).size, 0);
   const beforePull = fake.requests.length;
   for (const chunks of ['p1.["good","../bad"]', 'p1.{}', 'p1.bad-json', 'p1.[null]']) {
-    await assert.rejects(pull(sb, remote[0], { chunks }), /Invalid transcript list/);
+    await assert.rejects(pull(sb.api, remote[0], { chunks }), /Invalid transcript list/);
   }
   assert.ok(!fake.requests.slice(beforePull).some((r) => r.url.startsWith('/storage/')));
-  const [pulled, other] = await Promise.all([pull(sb, remote[0]), pull(sb, remote[0])]);
+  const [pulled, other] = await Promise.all([pull(sb.api, remote[0]), pull(sb.api, remote[0])]);
   assert.equal(other, pulled);
   assert.equal(path.basename(pulled), '5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6.jsonl');
   const back = readClaudeSession(pulled);
@@ -389,7 +390,7 @@ function project(name: string) {
   const fake = fakeSupabase();
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   const sync = () => send(fake, { entries: listSessions().filter((e) => e.cwd === `/tmp/${name}`), machineId: 'm-1' });
-  const remote = async () => (await remoteSessions(sb, 'm-2'))[0];
+  const remote = async () => (await remoteSessions(sb.api, 'm-2'))[0];
   return { file, line, fake, sb, sync, remote };
 }
 
@@ -404,7 +405,7 @@ test('a session rewritten from the start replaces its files and messages', async
   assert.equal(p.fake.files.size, 1);
   const id = p.fake.tables.sf_sessions[0].id;
   assert.ok((await found(p.sb, 'zulu')).has(id) && !(await found(p.sb, 'alpha')).has(id));
-  const pulled = readFileSync(await pull(p.sb, await p.remote()), 'utf8');
+  const pulled = readFileSync(await pull(p.sb.api, await p.remote()), 'utf8');
   assert.equal(pulled, readFileSync(p.file, 'utf8'));
 });
 
@@ -422,9 +423,9 @@ test('a long session is split into files, and growth only touches the last one',
   assert.deepEqual(after.slice(0, 2), before.slice(0, 2), 'full files stay');
   assert.equal(after.length, 3);
   assert.notEqual(after[2], before[2]);
-  const brief = (await remoteMessages(p.sb, await p.remote())).events as any[];
+  const brief = (await remoteMessages(p.sb.api, await p.remote())).events as any[];
   assert.deepEqual(brief.map((m) => m.text), ['start', 'the end', 'next question'], 'one final reply per input');
-  assert.equal(readFileSync(await pull(p.sb, await p.remote()), 'utf8'), readFileSync(p.file, 'utf8'));
+  assert.equal(readFileSync(await pull(p.sb.api, await p.remote()), 'utf8'), readFileSync(p.file, 'utf8'));
 });
 
 test('an upload that fails half way leaves the previous version readable and no stray files', async () => {
@@ -439,9 +440,9 @@ test('an upload that fails half way leaves the previous version readable and no 
   assert.equal((await p.sync()).failed.length, 1);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 1);
-  assert.equal(readFileSync(await pull(p.sb, await p.remote()), 'utf8'), was);
+  assert.equal(readFileSync(await pull(p.sb.api, await p.remote()), 'utf8'), was);
   assert.equal((await p.sync()).sessions, 1, 'tried again');
-  assert.equal(readFileSync(await pull(p.sb, await p.remote()), 'utf8'), readFileSync(p.file, 'utf8'));
+  assert.equal(readFileSync(await pull(p.sb.api, await p.remote()), 'utf8'), readFileSync(p.file, 'utf8'));
 });
 
 test('a file replaced while the session downloads is found through the new list', async () => {
@@ -449,17 +450,17 @@ test('a file replaced while the session downloads is found through the new list'
   writeFileSync(p.file, p.line('user', 'one'));
   await p.sync();
   const e = await p.remote();
-  const real = p.sb.download.bind(p.sb);
+  const real = p.fake.impl;
   let first = true;
-  (p.sb as any).download = async (b: string, n: string) => {
-    if (first) {
+  p.fake.impl = (async (url: any, init: any) => {
+    if (first && String(url).includes('/get/')) {
       first = false;
       appendFileSync(p.file, p.line('user', 'two'));
       await p.sync();
     }
-    return real(b, n);
-  };
-  assert.equal(readFileSync(await pull(p.sb, e), 'utf8'), readFileSync(p.file, 'utf8'));
+    return real(url, init);
+  }) as any;
+  assert.equal(readFileSync(await pull(p.sb.api, e), 'utf8'), readFileSync(p.file, 'utf8'));
 });
 
 test('push stops with instructions when an older sf set the project up, and when another sync runs', async () => {
@@ -506,11 +507,11 @@ test('a file that unpacks to more than sf writes is refused before it takes the 
   // A transcript's file: 4 MB and a line, of a transcript of 100 MB at most.
   const huge = await packed(201);
   assert.ok(huge.length < 100_000, `${huge.length} bytes`);
-  assert.throws(() => readBlob(huge), { message: 'A file in Supabase unpacks to more than 200 MB, which is more than sf writes, so it was not read.' });
+  assert.throws(() => readBlob(huge), { message: 'A file in the cloud unpacks to more than 200 MB, which is more than sf writes, so it was not read.' });
   // A document is 1 MB at most when it goes up, so sf files takes far less.
   const big = await packed(21);
-  const sb = { userId: async () => 'user-1', download: async () => big } as any;
-  await assert.rejects(fileText(sb, { session_id: 's1', machine_id: 'm-1', path: 'docs/notes.md', name: 'n1', size_bytes: 10, updated_at: '2026-12-01T00:00:00Z' }), /unpacks to more than 20 MB/);
+  const api = { files: async (_: string, _what: string, _names: string[], each: (d: Buffer) => void) => each(big) } as any;
+  await assert.rejects(fileText(api, { id: 'f1', session_id: 's1', machine_id: 'm-1', path: 'docs/notes.md', name: 'n1', size_bytes: 10, updated_at: '2026-12-01T00:00:00Z' }), /unpacks to more than 20 MB/);
   assert.equal(readBlob(big).length, 21 << 20, 'a transcript line may be that long');
   // What is no such file fails as before.
   assert.throws(() => readBlob(Buffer.from('c0.not brotli')), (err: any) => !/unpacks/.test(err.message));
@@ -548,16 +549,16 @@ test('a session over the size limit goes up without its transcript until the use
   const opts = (allow: string[] = []) => ({ entries: entries(), machineId: 'm-large', maxMB: 0.001, allow });
   const rows = () => fake.tables.sf_sessions.filter((s: any) => s.machine_id === 'm-large');
   const bigRow = () => rows().find((s: any) => s.native_id === big);
-  const reader = async () => (await remoteSessions(sb, 'reader')).find((e) => e.nativeId === big)!;
+  const reader = async () => (await remoteSessions(sb.api, 'reader')).find((e) => e.nativeId === big)!;
 
   let r = await send(fake, opts());
   assert.equal(r.sessions, 2, 'both are added');
   assert.deepEqual(r.held, [bigPath], 'and the large one is reported');
   assert.ok(!bigRow().chunks, 'without its transcript');
   assert.equal(fake.files.size, 1);
-  assert.equal((await remoteMessages(sb, await reader())).events.length, 1, 'its messages are there');
+  assert.equal((await remoteMessages(sb.api, await reader())).events.length, 1, 'its messages are there');
   assert.ok((await found(sb, 'large')).has(bigRow().id), 'and searchable');
-  await assert.rejects(pull(sb, await reader()), /whole transcript is not in the cloud.*sf sync allow/);
+  await assert.rejects(pull(sb.api, await reader()), /whole transcript is not in the cloud.*sf sync allow/);
   // Growth only adds the new lines' messages; still no files.
   appendFileSync(bigPath, JSON.stringify({ type: 'user', uuid: 'more', parentUuid: big, sessionId: big, timestamp: '2026-12-01T09:01:00.000Z', message: { role: 'user', content: 'more' } }) + '\n');
   r = await send(fake, opts());
@@ -568,7 +569,7 @@ test('a session over the size limit goes up without its transcript until the use
   r = await send(fake, opts([bigPath]));
   assert.equal(r.sessions, 1);
   assert.ok(bigRow().chunks);
-  assert.match(readFileSync(await pull(sb, await reader()), 'utf8'), /"content":"more"/);
+  assert.match(readFileSync(await pull(sb.api, await reader()), 'utf8'), /"content":"more"/);
   r = await send(fake, opts());
   assert.deepEqual([r.sessions, r.held], [0, []]);
 });
@@ -584,7 +585,7 @@ test('a Codex rename alone updates the title in the cloud, without uploading the
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   const nativeId = '019ad0a1-2b3c-7d4e-8f50-6a7b8c9d0e1f';
   const entries = () => listSessions().filter((e) => e.agent === 'codex' && e.nativeId === nativeId);
-  const title = async () => (await remoteSessions(sb, 'm-2')).find((e) => e.nativeId === nativeId)?.title;
+  const title = async () => (await remoteSessions(sb.api, 'm-2')).find((e) => e.nativeId === nativeId)?.title;
   assert.equal((await send(fake, { entries: entries(), machineId: 'm-1' })).sessions, 1);
   const before = await title();
   const files = fake.files.size;
@@ -621,8 +622,8 @@ test('by default the console view goes up and no transcript; an old copy of one 
   const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   const entries = () => listSessions().filter((e) => e.cwd === '/tmp/console');
   const push = (transcripts: 'all' | 'off') => send(fake, { machineId: 'm-c', maxMB: 100, transcripts, entries: entries() });
-  const reader = async () => (await remoteSessions(sb, 'reader')).find((e) => e.cwd === '/tmp/console')!;
-  const saved = async () => (await savedConversation(sb, await reader())).events.map((e: any) => `${e.role ?? e.kind}: ${e.text ?? e.output ?? e.input.command}`);
+  const reader = async () => (await remoteSessions(sb.api, 'reader')).find((e) => e.cwd === '/tmp/console')!;
+  const saved = async () => (await savedConversation(sb.api, await reader())).events.map((e: any) => `${e.role ?? e.kind}: ${e.text ?? e.output ?? e.input.command}`);
 
   add('user', 'run the tests');
   add('assistant', [{ type: 'thinking', thinking: 'secret thoughts' }, ...text('Running them.')]);
@@ -637,26 +638,26 @@ test('by default the console view goes up and no transcript; an old copy of one 
   const all = ['user: run the tests', 'assistant: Running them.', 'tool_call: npm test', 'tool_result: line 1\nline 2\nline 3\n… +40 lines\nline 44\nline 45\nline 46\nline 47\nline 48\nline 49\nline 50', 'assistant: All pass.', 'user: thanks'];
   assert.deepEqual(await saved(), all);
   assert.equal(fake.files.size, 0);
-  assert.equal(await transcriptParts(sb, await reader()), undefined);
-  await assert.rejects(pull(sb, await reader()), /whole transcript is not in the cloud/);
+  assert.equal(await transcriptParts(sb.api, await reader()), undefined);
+  await assert.rejects(pull(sb.api, await reader()), /whole transcript is not in the cloud/);
   // Search and sf status read the messages, which hold no steps.
-  assert.deepEqual((await remoteMessages(sb, await reader())).events.map((e: any) => e.text), ['run the tests', 'All pass.', 'thanks']);
+  assert.deepEqual((await remoteMessages(sb.api, await reader())).events.map((e: any) => e.text), ['run the tests', 'All pass.', 'thanks']);
 
   // Everything, once turned on; and uploading it all again leaves no step twice.
   await push('all');
-  assert.ok(await transcriptParts(sb, await reader()));
-  assert.ok(readFileSync(await pull(sb, await reader()), 'utf8').includes('line 20'));
+  assert.ok(await transcriptParts(sb.api, await reader()));
+  assert.ok(readFileSync(await pull(sb.api, await reader()), 'utf8').includes('line 20'));
   assert.deepEqual(await saved(), all);
 
   // Off again: that copy falls behind, so it is not what a fork reads.
   add('user', 'and the docs');
   await push('off');
   assert.equal(fake.files.size, 1);
-  assert.equal(await transcriptParts(sb, await reader()), undefined);
-  await assert.rejects(pull(sb, await reader()), /whole transcript is not in the cloud/);
+  assert.equal(await transcriptParts(sb.api, await reader()), undefined);
+  await assert.rejects(pull(sb.api, await reader()), /whole transcript is not in the cloud/);
   assert.equal((await saved()).at(-1), 'user: and the docs');
-  assert.deepEqual(await prune(sb, true), { sessions: 1, files: 1 });
-  assert.deepEqual(await prune(sb), { sessions: 1, files: 1 });
+  assert.deepEqual(await prune(sb.api, true), { sessions: 1, files: 1 });
+  assert.deepEqual(await prune(sb.api), { sessions: 1, files: 1 });
   assert.equal(fake.files.size, 0);
   assert.deepEqual(await saved(), [...all, 'user: and the docs']);
 });
@@ -668,10 +669,9 @@ test('a session row that is not readable is listed by its id, and its messages a
   p.fake.tables.sf_sessions.push({ id: 'sealed', machine_id: 'm-3', agent: 'claude', account: 'default', native_id: 'n-sealed', updated_at: '2026-12-01T00:00:00Z', meta: encryptText(keys, JSON.stringify({ title: 'Sealed' }), 'sealed:meta') });
   p.fake.tables.sf_messages.push({ session_id: 'sealed', seq: 0, body: encryptText(keys, JSON.stringify({ role: 'user', text: 'hi' }), 'sealed:message:0') });
   const before = p.fake.requests.length;
-  const e = (await remoteSessions(p.sb, 'm-9')).find((x) => x.remoteId === 'sealed')!;
+  const e = (await remoteSessions(p.sb.api, 'm-9')).find((x) => x.remoteId === 'sealed')!;
   assert.equal(e.title, undefined);
-  await assert.rejects(remoteMessages(p.sb, e), /Unknown record format/);
-  // The list is read by owner first: by id alone, Postgres walks every session of the project in id order.
-  const lists = p.fake.requests.slice(before).filter((r: { url: string }) => r.url.startsWith('/rest/v1/sf_sessions?'));
-  assert.ok(lists.length > 0 && lists.every((r: { url: string }) => /&order=owner_id\.asc,id\.asc(&|$)/.test(r.url)), JSON.stringify(lists));
+  await assert.rejects(remoteMessages(p.sb.api, e), /Unknown record format/);
+  // Its machine is this person's, so nobody is asked who else there is.
+  assert.deepEqual(asked(p.fake.requests.slice(before)), ['ls', 'store_read']);
 });

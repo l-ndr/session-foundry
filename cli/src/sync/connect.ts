@@ -1,8 +1,11 @@
 import { deriveKeys, type Keys } from './crypto.js';
 import { getSecret } from './credstore.js';
-import { loadProject, Supabase, type Fetch, type ProjectConfig } from './supabase.js';
+import type { Api, Fetch } from './api.js';
+import { loadProject, Supabase, type ProjectConfig } from './supabase.js';
 
 export interface Connection {
+  api: Api;
+  /** What still goes past the API: remote control, sign-in, access, teams and skills. */
   sb: Supabase;
   keys: Keys;
   cfg: ProjectConfig & { machineId: string };
@@ -19,11 +22,12 @@ export function loadKeys(): Keys | undefined {
   return deriveKeys(key);
 }
 
-/** The Supabase connection if this machine has logged in, otherwise undefined. */
+/** The connection to the provider if this machine has logged in, otherwise undefined. */
 export function connect(fetchImpl?: Fetch): Connection | undefined {
   const cfg = loadProject();
   if (!cfg?.machineId) return undefined;
   const keys = loadKeys();
   if (!keys) return undefined;
-  return { sb: new Supabase(cfg, fetchImpl), keys, cfg: cfg as Connection['cfg'] };
+  const sb = new Supabase(cfg, fetchImpl);
+  return { api: sb.api, sb, keys, cfg: cfg as Connection['cfg'] };
 }

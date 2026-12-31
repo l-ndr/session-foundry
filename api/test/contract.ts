@@ -242,6 +242,17 @@ export function contract(name: string, open: () => Promise<Provider>) {
     assert.deepEqual((await ask('ls', { ids: [id('one')], agent: 'codex' })).sessions, [], 'every filter has to fit');
   });
 
+  it('lists what is at work and what waits for its person', async () => {
+    const [then, since, later] = ['2026-01-02T03:00:00.000Z', '2026-01-02T03:30:00.000Z', '2026-01-02T04:00:00.000Z'];
+    await write(session('moves', {}, { account: `${run}-now`, progress: 'p1.{"last":"npm test"}', progress_at: later }),
+      session('runs', {}, { account: `${run}-now`, state: 'running', state_at: later }),
+      session('ended', {}, { account: `${run}-now`, state: 'idle', state_at: later, progress: 'p1.{"needs":"Shall I push?"}', progress_at: then }));
+    const found = async (q: Operations['ls'][0]) => (await ask('ls', { account: `${run}-now`, fields: ['agent'], ...q })).sessions.map((s) => s.id).sort();
+    assert.deepEqual(await found({ moved_since: since }), [id('moves'), id('runs')]);
+    assert.deepEqual(await found({ needs: true }), [id('ended')]);
+    assert.deepEqual(await found({ native_id: `${run}-runs` }), [id('runs')]);
+  });
+
   it('changes a record alone, and only one that is there', async () => {
     const out = await ask('sessions_save', { sessions: [{ id: id('one'), state: 'waiting', state_at: MADE, host_machine: here }, { id: id('none'), state: 'idle' }] });
     assert.equal(out.saved, 1);

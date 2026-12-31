@@ -69,8 +69,8 @@ test('file lists respect a smaller project row limit even when reading pages con
   const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
   const rows = Array.from({ length: 13 }, (_, i) => ({ session_id: 'demo', id: String(i).padStart(2, '0') }));
   fake.tables.sf_files.push(...rows);
-  assert.deepEqual(await sessionFiles(sb, 'demo'), rows);
-  assert.deepEqual(await recentFiles(sb, 7), rows.slice(0, 7));
+  assert.deepEqual(await sessionFiles(sb.api, 'demo'), rows);
+  assert.deepEqual(await recentFiles(sb.api, 7), rows.slice(0, 7));
 });
 
 test('file lists page past 1000 rows, break ties consistently and honor -n', async () => {
@@ -80,14 +80,12 @@ test('file lists page past 1000 rows, break ties consistently and honor -n', asy
     const id = String(i).padStart(4, '0');
     fake.tables.sf_files.push({ session_id: 'demo', id, path: id, updated_at: '2026-01-01' });
   }
-  const all = await sessionFiles(sb, 'demo');
+  const all = await sessionFiles(sb.api, 'demo');
   assert.equal(all.length, 1005);
   assert.equal(findFile(all, '1005').path, '1005');
-  const recent = await recentFiles(sb, 1002);
+  const recent = await recentFiles(sb.api, 1002);
   assert.deepEqual(recent, all.slice(0, 1002));
-  const last = new URL(fake.requests.at(-1)!.url, 'http://localhost').searchParams;
-  assert.equal(last.get('offset'), '1000');
-  assert.equal(last.get('limit'), '2');
+  assert.deepEqual(fake.requests.at(-1)!.body, { limit: 1002, next: '1000' });
 });
 
 test('documents a session wrote go up redacted; code, secrets, binaries and big files do not', { skip }, async () => {
@@ -105,10 +103,10 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
 
   // sf files reads it back, redacted.
   const sb = new Supabase({ url: (await serve(fake)).url, anonKey: 'anon' }, fetch);
-  const rows = await sessionFiles(sb, id);
+  const rows = await sessionFiles(sb.api, id);
   assert.equal(rows.length, 1);
-  assert.equal((await recentFiles(sb, 10)).length, 1);
-  const text = await fileText(sb, findFile(rows, 'spec.md'));
+  assert.equal((await recentFiles(sb.api, 10)).length, 1);
+  const text = await fileText(sb.api, findFile(rows, 'spec.md'));
   assert.match(text, /^# Spec/);
   assert.ok(text.includes('[REDACTED:github_token]'));
   assert.ok(!text.includes('ghp_a1B2'));
@@ -128,7 +126,7 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
   assert.equal(edited.files, 1);
   assert.ok(!fake.files.has(old), 'the old copy is deleted');
   assert.equal(fake.files.size, 1);
-  assert.equal(await fileText(sb, (await sessionFiles(sb, id))[0]), '# Spec v2\n');
+  assert.equal(await fileText(sb.api, (await sessionFiles(sb.api, id))[0]), '# Spec v2\n');
 
   // It grows past the limit: the copy stays, and the next one that fits replaces it.
   const v2 = [...fake.files.keys()][0];
@@ -159,7 +157,7 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
   fake.files.delete([...fake.files.keys()].find((k) => k !== v3)!);
 
   // Pruning transcripts leaves a session's documents alone.
-  await prune(sb);
+  await prune(sb.api);
   assert.equal(fake.files.size, 1);
 });
 

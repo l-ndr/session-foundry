@@ -26,7 +26,9 @@ const { setSecret } = await import('../src/sync/credstore.js');
 const { teamCommand } = await import('../src/team.js');
 const { cloudId } = await import('../src/util.js');
 const { loadPolicy, savePolicy } = await import('../src/remote/policy.js');
+const { fakeSupabase } = await import('./fake-supabase.js');
 setSecret('refresh-token', 'rt');
+const cloud = fakeSupabase();
 
 /** A team and the offer a machine's row holds, as sf_permission_machine answers them. */
 const TEAM = 'eeeeeeee-0000-4000-8000-00000000000e';
@@ -37,6 +39,7 @@ let answer: (fn: string, body: any) => unknown = () => ({});
 const impl = (async (input: any, init: any) => {
   const url = new URL(String(input));
   if (url.pathname === '/auth/v1/token') return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt2', expires_in: 3600, user: { id: 'u1' } }));
+  if (!url.pathname.startsWith('/rest/v1/rpc/')) return cloud.impl(input, init);
   const fn = url.pathname.replace('/rest/v1/rpc/', '');
   const body = init?.body ? JSON.parse(init.body) : undefined;
   calls.push({ fn, body });
@@ -44,7 +47,8 @@ const impl = (async (input: any, init: any) => {
   if (out instanceof Response) return out;
   return new Response(JSON.stringify(out));
 }) as typeof fetch;
-const conn = { sb: new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, impl), cfg: { machineId: 'm1', url: 'https://abc.supabase.co' } } as any;
+const sb = new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, impl);
+const conn = { api: sb.api, sb, cfg: { machineId: 'm1', url: 'https://abc.supabase.co' } } as any;
 
 class Died extends Error {}
 const die = (msg: string): never => {
@@ -210,29 +214,29 @@ test('check answers with the decision and where it came from', async () => {
   assert.match(out, /ALLOW sf:ReadTranscript on sfn:acme:project\/payments \(from Member\)/);
 });
 
-test("a team member's transcript comes through sf-api's one-minute links, never their folder", async () => {
+test("a team member's transcript comes through links that carry no sign-in, and never over plain http from elsewhere", async () => {
   const { brotliCompressSync } = await import('node:zlib');
   const { pull } = await import('../src/sync/engine.js');
   const { readFileSync } = await import('node:fs');
-  const seen: string[] = [];
-  const sb = new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, (async (input: any) => {
-    const url = new URL(String(input));
-    seen.push(url.pathname);
-    if (url.pathname === '/auth/v1/token') return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt3', expires_in: 3600, user: { id: 'u1' } }));
-    if (url.pathname === '/functions/v1/sf-api/storage_links')
-      return new Response(JSON.stringify({ file: 'n-9.jsonl', links: ['http://127.0.0.1:1/storage/v1/object/sign/sf-traces/u2/tm1/c0?token=t'] }));
-    if (url.pathname.startsWith('/storage/v1/object/sign/')) return new Response(Buffer.concat([Buffer.from('c0.'), brotliCompressSync('{"line":1}\n')]));
-    return new Response('{}', { status: 404 });
-  }) as typeof fetch);
-  const file = await pull(sb, { remoteId: 'tm1', nativeId: 'n-9', owner: 'dan@example.test', agent: 'claude', account: 'x', path: 'remote:tm1', updatedAt: '', sizeBytes: 0 });
-  assert.equal(readFileSync(file, 'utf8'), '{"line":1}\n');
-  assert.ok(!seen.some((p) => p.startsWith('/storage/v1/object/sf-traces/')), 'no read of anyone\'s folder');
-  // Links into any other place are refused.
-  await assert.rejects(sb.downloadLink('https://elsewhere.test/storage/v1/object/sign/x'), /not to this Supabase project/);
+  const fake = fakeSupabase();
+  fake.tables.sf_sessions.push({ id: 'tm1', owner_id: 'u2', machine_id: 'm2', meta: 'p1.{"file":"n-9.jsonl"}', chunks: 'p1.["c0"]' });
+  fake.team.reads.set('tm1 sf:ReadTranscript', 'u2');
+  fake.files.set('u2/tm1/c0', Buffer.concat([Buffer.from('c0.'), brotliCompressSync('{"line":1}\n')]));
+  let elsewhere = false;
+  const seen: Record<string, string>[] = [];
+  const theirs = new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, (async (input: any, init: any) => {
+    if (String(input).includes('/get/')) seen.push(init.headers);
+    if (elsewhere && String(input).endsWith('/files_get')) return Response.json({ links: [{ name: 'c0', url: 'http://elsewhere.test/c0' }], expires: new Date(Date.now() + 60_000).toISOString() });
+    return fake.impl(input, init);
+  }) as typeof fetch).api;
+  const e = { remoteId: 'tm1', nativeId: 'n-9', owner: 'dan@example.test', agent: 'claude', account: 'x', path: 'remote:tm1', updatedAt: '', sizeBytes: 0 } as const;
+  assert.equal(readFileSync(await pull(theirs, e), 'utf8'), '{"line":1}\n');
+  assert.deepEqual(seen, [{}]);
+  elsewhere = true;
+  await assert.rejects(pull(theirs, e), /https/);
 });
 
 test("put machine and rm machine carry the machine's own yes: written here, or sent signed to another of your machines", async () => {
-  const { fakeSupabase } = await import('./fake-supabase.js');
   const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
   const { keyTag, nameTag, trustedMachines } = await import('../src/remote/device.js');
   const { openCommand, SeenIds } = await import('../src/remote/protocol.js');
@@ -258,7 +262,8 @@ test("put machine and rm machine carry the machine's own yes: written here, or s
     asked.push(JSON.parse(init.body));
     return db instanceof Response ? db : new Response(JSON.stringify(db));
   }) as typeof fetch;
-  const mine = { sb: new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl), keys, cfg: { url: '', anonKey: '', machineId: HERE } } as any;
+  const own = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
+  const mine = { api: own.api, sb: own, keys, cfg: { url: '', anonKey: '', machineId: HERE } } as any;
   const put = (name: string, v: Record<string, unknown> = {}) => run(['put', 'machine', name], { team: 'acme', ...v }, mine);
   const offered = (machine: string, id: string, over: Record<string, unknown> = {}) => ({ machine, machine_id: id, team: 'acme', team_id: TEAM, offer: OFFER, commands: true, start: false, sessions: 2, ...over });
   const yes = { id: TEAM, name: 'acme', offer: OFFER, commands: true, start: false };
@@ -312,7 +317,7 @@ test("put machine and rm machine carry the machine's own yes: written here, or s
   assert.match(text, /mini is acme's now.*may send to, approve, stop and attach to its sessions and start sessions on it once mini has agreed, and while sf remote on stays on there\. mini should answer within seconds.*Its answer: sf replies/);
   assert.equal(loadPolicy().team, undefined);
   assert.equal(queued().length, 1);
-  const trusted = await trustedMachines(mine.sb, keys);
+  const trusted = await trustedMachines(mine.api, keys);
   const seenIds = new SeenIds(path.join(tmp, 'seen.json'));
   const opened = (row: any) => openCommand(keys, trusted, THERE, row, seenIds).command;
   assert.equal(queued()[0].sender_machine, HERE);

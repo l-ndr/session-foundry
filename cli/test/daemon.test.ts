@@ -76,10 +76,9 @@ test('lightFetch: text, binary, errors and refused connections', async () => {
   setSecret('refresh-token', 'rt0');
   const data = Buffer.from([0, 255, 10, 13, 128]);
   s.fake.files.set('u/s/f', data);
-  assert.deepEqual(await sb.download('sf-traces', 'u/s/f'), data);
+  assert.deepEqual(Buffer.from(await (await lightFetch(`${s.url}/storage/v1/object/sf-traces/u/s/f`)).arrayBuffer()), data);
   await sb.upsert('sf_machines', { id: 'm', name: 'é' });
   assert.equal((await sb.select('sf_machines', 'select=name'))[0].name, 'é');
-  await assert.rejects(sb.download('sf-traces', 'missing'), /not found/);
   s.server.closeAllConnections();
   s.server.close();
   await assert.rejects(sb.select('sf_machines', 'select=name'), /ECONN|socket/);
@@ -91,12 +90,13 @@ test('a token another sf process already used is not sent again', async () => {
   const a = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
   const b = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
   deleteSecret('access-token');
-  await a.accessToken();
+  await a.api.accessToken();
   // Another process reuses the access token a saved instead of spending the refresh token.
-  await b.accessToken();
+  await b.api.accessToken();
   assert.equal(getSecret('refresh-token'), 'rt1');
-  (a as any).session.expires_at = 0;
-  await a.accessToken();
+  (a.api as any).session.expires = 0;
+  deleteSecret('access-token');
+  await a.api.accessToken();
   assert.equal(getSecret('refresh-token'), 'rt2');
   // A saved token that was signed out: refreshed once, and the request goes through.
   setSecret('access-token', `${Math.floor(Date.now() / 1000) + 3600} signed-out`);
@@ -438,8 +438,8 @@ test('a check that finds a message hosts the session until it is done, and then 
     setSecret('refresh-token', 'other machine');
     const sb = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
     const keys = deriveKeys(key);
-    const client = await new RemoteClient({ sb, keys, cfg: { url: s.url, anonKey: 'anon', machineId: 'm-a' } }).init();
-    const entry = { ...(await remoteSessions(sb, 'm-a'))[0], id: 'x' };
+    const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: s.url, anonKey: 'anon', machineId: 'm-a' } }).init();
+    const entry = { ...(await remoteSessions(sb.api, 'm-a'))[0], id: 'x' };
     const sent = await client.send(entry, (ref) => ({ kind: 'send', text: 'please RUN_TOOL', ...ref }));
     // A minute later: time to ask whether commands wait, and one does.
     const now = Date.now();

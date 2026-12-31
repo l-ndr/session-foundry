@@ -1,7 +1,8 @@
 import { byPerson } from '../../cli/src/cli/common.js';
 import { ask } from '../../cli/src/prompt.js';
 import { bold, dim } from '../../cli/src/render.js';
-import { loadProject, projectRef, type Fetch } from '../../cli/src/sync/supabase.js';
+import type { Fetch } from '../../cli/src/sync/api.js';
+import { loadProject, projectRef } from '../../cli/src/sync/supabase.js';
 import { accessToken, databaseSql, emailCodes, firstCode, forgetToken, listProjects, managementQuery, printedSql, provision, SETUP_VERSION, signInCode } from './provision.js';
 
 /**

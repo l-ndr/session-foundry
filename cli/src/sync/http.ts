@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { gunzipSync } from 'node:zlib';
-import type { Fetch } from './supabase.js';
+import type { Fetch } from './api.js';
 
 /**
  * The part of fetch that sf's Supabase client uses, over node:https, and the
@@ -27,7 +27,7 @@ const SLOW_MS = 160_000;
 const REST_MS = 30_000;
 
 /** What answers only when its work is done: an Edge Function, and a change to stored files. */
-const slow = (url: URL, method: string) => url.pathname.startsWith('/functions/v1/') || (url.pathname.startsWith('/storage/v1/') && method !== 'GET');
+const slow = (url: URL, method: string) => (url.pathname.startsWith('/functions/v1/') && !url.pathname.startsWith('/functions/v1/sf-api/v1/')) || (url.pathname.startsWith('/storage/v1/') && method !== 'GET');
 
 const agents = {
   'http:': new http.Agent({ keepAlive: true, maxSockets: 2 }),
@@ -39,20 +39,20 @@ export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fe
   /** Requests with no answer yet, which end when Supabase is found not to answer. */
   const waiting = new Set<http.ClientRequest>();
   let restUntil = 0;
-  const noAnswer = (ms: number) => new Error(`Supabase did not answer in ${Math.round(ms / 1000)} seconds`);
-  const giveUp = (req: http.ClientRequest) => {
-    restUntil = Date.now() + restMs;
-    for (const r of waiting.add(req)) r.destroy(noAnswer(quickMs));
-  };
+  const noAnswer = (host: string, ms: number) => new Error(`${host} did not answer in ${Math.round(ms / 1000)} seconds`);
 
-  return ((input: string | URL, init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array } = {}) => {
+  return ((input: string | URL, init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; resend?: boolean } = {}) => {
     const url = new URL(input);
     const method = init.method ?? 'GET';
     const body = init.body === undefined ? undefined : Buffer.from(init.body as Uint8Array);
     const patient = slow(url, method);
+    const giveUp = (req: http.ClientRequest) => {
+      restUntil = Date.now() + restMs;
+      for (const r of waiting.add(req)) r.destroy(noAnswer(url.host, quickMs));
+    };
     const attempt = (retried: boolean): Promise<unknown> =>
       new Promise((resolve, reject) => {
-        if (Date.now() < restUntil) return reject(noAnswer(quickMs));
+        if (Date.now() < restUntil) return reject(noAnswer(url.host, quickMs));
         const secure = url.protocol === 'https:';
         const req = (secure ? https : http).request(
           url,
@@ -94,10 +94,10 @@ export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fe
           socket.once('close', () => clearTimeout(late));
         });
         // The time without a byte either way, so a long download or a slow line is no failure.
-        req.setTimeout(patient ? slowMs : quickMs, () => (patient ? req.destroy(noAnswer(slowMs)) : giveUp(req)));
+        req.setTimeout(patient ? slowMs : quickMs, () => (patient ? req.destroy(noAnswer(url.host, slowMs)) : giveUp(req)));
         req.on('error', (err: NodeJS.ErrnoException) => {
-          // The server closed an idle connection just as it was used again. Only reads are safe to repeat.
-          if (!retried && method === 'GET' && req.reusedSocket && err.code === 'ECONNRESET') attempt(true).then(resolve, reject);
+          // The server closed an idle connection just as it was used again. Only what changes nothing the second time is safe to repeat.
+          if (!retried && (method === 'GET' || init.resend) && req.reusedSocket && err.code === 'ECONNRESET') attempt(true).then(resolve, reject);
           else reject(err);
         });
         req.end(body);

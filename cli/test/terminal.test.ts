@@ -237,7 +237,7 @@ test('daemon: a message for a session open in a terminal goes through its hooks,
   fake.tables.sf_sessions.push({ id: session, machine_id: B, agent: 'claude', account: 'default', native_id: NATIVE, updated_at: new Date().toISOString() });
   setSecret('content-key', 'unused');
   fake.tables.sf_machines.push({ id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const client = await new RemoteClient({ sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
   const logs: string[] = [];
   const svc = new RemoteService(sb, keys, dkB, B, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions() });
   const entry = { ...listSessions()[0], path: `remote:${session}`, remoteId: session, machineId: B, machine: 'mini' };
@@ -350,7 +350,7 @@ test('a reply from a hook is redacted with its folder\'s .env, and kept until Su
   drop = '';
   await svc.tick();
   assert.equal(waiting(), 0);
-  const client = await new RemoteClient({ sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
   assert.deepEqual((await client.events(session)).map((x) => (x.ev.k === 'text' ? x.ev.text : x.ev.k)), ['it says [REDACTED:env_value]', 'done']);
 
   unreadable(path.join(repo, '.env'));

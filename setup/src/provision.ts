@@ -6,7 +6,7 @@ import { askSecret, confirm } from '../../cli/src/prompt.js';
 import { NATIVE_VERSION } from '../../cli/src/sync/daemon.js';
 import { deleteSecret, getSecret, setSecret } from '../../cli/src/sync/credstore.js';
 import { newPairingCode, pairingSecrets } from '../../cli/src/sync/crypto.js';
-import type { Fetch } from '../../cli/src/sync/supabase.js';
+import type { Fetch } from '../../cli/src/sync/api.js';
 import { homeDir, PACKAGE_ROOT } from '../../cli/src/util.js';
 
 /**

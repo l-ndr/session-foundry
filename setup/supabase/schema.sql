@@ -3668,6 +3668,11 @@ begin
   if $1 ->> 'account' is not null then fit := fit || ' and s.account = $1 ->> ''account'''; end if;
   if $1 ->> 'updated_since' is not null then fit := fit || ' and s.updated_at >= ($1 ->> ''updated_since'')::timestamptz'; end if;
   if $1 ->> 'state_since' is not null then fit := fit || ' and s.state_at >= ($1 ->> ''state_since'')::timestamptz'; end if;
+  if $1 ->> 'native_id' is not null then fit := fit || ' and s.native_id = $1 ->> ''native_id'''; end if;
+  if $1 ->> 'moved_since' is not null then
+    fit := fit || ' and (s.progress_at > ($1 ->> ''moved_since'')::timestamptz or (s.state = ''running'' and s.state_at > ($1 ->> ''moved_since'')::timestamptz))';
+  end if;
+  if ($1 ->> 'needs')::boolean then fit := fit || ' and s.progress like ''%"needs":%'''; end if;
   if ($1 ->> 'stored')::boolean then fit := fit || ' and (s.chunks is not null or s.prune_chunks is not null)'; end if;
   ranked := case coalesce($1 ->> 'order', 'id') when 'id' then null when 'updated' then 's.updated_at' when 'state' then 'coalesce(s.state_at, ''-infinity'')' else '' end;
   if ranked = '' then perform public.sf_call_refuse('invalid', 'order is id, updated or state.'); end if;
@@ -3866,6 +3871,13 @@ language sql stable security invoker set search_path = '' as $$
     and ((select public.sf_token_scope()) is null or s.id in (select public.sf_token_sessions('sf:ReadSession')))
 $$;
 
+-- Whether anyone could read every file, whatever the policies say: a switch in Supabase's dashboard. The table
+-- that says so is closed to who asks, and this tells nothing else of it.
+create or replace function public.sf_files_public() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select b.public from storage.buckets b where b.id = 'sf-traces'), false)
+$$;
+
 create or replace function public.sf_api_access(jsonb) returns jsonb
 language plpgsql stable security invoker set search_path = '' as $$
 declare me uuid := (select auth.uid()); names text[];
@@ -3874,7 +3886,10 @@ begin
   names := public.sf_call_list($1 -> 'sessions');
   return jsonb_build_object('user', jsonb_strip_nulls(jsonb_build_object('id', me, 'email', (select auth.jwt()) ->> 'email'))) || public.sf_directory()
     || case when names is null then '{}' else jsonb_build_object('sessions', (select coalesce(jsonb_agg(s.id order by s.id), '[]') from public.sf_sessions s
-      where s.id in (select public.sf_call_readable(names)) and (s.owner_id = me or not coalesce(($1 ->> 'write')::boolean, false)))) end;
+      where s.id in (select public.sf_call_readable(names)) and (s.owner_id = me or not coalesce(($1 ->> 'write')::boolean, false)))) end
+    || case when ($1 ->> 'check')::boolean then jsonb_build_object('warnings', case when public.sf_files_public() then jsonb_build_array(jsonb_build_object(
+      'what', 'Files in the cloud can be downloaded by anyone: the sf-traces bucket is public',
+      'fix', 'In Supabase, Storage > sf-traces > Edit bucket, turn off "Public bucket".')) else '[]' end) else '{}' end;
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;
@@ -4173,7 +4188,7 @@ do $$
 declare f regprocedure;
 begin
   for f in select p.oid::regprocedure from pg_proc p where p.pronamespace = 'public'::regnamespace
-      and (p.proname like 'sf\_api\_%' or p.proname like 'sf\_call\_%' or p.proname = 'sf_steps_of') loop
+      and (p.proname like 'sf\_api\_%' or p.proname like 'sf\_call\_%' or p.proname in ('sf_steps_of', 'sf_files_public')) loop
     execute format('revoke execute on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

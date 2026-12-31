@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { makeStateDir, sfStateDir, writeJson } from '../util.js';
-import { deleteSecret, getSecret, setSecret } from './credstore.js';
+import { Api, ApiError, type Fetch } from './api.js';
 import { lightFetch } from './http.js';
 
 /**
@@ -97,40 +97,9 @@ export interface PairClaim {
   machine_id: string | null;
 }
 
-export class SupabaseError extends Error {
-  constructor(
-    message: string,
-    public status: number,
-  ) {
-    super(message);
-  }
-}
-
-/** Whether Supabase said no, so asking again won't help; false for a dropped connection or a passing failure. */
-export const refused = (err: unknown): boolean =>
-  err instanceof SupabaseError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
-
-/** What every command says once Supabase no longer takes this machine's sign-in. */
-const SIGN_IN_ENDED = "This machine's sign-in has ended. Run sf login.";
-
-/** Whether a request failed for that reason: no cloud read will work until someone signs in here again. */
-export const signInEnded = (err: unknown): boolean => err instanceof SupabaseError && err.message === SIGN_IN_ENDED;
-
-/**
- * Asks until Supabase answers, for what goes on for long (sf attach, --follow,
- * --wait): a connection lost for a while doesn't end it. Gives up when Supabase
- * says no, at `end`, or once `over` says that nobody waits any more.
- */
-export async function untilAnswered<T>(ask: () => Promise<T>, o: { end?: number; over?: () => boolean; down?: (why: string) => void } = {}): Promise<T> {
-  const end = o.end ?? Infinity;
-  for (let tries = 0; ; tries++) {
-    try {
-      return await ask();
-    } catch (err) {
-      if (refused(err) || o.over?.() || Date.now() >= end) throw err;
-      if (!tries) o.down?.(`${(err as Error).message}; trying again`);
-      await new Promise((r) => setTimeout(r, Math.min(1000 * 2 ** Math.min(tries, 3), end - Date.now())));
-    }
+export class SupabaseError extends ApiError {
+  constructor(message: string, status: number) {
+    super(message, status >= 400 && status < 500 && status !== 408 && status !== 429 ? 'invalid' : 'no_answer', status);
   }
 }
 
@@ -140,8 +109,6 @@ interface AuthSession {
   expires_at?: number;
   user?: { id: string; email?: string };
 }
-
-export type Fetch = typeof fetch;
 
 /** The user an access token is for, from its own payload (it is ours, so no need to check it here). */
 function tokenUser(token: string): AuthSession['user'] {
@@ -182,39 +149,31 @@ export async function projectBehind(sb: Supabase): Promise<boolean> {
 }
 
 export class Supabase {
-  private session?: AuthSession;
-  private refreshing?: Promise<string>;
-  /** Whether the session in use is the saved access token, which may have been signed out. */
-  private cached = false;
-  private triedCache = false;
-  // A login may be for a different project. Until registration succeeds it
-  // must neither use the previous project's credentials nor replace them.
-  private pendingLogin = false;
-
   constructor(
     public cfg: ProjectConfig,
     private fetchImpl: Fetch = lightFetch,
+    /** Has the sign-in, which this uses until everything goes through it. */
+    readonly api = new Api(cfg, fetchImpl),
   ) {
     secureUrl(cfg.url);
   }
 
   private async call(method: string, pathname: string, opts: {
     body?: unknown; headers?: Record<string, string>; auth?: boolean; onCount?: (total: number) => void;
-  } = {}): Promise<any> {
+  } = {}, not?: string): Promise<any> {
     const headers: Record<string, string> = { apikey: this.cfg.anonKey, 'content-type': 'application/json', ...opts.headers };
     if (opts.onCount) headers.prefer = 'count=exact';
-    if (opts.auth !== false) headers.authorization = `Bearer ${await this.accessToken()}`;
-    const cached = opts.auth !== false && this.cached ? this.session : undefined;
+    const token = opts.auth !== false ? await this.api.accessToken(not) : undefined;
+    if (token) headers.authorization = `Bearer ${token}`;
     const res = await this.fetchImpl(this.cfg.url.replace(/\/$/, '') + pathname, {
       method,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
     // A saved access token that no longer works (signed out elsewhere): get a new one, once.
-    if (res.status === 401 && cached) {
+    if (res.status === 401 && token && !not) {
       await res.text().catch(() => undefined);
-      this.discardCached(cached);
-      return this.call(method, pathname, opts);
+      return this.call(method, pathname, opts, token);
     }
     const text = await res.text();
     let json: any = undefined;
@@ -244,7 +203,7 @@ export class Supabase {
 
   async verifyCode(email: string, token: string) {
     const s: AuthSession = await this.call('POST', '/auth/v1/verify', { auth: false, body: { email, token, type: 'email' } });
-    this.setSession(s, 'login');
+    this.signedIn(s);
     return s.user;
   }
 
@@ -263,7 +222,7 @@ export class Supabase {
     const refresh = frag.get('refresh_token');
     if (access && refresh) {
       const expiresIn = Number(frag.get('expires_in') ?? 3600);
-      this.setSession({ access_token: access, refresh_token: refresh, expires_at: Math.floor(Date.now() / 1000) + expiresIn }, 'login');
+      this.signedIn({ access_token: access, refresh_token: refresh, expires_at: Math.floor(Date.now() / 1000) + expiresIn });
       return undefined;
     }
     const tokenHash = u.searchParams.get('token_hash') ?? u.searchParams.get('token');
@@ -274,7 +233,7 @@ export class Supabase {
   /** Signs in with a one-time token's hash, from an emailed link or from sf-pair. */
   async verifyTokenHash(tokenHash: string, type: string) {
     const s: AuthSession = await this.call('POST', '/auth/v1/verify', { auth: false, body: { token_hash: tokenHash, type } });
-    this.setSession(s, 'login');
+    this.signedIn(s);
     return s.user;
   }
 
@@ -302,68 +261,15 @@ export class Supabase {
     return this.call('POST', '/functions/v1/sf-pair', { auth: false, body: { id, auth } });
   }
 
-  // Another request may already have refreshed this token while we waited.
-  private discardCached(rejected: AuthSession) {
-    if (this.session === rejected) {
-      this.session = undefined;
-      this.cached = false;
-    }
-  }
-
-  private setSession(s: AuthSession, source: 'login' | 'refresh') {
-    if (!s?.refresh_token || !s.access_token) throw new SupabaseError('Incomplete sign-in. Run sf login.', 401);
-    if (source === 'login') this.pendingLogin = true;
-    this.cached = false;
-    this.session = { ...s, expires_at: s.expires_at ?? Math.floor(Date.now() / 1000) + 3000 };
-    if (!this.pendingLogin) this.saveSession();
-  }
-
-  /** Commit the sign-in after unlocking the key and registering this machine. */
-  saveSession() {
-    if (!this.session?.refresh_token) throw new SupabaseError('Not signed in. Run sf login.', 401);
-    setSecret('refresh-token', this.session.refresh_token);
-    // The background work signs in with this while it lasts, instead of spending
-    // the one-time refresh token each time (cli/native/src/supabase.rs).
-    // A space between the two, not a tab: macOS's `security -w` prints a value with a control
-    // character as hex, so it would never read back and every command would sign in again.
-    setSecret('access-token', `${this.session.expires_at} ${this.session.access_token}`);
-    this.pendingLogin = false;
-  }
-
-  async accessToken(): Promise<string> {
-    const now = Math.floor(Date.now() / 1000);
-    if (this.session && (this.session.expires_at ?? 0) - 60 > now) return this.session.access_token;
-    // The access token another sf process saved, while it lasts (about an hour), as sf-check
-    // does: a refresh per command would spend the one-time refresh token every time.
-    if (!this.session && !this.triedCache) {
-      this.triedCache = true;
-      const [exp, token] = (getSecret('access-token') ?? '').split(' ');
-      if (token && Number(exp) - 60 > now) {
-        this.session = { access_token: token, refresh_token: '', expires_at: Number(exp), user: tokenUser(token) };
-        this.cached = true;
-        return token;
-      }
-    }
-    // Calls made at the same time share one refresh, since the token works once.
-    this.refreshing ??= this.refresh().finally(() => (this.refreshing = undefined));
-    return this.refreshing;
-  }
-
-  private async refresh(): Promise<string> {
-    // The stored token first: each one works once, and another sf process may have used ours since.
-    const refresh = this.pendingLogin ? this.session?.refresh_token : getSecret('refresh-token') ?? this.session?.refresh_token;
-    if (!refresh) throw new SupabaseError('Not signed in. Run sf login.', 401);
-    const s: AuthSession = await this.call('POST', '/auth/v1/token?grant_type=refresh_token', { auth: false, body: { refresh_token: refresh } }).catch((err) => {
-      // Auth answers 400 for a token it no longer takes: signed out from another machine (sf machines
-      // revoke), expired, or its user gone. Its own words for that ("Invalid Refresh Token") tell nobody what to do.
-      throw (err as SupabaseError).status === 400 ? new SupabaseError(SIGN_IN_ENDED, 401) : err;
-    });
-    this.setSession(s, 'refresh');
-    return s.access_token;
+  private signedIn(s: AuthSession) {
+    const user = s.user ?? tokenUser(s.access_token);
+    this.api.signedIn({ access_token: s.access_token, renew_token: s.refresh_token, expires: new Date((s.expires_at ?? Date.now() / 1000 + 3000) * 1000).toISOString(), person: user! });
   }
 
   async userId(): Promise<string> {
-    if (this.session?.user?.id) return this.session.user.id;
+    const token = await this.api.accessToken();
+    const id = this.api.person?.id ?? tokenUser(token)?.id;
+    if (id) return id;
     const u = await this.call('GET', '/auth/v1/user');
     return u.id;
   }
@@ -372,9 +278,7 @@ export class Supabase {
     try {
       await this.call('POST', '/auth/v1/logout?scope=local');
     } finally {
-      deleteSecret('refresh-token');
-      deleteSecret('access-token');
-      this.session = undefined;
+      this.api.forget();
     }
   }
 
@@ -395,7 +299,7 @@ export class Supabase {
   }
 
   /** Only read-only functions can be repeated for subsequent pages. */
-  rpcRows<T>(fn: 'sf_recent_live' | 'sf_hybrid_search', args: object, order: string, limit: number): Promise<T[]> {
+  rpcRows<T>(fn: 'sf_recent_live', args: object, order: string, limit: number): Promise<T[]> {
     return this.readPages<T>(`/rest/v1/rpc/${fn}?order=${order}`, args, { limit });
   }
 
@@ -452,81 +356,6 @@ export class Supabase {
   /** Calls an Edge Function of the project as the signed-in user. */
   invoke<T = any>(fn: string, args: unknown): Promise<T> {
     return this.call('POST', `/functions/v1/${fn}`, { body: args });
-  }
-
-  // ---- Storage ----
-
-  private async storage(method: string, pathname: string, body?: object): Promise<Response> {
-    for (let attempt = 1; ; attempt++) {
-      const token = await this.accessToken();
-      const cached = this.cached ? this.session : undefined;
-      let res: Response;
-      try {
-        res = await this.fetchImpl(`${this.cfg.url.replace(/\/$/, '')}/storage/v1/object/${pathname}`, {
-          method,
-          headers: { apikey: this.cfg.anonKey, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: body && JSON.stringify(body),
-        });
-      } catch (err) {
-        // A dropped connection; signing in again won't help, so auth errors pass through.
-        if (attempt >= 3 || err instanceof SupabaseError) throw err;
-        await new Promise((r) => setTimeout(r, attempt * 1000));
-        continue;
-      }
-      if (res.ok) return res;
-      const text = await res.text();
-      let json: any;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        /* not JSON */
-      }
-      // Storage often answers 400 and puts the real status in the body.
-      const status = Number(json?.statusCode) || res.status;
-      if (status === 401 && cached) {
-        this.discardCached(cached);
-        continue;
-      }
-      if (status >= 500 && attempt < 3) {
-        await new Promise((r) => setTimeout(r, attempt * 1000));
-        continue;
-      }
-      throw new SupabaseError(`Supabase Storage: ${json?.message || json?.error || text.slice(0, 200) || res.statusText}`, status);
-    }
-  }
-
-  async download(bucket: string, name: string): Promise<Buffer> {
-    return Buffer.from(await (await this.storage('GET', `${bucket}/${name}`)).arrayBuffer());
-  }
-
-  /**
-   * A file through a one-minute link sf-api signed for it (a team member's
-   * file, storage_links). Only links into this project are fetched.
-   */
-  async downloadLink(link: string): Promise<Buffer> {
-    const base = `${this.cfg.url.replace(/\/$/, '')}/storage/v1/object/`;
-    if (!link.startsWith(`${base}sign/`)) throw new SupabaseError('That link is not to this Supabase project.', 400);
-    return Buffer.from(await (await this.storage('GET', link.slice(base.length))).arrayBuffer());
-  }
-
-  /**
-   * Whether anyone could download a bucket's files without signing in, asked as
-   * a stranger would, with no key. For a private bucket Storage says there is no
-   * such bucket; for a public one, that there is no such file.
-   */
-  async isPublic(bucket: string): Promise<boolean> {
-    const res = await this.fetchImpl(`${this.cfg.url.replace(/\/$/, '')}/storage/v1/object/public/${bucket}/sf-doctor`, { method: 'GET' });
-    if (res.ok) return true;
-    const body = await res.json().catch(() => undefined);
-    if (res.status === 400 || res.status === 404) {
-      if (/^object not found$/i.test(body?.message)) return true;
-      if (/^bucket not found$/i.test(body?.message)) return false;
-    }
-    throw new SupabaseError(`Could not verify whether ${bucket} is private (HTTP ${res.status}).`, res.status);
-  }
-
-  async deleteFiles(bucket: string, names: string[]) {
-    for (let i = 0; i < names.length; i += 500) await this.storage('DELETE', bucket, { prefixes: names.slice(i, i + 500) });
   }
 }
 

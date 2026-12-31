@@ -68,16 +68,15 @@ test('fetchLoads counts recent sessions where they run and measures this machine
     { machine_id: 'me', host_machine: 'mini' },
     { machine_id: 'me', host_machine: null },
   ];
-  const queries: string[] = [];
-  const sb = {
-    async userId() { return 'mine'; },
-    async selectAll(table: string, q: string) {
-      queries.push(`${table}?${q}`);
-      return (table === 'sf_machines' ? machines : sessions) as any[];
+  const asks: { op: string; q: any }[] = [];
+  const api = {
+    async all(op: string, q: object) {
+      asks.push({ op, q });
+      return (op === 'machines' ? [...machines, { ...row('web', 1, 1, 1), platform: 'web' }] : sessions) as any[];
     },
   };
-  const loads = await fetchLoads(sb, keys, 'me', now);
-  assert.ok(queries.every((q) => q.includes('owner_id=eq.mine')));
+  const loads = await fetchLoads(api, keys, 'me', now);
+  assert.deepEqual(asks.map((a) => [a.op, a.q.whose]), [['machines', 'mine'], ['ls', 'mine']]);
   assert.deepEqual(loads.map((m) => m.name), ['me', 'mini', 'cccccccc']);
   const mini = loads.find((m) => m.name === 'mini')!;
   const me = loads.find((m) => m.name === 'me')!;
@@ -86,8 +85,7 @@ test('fetchLoads counts recent sessions where they run and measures this machine
   assert.ok(me.thisMachine);
   // Measured now, not the 99 the row says.
   assert.notEqual(me.load1, 99);
-  assert.ok(queries.some((q) => q.startsWith('sf_sessions?') && q.includes('updated_at=gte.')));
-
+  assert.equal(asks[1].q.updated_since, new Date(now - 15 * 60_000).toISOString());
 });
 
 test('sf new --on a busy machine starts nothing and names the ones with room; -y starts it anyway', async () => {

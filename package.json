@@ -33,6 +33,7 @@
     "dist/setup/supabase/functions/sf-api/index.js",
     "dist/setup/supabase/functions/sf-api/tools.js",
     "dist/setup/supabase/functions/sf-api/v1.js",
+    "cli/src/sync/known.json",
     "cli/native/bin",
     "cli/native/THIRD_PARTY_LICENSES.txt",
     "cli/native/get.mjs",

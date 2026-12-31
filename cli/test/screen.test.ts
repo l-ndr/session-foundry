@@ -82,7 +82,7 @@ function hub() {
 const until = async (what: string, ok: () => boolean, ms = 10_000) => {
   for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
 };
-const sbFake = { accessToken: async () => 'token' } as any;
+const sbFake = { api: { accessToken: async () => 'token' } } as any;
 const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon' };
 
 async function pair(h: ReturnType<typeof hub>) {
@@ -313,7 +313,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     { id: B, name: 'mini', name_tag: nameTag(keys, B, 'mini'), platform: 'test', last_seen: new Date().toISOString(), device_key: dkB.publicKey, device_key_tag: keyTag(keys, B, dkB.publicKey), revoked_at: null },
     { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() },
   );
-  const client = await new RemoteClient({ sb: sb(), keys, cfg: { ...cfg, machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { ...cfg, machineId: A } }).init();
   const h = hub();
   const bgId = '7a1b2c3d-0000-4000-8000-00000000abcd';
   const known = [

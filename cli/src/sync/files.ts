@@ -1,41 +1,22 @@
 /**
  * `sf files`: the documents sessions wrote (specs, reports, notes), as the
- * native upload left them (cli/native/src/files.rs): one sf_files row each, the
- * text redacted and compressed in Storage at <user>/<session>/files/<name>.
+ * native upload left them (cli/native/src/files.rs), the text redacted and compressed.
  * Only reads; every upload is the native program's.
  */
 import { readBlob } from './crypto.js';
-import { BUCKET } from './engine.js';
-import type { Supabase } from './supabase.js';
+import type { SessionFile } from '../../../api/types.js';
+import type { Api } from './api.js';
 
-export interface SessionFile {
-  /** sf_sessions.id */
-  session_id: string;
-  /** Whose it is: set for every row; a team member's file is read through sf-api. */
-  owner_id?: string;
-  machine_id: string;
-  /** Relative to the session's folder, from ~, or absolute. */
-  path: string;
-  /** The Storage object under <user>/<session>/files/. */
-  name: string;
-  size_bytes: number;
-  updated_at: string;
-}
-
-const COLUMNS = 'select=session_id,owner_id,machine_id,path,name,size_bytes,updated_at';
+export type { SessionFile };
 
 /** A document goes up only if it is 1 MB or less (MAX_FILE in cli/native/src/files.rs); this is room for any of them. */
 const MAX_DOCUMENT = 20_000_000;
 
 /** One session's files, newest first. */
-export async function sessionFiles(sb: Supabase, sessionId: string): Promise<SessionFile[]> {
-  return sb.selectAll<SessionFile>('sf_files', `${COLUMNS}&session_id=eq.${encodeURIComponent(sessionId)}&order=updated_at.desc,id.asc`);
-}
+export const sessionFiles = (api: Api, session_id: string): Promise<SessionFile[]> => api.all('files', { session_id });
 
 /** The latest files of every session, newest first. */
-export async function recentFiles(sb: Supabase, n: number): Promise<SessionFile[]> {
-  return sb.selectAll<SessionFile>('sf_files', `${COLUMNS}&order=updated_at.desc,id.asc`, { limit: n });
-}
+export const recentFiles = (api: Api, n: number): Promise<SessionFile[]> => api.all('files', {}, n);
 
 /** The file by its path: exact, else the one path that ends with it (a name, or part of a path). */
 export function findFile(files: SessionFile[], wanted: string): SessionFile {
@@ -49,12 +30,8 @@ export function findFile(files: SessionFile[], wanted: string): SessionFile {
 }
 
 /** A file's text, as uploaded (redacted). */
-export async function fileText(sb: Supabase, f: SessionFile): Promise<string> {
-  const me = await sb.userId();
-  // A team member's file: sf-api checks the grant (sf:ReadFiles), logs it, and signs a link.
-  const data =
-    f.owner_id && f.owner_id !== me
-      ? await sb.downloadLink((await sb.invoke<{ links: string[] }>('sf-api/storage_links', { id: f.session_id, file: f.name })).links[0])
-      : await sb.download(BUCKET, `${me}/${f.session_id}/files/${f.name}`);
-  return readBlob(data, MAX_DOCUMENT);
+export async function fileText(api: Api, f: SessionFile): Promise<string> {
+  let text = '';
+  await api.files(f.session_id, 'documents', [f.name], (data) => void (text = readBlob(data, MAX_DOCUMENT)));
+  return text;
 }

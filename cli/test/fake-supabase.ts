@@ -1,3 +1,4 @@
+import { NEEDS_SETUP } from '../src/sync/supabase.js';
 import { fakeApi } from './fake-api.js';
 
 /**
@@ -44,7 +45,7 @@ export function fakeSupabase(maxRows = 1000) {
   const saved = (b: any) => (b.session === 'gone' ? { error: 'No saved chat gone.' } : { id: b.session ?? 'web1', title: b.title, added: b.events.length });
   let seq = 0;
   const requests: { method: string; url: string; body?: any }[] = [];
-  const api = fakeApi(tables, files);
+  const api = fakeApi(tables, files, { team, storage }, maxRows);
   const cmp = (a: any, b: string) => (typeof a === 'number' ? a - Number(b) : String(a ?? '').localeCompare(b));
   const filter = (rows: any[], params: URLSearchParams) => {
     let out = rows;
@@ -157,6 +158,7 @@ export function fakeSupabase(maxRows = 1000) {
       return ok(undefined);
     }
     if (url.pathname === '/rest/v1/rpc/sf_save') return ok(saved(body));
+    if (url.pathname === '/rest/v1/rpc/sf_setup_version') return ok(NEEDS_SETUP);
     if (url.pathname === '/rest/v1/rpc/sf_count_call') return ok(++calls.count);
     if (url.pathname === '/rest/v1/rpc/sf_actions') return ok(actions);
     // A message the caller may not read is not in the table here, as row-level security would have it.

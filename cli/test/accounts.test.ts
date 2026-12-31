@@ -96,17 +96,17 @@ test('reports: each machine puts its accounts up encrypted, and they are read ba
   assert.ok(reportIsDue());
   writeFileSync(path.join(home, '.claude', 'fake-signed-in'), 'dev@example.test');
   states = await checkAll(binaries);
-  await sendReport(sb, keys, B, states);
+  await sendReport(sb.api, keys, B, states);
   const row = fake.tables.sf_machines[0];
   assert.ok(row.accounts_at && !row.accounts.includes('dev@example.test'), 'stored encrypted');
   assert.ok(!reportIsDue(), 'not due right after');
-  const [m] = await readReports(sb, keys);
+  const [m] = await readReports(sb.api, keys);
   assert.equal(m.machine, 'mini');
   const c = m.accounts.find((a) => a.agent === 'claude')!;
   assert.equal(c.state, 'signed-in');
   assert.equal(c.email, 'dev@example.test');
   // Another content key can't read it.
-  const [other] = await readReports(sb, deriveKeys(newContentKey()));
+  const [other] = await readReports(sb.api, deriveKeys(newContentKey()));
   assert.equal(other.accounts.length, 0);
   assert.ok(other.problem);
 });
@@ -116,7 +116,7 @@ test('sign-in from another machine: Claude by link and code, Codex by device cod
   setSecret('refresh-token', 'rt');
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: sb().api, sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
   const client = await new RemoteClient(conn).init();
   const mini = client.machine('mini');
   let reported = 0;
@@ -207,7 +207,7 @@ test('sf upgrade --on: taken with remote control off, how it went comes back, ot
   setSecret('refresh-token', 'rt');
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: sb().api, sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
   const client = await new RemoteClient(conn).init();
   const mini = client.machine('mini');
   const { sealEvent } = await import('../src/remote/protocol.js');
@@ -337,7 +337,7 @@ test('accounts are renamed and taken off from another machine, with remote contr
   setSecret('refresh-token', 'rt');
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: sb().api, sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
   const client = await new RemoteClient(conn).init();
   let reported = 0;
   const svc = new RemoteService(sb(), keys, dkB, B, { binaries, report: async () => void reported++ });

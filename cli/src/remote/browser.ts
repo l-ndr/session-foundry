@@ -112,7 +112,7 @@ export async function letInBy(sb: Supabase, trusted: Map<string, TrustedMachine>
 
 /** sf trust browser (`app`: sf trust app): a one-time code for the web app (or for the page that connects an app), good for 10 minutes. */
 export async function createBrowserPairing(conn: Pick<Connection, 'sb' | 'keys' | 'cfg'>, app = false): Promise<{ code: string; expiresAt: string }> {
-  const dk = await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
+  const dk = await ensureDeviceKey(conn.sb.api, conn.keys, conn.cfg);
   const browser = randomUUID();
   const code = newPairingCode();
   const { id, auth, wrap } = browserPairingSecrets(code, app);

@@ -46,7 +46,7 @@ const impl = (async (url: any, init: any) => {
 globalThis.fetch = impl;
 setSecret('refresh-token', 'rt');
 const sb = new Supabase(cfg, impl);
-await ensureDeviceKey(sb, keys, cfg);
+await ensureDeviceKey(sb.api, keys, cfg);
 savePolicy({ enabled: true });
 
 const env = { url: cfg.url, anonKey: 'anon', serviceKey: 'service', waitMs: 4000 };

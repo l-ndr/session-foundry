@@ -6,7 +6,7 @@ import type { Connection } from '../sync/connect.js';
 import type { RemoteClient } from './client.js';
 import { isHidden, pendingAfter, requestId, type LiveEvent, type Waiting } from './protocol.js';
 import { Nudges, type WebSocketCtor } from './realtime.js';
-import { untilAnswered } from '../sync/supabase.js';
+import { untilAnswered } from '../sync/api.js';
 import { LOG_SAYS_WHY, oneLine, relativeTime } from '../util.js';
 
 /**

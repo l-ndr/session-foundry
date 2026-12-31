@@ -141,7 +141,7 @@ export function readBlob(stored: Buffer, max = MAX_UNPACKED): string {
     return brotliDecompressSync(stored.subarray(3), { maxOutputLength: max }).toString('utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ERR_BUFFER_TOO_LARGE') throw err;
-    throw new Error(`A file in Supabase unpacks to more than ${Math.round(max / 1e6)} MB, which is more than sf writes, so it was not read.`);
+    throw new Error(`A file in the cloud unpacks to more than ${Math.round(max / 1e6)} MB, which is more than sf writes, so it was not read.`);
   }
 }
 

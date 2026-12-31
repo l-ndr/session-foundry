@@ -72,7 +72,7 @@ function check(): Promise<void> {
 }
 
 async function hosting(conn: Connection, unlock: () => void): Promise<boolean> {
-  const dk = await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
+  const dk = await ensureDeviceKey(conn.sb.api, conn.keys, conn.cfg);
   const requireShell = () => {
     if (!loadShellEnv()) throw new Error("could not read this machine's shell environment; try again in a minute");
   };
@@ -155,7 +155,7 @@ async function reportAccounts(conn: Connection, force = false) {
   // The agents may be on your PATH only.
   if (!loadShellEnv()) return;
   try {
-    await sendReport(conn.sb, conn.keys, conn.cfg.machineId, await checkAll());
+    await sendReport(conn.sb.api, conn.keys, conn.cfg.machineId, await checkAll());
   } catch (err) {
     // Say once an hour, don't fail the run.
     markReported();

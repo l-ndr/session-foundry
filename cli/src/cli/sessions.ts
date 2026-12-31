@@ -1,6 +1,6 @@
 /**
  * Finding, reading, forking and removing sessions (sf ls, search, show,
- * status, files, fork, rm), on this machine or, through Supabase alone,
+ * status, files, fork, rm), on this machine or, through the cloud alone,
  * any other.
  */
 import { readFileSync } from 'node:fs';
@@ -13,11 +13,12 @@ import { dim, sessionRows, table } from '../render.js';
 import { trashSession, TRASH_DAYS } from '../trash.js';
 import { cloudId, isCloudId, makeStateDir, oneLine as oneLineCut, relativeTime, sfStateDir, shellQuote, stripControl as safe, writePrivate } from '../util.js';
 import { connect, type Connection } from '../sync/connect.js';
-import { signInEnded } from '../sync/supabase.js';
+import type { LsIn } from '../../../api/types.js';
+import { signInEnded } from '../sync/api.js';
 import { markDeleted, pull, remoteLatest, remoteSessions, savedConversation, transcriptParts } from '../sync/engine.js';
 import type { SessionFile } from '../sync/files.js';
 import { isOnline } from '../sync/check.js';
-import { atWorkHere, movedAt, parseProgress, planCount, waitsElsewhere, waitsHere, type Progress, type TurnRow } from '../sync/progress.js';
+import { atWorkHere, movedAt, parseProgress, planCount, waitsElsewhere, waitsHere, type Progress } from '../sync/progress.js';
 import { machineNames, safeMachineName } from '../remote/device.js';
 import { requestId } from '../remote/protocol.js';
 import { loadLocalStates } from '../remote/states.js';
@@ -27,7 +28,7 @@ import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, confirm, 
 import { remoteFor } from './remote.js';
 
 /**
- * sf files: what sessions wrote, read from Supabase (the native upload puts
+ * sf files: what sessions wrote, read from the cloud (the native upload puts
  * it there), so it works the same for this machine's sessions and others'.
  */
 export async function sessionFilesCommand(rest: string[], v: Flags) {
@@ -40,7 +41,7 @@ export async function sessionFilesCommand(rest: string[], v: Flags) {
   const size = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)} KB` : `${n} B`);
   if (!rest[0]) {
     const n = countOf(v.n, 30);
-    const rows = await recentFiles(conn.sb, n);
+    const rows = await recentFiles(conn.api, n);
     const entryOf = await sessionsOf(conn, rows.map((f) => f.session_id));
     if (v.json) return printJson(rows.map((f) => show(f, entryOf(f.session_id))));
     if (!rows.length) return void process.stdout.write('No files yet: sessions upload the documents they write (Markdown, text, HTML, CSV) with each sync.\n');
@@ -52,7 +53,7 @@ export async function sessionFilesCommand(rest: string[], v: Flags) {
     return;
   }
   const e = await sessionById(rest[0]);
-  const rows = await sessionFiles(conn.sb, inCloud(conn, e));
+  const rows = await sessionFiles(conn.api, inCloud(conn, e));
   if (rest[1]) {
     let f;
     try {
@@ -60,7 +61,7 @@ export async function sessionFilesCommand(rest: string[], v: Flags) {
     } catch (err) {
       die((err as Error).message);
     }
-    const text = await fileText(conn.sb, f);
+    const text = await fileText(conn.api, f);
     if (v.json) return printJson({ ...show(f, e), text });
     const out = onScreen(text);
     process.stdout.write(out.endsWith('\n') ? out : out + '\n');
@@ -95,8 +96,8 @@ export async function knownNames(v: Flags, entries: Entry[]) {
   const on = v.on?.toLowerCase();
   const conn = on ? requireConnection() : undefined;
   if (!conn || entries.some((e) => (e.machine ?? conn.cfg.machineName ?? '').toLowerCase() === on)) return;
-  // Without Supabase there is no telling, and the list has said why it is short.
-  const machines = await machineNames(conn.sb, conn.keys).catch(() => undefined);
+  // Without the cloud there is no telling, and the list has said why it is short.
+  const machines = await machineNames(conn.api, conn.keys).catch(() => undefined);
   const names = [...new Set(machines?.values())].sort();
   if (machines && !names.some((n) => n.toLowerCase() === on)) die(`No machine called "${safe(v.on!)}". There are: ${names.join(', ') || 'none'}.`);
 }
@@ -127,7 +128,7 @@ export async function search(text: string, v: Flags) {
     machines = [...new Set(entries.filter(keep).map((e) => e.machineId ?? conn.cfg.machineId))];
   }
   const { cloudSearch } = await import('../sync/search.js');
-  const r = await cloudSearch(conn.sb, text, limit, { agent: v.agent, account: v.account, machines });
+  const r = await cloudSearch(conn.api, text, limit, { agent: v.agent, account: v.account, machines });
   const entryOf = await sessionsOf(conn, r.hits.map((h) => h.session));
   const results = r.hits
     .map((h) => ({ entry: entryOf(h.session), hit: h }))
@@ -141,7 +142,7 @@ export async function search(text: string, v: Flags) {
     }));
     return printJson({ query: text, mode: r.mode, vectorNote: r.vectorNote, results: out });
   }
-  if (r.vectorNote) process.stderr.write(dim(`(keywords only: ${r.vectorNote})\n`));
+  if (r.vectorNote) process.stderr.write(dim(`(${r.vectorNote})\n`));
   if (!results.length) return void process.stdout.write('No sessions found.\n');
   const rows = sessionRows(results.map((x) => x.entry), { showRepo: true }).split('\n');
   const width = process.stdout.columns ?? 120;
@@ -210,26 +211,26 @@ function withStates(entries: Entry[], conn?: Connection): Entry[] {
 
 /**
  * Marks the sessions whose last turn ended in a question, for sf ls. Only there: such a session does nothing,
- * so sf rm and the like go by the states without it. Asks Supabase only when another machine's are shown.
+ * so sf rm and the like go by the states without it. Asks the provider only when another machine's are shown.
  */
 export async function withQuestions(entries: Entry[]): Promise<Entry[]> {
   const conn = connect();
   if (!conn) return entries;
   const here = waitsHere();
-  const there = entries.some((e) => e.remoteId) ? await waitsElsewhere(conn.sb, conn.cfg.machineId).catch(() => new Set<string>()) : new Set<string>();
+  const there = entries.some((e) => e.remoteId) ? await waitsElsewhere(conn.api, conn.cfg.machineId).catch(() => new Set<string>()) : new Set<string>();
   return entries.map((e) => (e.remoteId ? there.has(e.remoteId) : here.has(e.path)) ? { ...e, state: 'waiting' } : e);
 }
 
-/** A session's id in Supabase, which the API and MCP tools give, whichever machine it is on. */
+/** A session's id in the cloud, which the API and MCP tools give, whichever machine it is on. */
 export const inCloud = (conn: Connection, e: SessionInfo) => e.remoteId ?? cloudId(conn.cfg.machineId, e.agent, e.account, e.nativeId);
 
-/** The session an id means: short, the agent's own, or its id in Supabase; none: the latest in this repo. */
+/** The session an id means: short, the agent's own, or its id in the cloud; none: the latest in this repo. */
 export function findSession(entries: Entry[], id?: string): Entry {
   const conn = id && isCloudId(id) ? connect() : undefined;
   return (conn && entries.find((e) => inCloud(conn, e) === id)) ?? resolveSession(entries, id);
 }
 
-/** The short ids the last list of every session gave, by id in Supabase, so that one of them costs one row and not that list again. */
+/** The short ids the last list of every session gave, by id in the cloud, so that one of them costs one row and not that list again. */
 const shownFile = () => path.join(sfStateDir(), 'shown-ids.json');
 
 function shownIds(): Map<string, string> {
@@ -240,7 +241,7 @@ function shownIds(): Map<string, string> {
   }
 }
 
-/** The id in Supabase of the session the last list showed under this short id. */
+/** The id in the cloud of the session the last list showed under this short id. */
 export const shownCloudId = (short: string): string | undefined => [...shownIds()].find(([, s]) => s === short)?.[0];
 
 function keepShown(conn: Connection, entries: Entry[]) {
@@ -260,16 +261,15 @@ function keepShown(conn: Connection, entries: Entry[]) {
 
 /**
  * Local sessions, plus sessions from other machines when this machine is signed in. That is about half a
- * kilobyte for every session there is, so what needs only some of them says which: `only`, a PostgREST
- * filter. Those keep the short id they were last shown under, or have their id in Supabase: how long a
+ * kilobyte for every session there is, so what needs only some of them says which: `only`. Those keep the short id they were last shown under, or have their id in the cloud: how long a
  * short one must be depends on all the others.
  */
-export async function everySession(withRemote: boolean, only?: string): Promise<Entry[]> {
+export async function everySession(withRemote: boolean, only?: Pick<LsIn, 'ids' | 'native_id'>): Promise<Entry[]> {
   const conn = connect();
   const local = withStates(listSessions(), conn);
   if (!withRemote || !conn) return local;
   try {
-    const remote = await remoteSessions(conn.sb, conn.cfg.machineId, conn.keys, only);
+    const remote = await remoteSessions(conn.api, conn.cfg.machineId, conn.keys, only);
     if (only) {
       const shown = shownIds();
       return [
@@ -297,7 +297,7 @@ export async function sessionById(id: string): Promise<Entry> {
     const cloud = isCloudId(q) ? q : shownCloudId(q);
     const native = !cloud && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(q);
     if (cloud || native) {
-      const entries = await everySession(true, cloud ? `id=eq.${cloud}` : `native_id=eq.${q}`);
+      const entries = await everySession(true, cloud ? { ids: [cloud] } : { native_id: q });
       const found = entries.filter((e) => (cloud ? inCloud(conn, e) === cloud : e.nativeId.toLowerCase() === q));
       const here = found.filter((e) => !e.remoteId);
       // The same native id here and elsewhere: this machine's, as resolveSession has it.
@@ -308,10 +308,10 @@ export async function sessionById(id: string): Promise<Entry> {
   return findSession(await everySession(true), id);
 }
 
-/** Looks up these sessions, by their ids in Supabase. */
+/** Looks up these sessions, by their ids in the cloud. */
 export async function sessionsOf(conn: Connection, ids: string[]): Promise<(id: string) => Entry | undefined> {
   const want = [...new Set(ids)].filter(isCloudId);
-  const found = want.length ? await everySession(true, `id=in.(${want.join(',')})`) : [];
+  const found = want.length ? await everySession(true, { ids: want }) : [];
   const byCloud = new Map(found.map((e) => [inCloud(conn, e), e]));
   return (id) => byCloud.get(id);
 }
@@ -334,20 +334,20 @@ export async function goingOn(): Promise<(entries: Entry[]) => string> {
 }
 
 /**
- * A session from another machine, from what Supabase has of it: its whole
+ * A session from another machine, from what the cloud has of it: its whole
  * transcript when that is kept there, otherwise the saved conversation, which
  * is newer than any old copy of the transcript. Its machine is never asked.
  */
 export async function materialize(e: Entry): Promise<{ entry: Entry; saved?: SfSession }> {
   if (!e.remoteId) return { entry: e };
   const conn = requireConnection();
-  const whole = await transcriptParts(conn.sb, e);
+  const whole = await transcriptParts(conn.api, e);
   const what = whole ? 'whole transcript' : 'saved conversation (long output shortened)';
   const running = e.state === 'running' ? `; it is still running on ${e.machine ?? 'its machine'}, so the last few minutes may be missing` : '';
-  process.stderr.write(dim(`Reading the ${what} of ${e.id} from Supabase, as of ${relativeTime(e.updatedAt)}${running}.\n`));
-  if (whole) return { entry: { ...e, path: await pull(conn.sb, e, whole) } };
-  const saved = await savedConversation(conn.sb, e);
-  if (!saved.events.length) die(`Nothing of ${e.id} is saved in Supabase yet. Run sf sync, on ${e.machine ?? 'its machine'}.`);
+  process.stderr.write(dim(`Reading the ${what} of ${e.id} from the cloud, as of ${relativeTime(e.updatedAt)}${running}.\n`));
+  if (whole) return { entry: { ...e, path: await pull(conn.api, e, whole) } };
+  const saved = await savedConversation(conn.api, e);
+  if (!saved.events.length) die(`Nothing of ${e.id} is saved in the cloud yet. Run sf sync, on ${e.machine ?? 'its machine'}.`);
   return { entry: { ...e, path: `on ${e.machine ?? 'its machine'}` }, saved };
 }
 
@@ -401,7 +401,7 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   };
   /** What its machine reported of the turn it is in; the plan stays after the turn, as far as it got. */
   const turn = async (conn: Connection, id: string) => {
-    const [row] = await conn.sb.select<TurnRow>('sf_sessions', `select=state,state_at,progress,progress_at&id=eq.${id}`);
+    const [row] = (await conn.api.call('ls', { ids: [id], fields: ['state', 'state_at', 'progress', 'progress_at'] })).sessions;
     const moved = row && movedAt(row);
     const { moved: quietSince, needs, ...p } = parseProgress(row?.progress);
     if (needs) out.state = 'waiting';
@@ -421,16 +421,16 @@ export async function sessionStatus(e: Entry): Promise<Status> {
     // The daemon's last word, unless the session went on by itself since (what it left running ended).
     if (st && !(st.state === 'idle' && atWorkHere().has(e.path))) out.state = st.state;
     if (!isAgent(e.agent)) return out;
-    // Known here without Supabase, but for the plan; offline, it is left out.
+    // Known here without the cloud, but for the plan; offline, it is left out.
     if (conn) await turn(conn, session).catch(() => undefined);
     if (conn && out.state === 'waiting') await waits(conn, session);
-    // Messages go through Supabase, on this machine too.
+    // Messages go through the cloud, on this machine too.
     if (conn) out.expect = expectReply({ machineName: 'this machine', online: true, state: st?.state, stateAt: st?.at, updatedAt: e.updatedAt });
     return out;
   }
   if (!conn) die(NOT_SIGNED_IN);
   // The cloud's copy and the machine's check-in, at the same time.
-  const [latest, machines] = await Promise.all([remoteLatest(conn.sb, e), conn.sb.select<{ last_seen: string }>('sf_machines', `select=last_seen&id=eq.${e.machineId}`), turn(conn, e.remoteId)]);
+  const [latest, { machines }] = await Promise.all([remoteLatest(conn.api, e), conn.api.call('machines', { ids: [e.machineId!], whose: 'all', fields: ['last_seen'] }), turn(conn, e.remoteId)]);
   last(latest);
   const machine = machines[0];
   out.online = isOnline(machine?.last_seen);
@@ -460,12 +460,12 @@ export async function remove(e: Entry, json?: boolean) {
   if (e.owner) die((await import('../remote/client.js')).TEAM_READ_ONLY(e));
   if (e.remoteId) {
     if (!conn) die(NOT_SIGNED_IN);
-    await markDeleted(conn.sb, e.remoteId, true);
+    await markDeleted(conn.api, e.remoteId, true);
     say(`Trashed ${e.id} from ${e.machine}. Run sf restore ${e.remoteId} to unhide it. Any local file stays on its machine.\n`);
     return;
   }
   trashSession(e);
-  if (conn) await markDeleted(conn.sb, inCloud(conn, e), true).catch(() =>
+  if (conn) await markDeleted(conn.api, inCloud(conn, e), true).catch(() =>
     process.stderr.write('Moved the local file, but could not hide the cloud copy. Check whether sf restore lists it, and run sf rm again if not.\n'));
   say(`Trashed ${e.id}. It is purged after ${TRASH_DAYS} days; sf restore ${e.id} brings it back.\n`);
 }

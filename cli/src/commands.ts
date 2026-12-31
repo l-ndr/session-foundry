@@ -16,7 +16,7 @@ import { LOG_SAYS_WHY, oneLine as oneLineCut, relativeTime, stripControl as safe
 import { connect, type Connection } from './sync/connect.js';
 import { cloudTrash, machineName, markDeleted, nativePush, prune, remoteMessages, MAX_MB } from './sync/engine.js';
 import { isOnline } from './sync/check.js';
-import { signInEnded } from './sync/supabase.js';
+import { signInEnded } from './sync/api.js';
 import { progressLine, progressTime } from './sync/progress.js';
 import { describeLoad, fetchLoads, loadJson, suggestInstead, type MachineLoad } from './load.js';
 import { installService, serviceStatus, syncOn, uninstallService } from './sync/daemon.js';
@@ -48,7 +48,7 @@ async function shown(client: RemoteClient, e: Entry, asked: string | undefined, 
 /** sf restore alone: what it can bring back, here and in the cloud. */
 async function trashList(conn: Connection | undefined, json?: boolean) {
   const local = listTrash();
-  const remote = conn ? await cloudTrash(conn.sb).catch(() => {
+  const remote = conn ? await cloudTrash(conn.api).catch(() => {
     process.stderr.write('Could not list cloud trash. Run sf doctor to check your connection.\n');
     return [];
   }) : [];
@@ -156,7 +156,7 @@ async function main(argv: string[]) {
       const found = await session();
       if (found.remoteId && !v.full && !v.json) {
         const conn = requireConnection();
-        const brief = await remoteMessages(conn.sb, found);
+        const brief = await remoteMessages(conn.api, found);
         if (brief.events.length) {
           process.stdout.write(renderTranscript({ ...found, path: `on ${found.machine}` }, brief) + '\n');
           process.stdout.write(dim('Inputs and final replies only; --full prints every step.\n'));
@@ -209,7 +209,7 @@ async function main(argv: string[]) {
         // One of yours, or a team machine that takes new sessions from the team.
         const m = await client.anyMachine(v.on);
         if (!v.yes && !('owner' in m)) {
-          const loads = await fetchLoads(conn.sb, conn.keys, client.self).catch(() => undefined);
+          const loads = await fetchLoads(conn.api, conn.keys, client.self).catch(() => undefined);
           const target = loads?.find((x) => x.id === m.id);
           if (target?.busy.length) return busyStop(agent, target, suggestInstead(loads!, m.id, (x) => client.trusted.has(x.id)), v);
         }
@@ -238,14 +238,14 @@ async function main(argv: string[]) {
       const id = rest[0];
       if (id === undefined) return trashList(conn, v.json);
       if (conn && !listTrash().some((t) => t.id.startsWith(id) || t.info.nativeId.startsWith(id))) {
-        if ((await cloudTrash(conn.sb)).some((t) => t.id === id)) {
-          await markDeleted(conn.sb, id, false);
+        if ((await cloudTrash(conn.api)).some((t) => t.id === id)) {
+          await markDeleted(conn.api, id, false);
           process.stdout.write(v.json ? JSON.stringify({ id, restored: true }) + '\n' : `Restored ${id} in the cloud.\n`);
           return;
         }
       }
       const t = restoreSession(id);
-      if (conn) await markDeleted(conn.sb, inCloud(conn, t.info), false).catch(() =>
+      if (conn) await markDeleted(conn.api, inCloud(conn, t.info), false).catch(() =>
         process.stderr.write('Restored the local file, but the cloud update failed. Run sf restore, then sf restore with its cloud id.\n'));
       process.stdout.write(v.json ? JSON.stringify({ id: t.id, path: t.info.path, restored: true }, null, 2) + '\n' : `Restored ${t.id} to ${t.info.path}\n`);
       return;
@@ -320,13 +320,13 @@ async function main(argv: string[]) {
     case 'sync': {
       if (rest[0] === 'prune') {
         const conn = requireConnection();
-        const found = await prune(conn.sb, true);
+        const found = await prune(conn.api, true);
         if (v.json && (v['dry-run'] || !found.sessions)) return printJson({ ...found, removed: false });
         if (!found.sessions) return void process.stdout.write('No transcripts to remove: the cloud has none of the sessions that keep theirs on their machine.\n');
         const what = `${found.files} transcript files of ${found.sessions} sessions`;
         if (v['dry-run']) return void process.stdout.write(`Would remove ${what} from Supabase Storage. What their consoles showed stays, and so do the transcripts on their machines.\n`);
         if (!v.yes && !(await confirm(`Remove ${what} from Supabase Storage? What their consoles showed stays, and each machine keeps its transcripts.`))) die('cancelled (use -y to skip the question)');
-        const done = await prune(conn.sb);
+        const done = await prune(conn.api);
         if (v.json) return printJson({ ...done, removed: true });
         return void process.stdout.write(`Removed ${done.files} transcript files of ${done.sessions} sessions.\n`);
       }
@@ -337,7 +337,7 @@ async function main(argv: string[]) {
       if (rest[0]) die('usage: sf sync [on | off | set | allow <id>... | prune]');
       const conn = requireConnection();
       // A sign-in that has ended is said here, once: the uploader would say it of every session, in Supabase's words.
-      if (!v['dry-run']) await conn.sb.accessToken().catch((err) => signInEnded(err) && die((err as Error).message));
+      if (!v['dry-run']) await conn.api.accessToken().catch((err) => signInEnded(err) && die((err as Error).message));
       // The upload is the native program's (the same one that runs in the background), with the settings of sf sync set.
       const r = await nativePush({
         dryRun: v['dry-run'],
@@ -414,7 +414,7 @@ async function main(argv: string[]) {
         return void process.stdout.write(`This machine is now "${rest[1]}".\n`);
       }
       if (rest[0]) die('usage: sf machines [rename <name>]   (to add or remove one: sf trust)');
-      const machines = await fetchLoads(conn.sb, conn.keys, conn.cfg.machineId);
+      const machines = await fetchLoads(conn.api, conn.keys, conn.cfg.machineId);
       if (v.json) return printJson(machines.map((m) => {
         const { name, platform, lastSeen, thisMachine, revoked } = m;
         const { machine: _, online, ...load } = loadJson(m);
@@ -430,7 +430,7 @@ async function main(argv: string[]) {
       const remote = await import('./remote/switch.js');
       if (sub === 'on') {
         const conn = requireConnection();
-        await (await import('./remote/device.js')).ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
+        await (await import('./remote/device.js')).ensureDeviceKey(conn.api, conn.keys, conn.cfg);
         const { said, left } = remote.remoteOn();
         process.stdout.write(`${said}\n${left ? `${left}\n` : ''}`);
         if (!serviceStatus().running) process.stdout.write('Background sync runs what they send, and it is off: sf sync on\n');

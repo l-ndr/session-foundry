@@ -39,8 +39,8 @@ type Machine = { id: string; platform: string; last_seen: string; revoked_at: st
 export async function access(conn: Connection): Promise<{ list: Access[]; revoked: { id: string; name: string }[] }> {
   const mine = `owner_id=eq.${await conn.sb.userId()}`;
   const [names, trusted, machines, browsers, tokens, [ring]] = await Promise.all([
-    machineNames(conn.sb, conn.keys),
-    trustedMachines(conn.sb, conn.keys),
+    machineNames(conn.api, conn.keys),
+    trustedMachines(conn.api, conn.keys),
     conn.sb.selectAll<Machine>('sf_machines', `select=id,platform,last_seen,revoked_at&${mine}&order=last_seen.desc,id.asc`),
     conn.sb.selectAll<{ id: string; name: string; machine_id: string; sig: string; created_at: string }>('sf_browsers', `select=id,name,machine_id,sig,created_at&${mine}&removed_at=is.null&order=created_at.desc,id.asc`),
     // The database shows a person their own tokens alone.

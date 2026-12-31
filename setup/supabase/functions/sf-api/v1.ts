@@ -30,6 +30,8 @@ const FOR_TOKENS: Record<string, (given: Json) => Json> = {
   machines: (given) => ({ ...given, whose: 'mine', fields: only(given.fields, ['name', 'platform', 'last_seen', 'cpus', 'load1', 'mem_free_pct']) }),
   ls: (given) => {
     if (given.deleted) throw new No('denied', 'A token does not see the trash.');
+    // It would tell of a session it may not read that its agent asked something.
+    if (given.needs) throw new No('denied', 'A token does not see what a session waits for.');
     return { ...given, fields: only(given.fields, TOKEN_SESSION) };
   },
   store_read: (given) => {
@@ -250,14 +252,17 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   }
   if (lasting) given = FOR_TOKENS[op](given);
   let body = lasting ? JSON.stringify(given) : text;
+  let note: string | undefined;
   if (op === 'store_search') {
     // Words in quotes are looked for as they are, and a search without a vector still finds words.
-    const vector = typeof given.text === 'string' && !given.text.includes('"') ? await env.embed?.(given.text).catch(() => undefined) : undefined;
+    const meant = env.embed && typeof given.text === 'string' && !given.text.includes('"');
+    const vector = meant ? await env.embed!(given.text).catch((err) => void (note = `not searched by meaning (${(err as Error).message})`)) : undefined;
     body = JSON.stringify({ ...given, vector: vector && `[${vector.join(',')}]` });
   }
   const said = await database(env, op, body, authz, req.headers.get('traceparent'));
   // Marked first, then signed out: if ending the others fails, the same call again does both.
   if (op === 'machines_rm' && said.ok) await end(true);
+  if (note && said.ok) return Response.json({ ...(await said.json()), note });
   if (lasting && op === 'ls' && said.ok) return Response.json(await unsaid(env, await said.json(), authz));
   if (op.startsWith('files_') && said.ok) return Response.json(await files(env, op, given, await said.json(), authz));
   const headers = new Headers({ 'content-type': 'application/json' });

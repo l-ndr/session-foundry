@@ -17,11 +17,13 @@ const { browserPairingSecrets, deriveKeys, newPairingCode, normalizePairingCode,
 const { PACKAGE_ROOT } = await import('../src/util.js');
 const { createPairing, logout, moved, webLink, pairIn, registerMachine, signedInAs, projectAt, startSync } = await import('../src/sync/signin.js');
 const { connect } = await import('../src/sync/connect.js');
+const { Api } = await import('../src/sync/api.js');
 const { saveProject, Supabase } = await import('../src/sync/supabase.js');
 const { getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { remoteOn } = await import('../src/remote/switch.js');
 const { loadPolicy } = await import('../src/remote/policy.js');
 const { keyTag } = await import('../src/remote/device.js');
+const { fakeSupabase } = await import('./fake-supabase.js');
 
 test('pairing codes are easy to type and forgiving to read', () => {
   const code = newPairingCode();
@@ -61,6 +63,8 @@ test('only the right code opens the key, and Supabase sees nothing of the code',
  */
 function fakePairing(machines: any[]) {
   const rows = new Map<string, any>();
+  const cloud = fakeSupabase();
+  cloud.tables.sf_machines.push(...machines);
   const fetchImpl = (async (input: any, init: any) => {
     const url = new URL(String(input));
     const body = init?.body ? JSON.parse(init.body) : undefined;
@@ -85,7 +89,7 @@ function fakePairing(machines: any[]) {
       assert.deepEqual(body, { token_hash: 'th-1', type: 'magiclink' });
       return json({ access_token: 'at-new', refresh_token: 'rt-new', expires_in: 3600, user: { id: 'user-1' } });
     }
-    if (url.pathname === '/rest/v1/sf_machines') return json(machines);
+    if (url.pathname.startsWith('/functions/v1/sf-api/')) return cloud.impl(input, init);
     return json({ message: `unexpected ${url.pathname}` }, 500);
   }) as typeof fetch;
   return { fetchImpl, rows };
@@ -115,7 +119,7 @@ test('a code from one machine signs another in, with the content key, once', asy
   assert.equal(r.email, 'dev@example.com');
   assert.deepEqual(r.key, key);
   assert.equal(getSecret('refresh-token'), '', 'still waiting for registration');
-  sb.saveSession();
+  sb.api.saveSession();
   assert.equal(getSecret('refresh-token'), 'rt-new', 'it has a session of its own');
 
   await assert.rejects(pairIn(sb, code), /wrong, used/, 'a code works once');
@@ -254,46 +258,43 @@ test('an interrupted login leaves the current project signed in, even after refr
   setSecret('refresh-token', 'previous');
   const access = `${Math.floor(Date.now() / 1000) + 3600} previous-access`;
   setSecret('access-token', access);
+  const cloud = fakeSupabase();
   const sb = new Supabase({ url: 'https://other.supabase.co', anonKey: 'anon' }, async (url, init) => {
     if (String(url).endsWith('/verify')) {
       return Response.json({ access_token: 'new', refresh_token: 'pending', expires_at: 1 });
     }
-    assert.match(String(url), /grant_type=refresh_token/);
-    assert.deepEqual(JSON.parse(String(init?.body)), { refresh_token: 'pending' });
-    return Response.json({ access_token: 'fresh', refresh_token: 'rotated' });
+    if (!String(url).endsWith('/login_renew')) return cloud.impl(url as any, init as any);
+    assert.deepEqual(JSON.parse(String(init?.body)), { renew_token: 'pending' });
+    return Response.json({ access_token: 'fresh', renew_token: 'rotated', expires: new Date(Date.now() + 3600_000).toISOString(), person: { id: 'user-1' } });
   });
   await sb.verifyCode('dev@example.test', '123456');
-  assert.equal(await sb.accessToken(), 'fresh');
+  assert.equal(await sb.api.accessToken(), 'fresh');
   assert.equal(getSecret('refresh-token'), 'previous');
   assert.equal(getSecret('access-token'), access);
-  sb.saveSession();
+  sb.api.saveSession();
   assert.equal(getSecret('refresh-token'), 'rotated');
   assert.match(getSecret('access-token')!, / fresh$/);
 });
 
-test('a late rejection from Storage reuses the refresh another request completed', async () => {
+test('a late rejection reuses the renewal another request completed', async () => {
   setSecret('refresh-token', 'rt');
   setSecret('access-token', `${Math.floor(Date.now() / 1000) + 3600} old`);
+  const cloud = fakeSupabase();
   let release!: () => void;
   const ready = new Promise<void>((resolve) => { release = resolve; });
-  let refreshed = 0;
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, async (url, init) => {
-    if (String(url).includes('/auth/v1/token')) {
-      refreshed++;
-      return Response.json({ access_token: 'fresh', refresh_token: 'rt2' });
+  let renewed = 0;
+  const api = new Api({ url: 'https://abc.supabase.co' }, (async (url: any, init: any) => {
+    if (String(url).endsWith('/login_renew')) renewed++;
+    else if (init.headers.authorization === 'Bearer old') {
+      if (String(url).endsWith('/files')) await ready;
+      return Response.json({ code: 'signed_out', message: 'Sign in again.' }, { status: 401 });
     }
-    const storage = String(url).includes('/storage/');
-    if (new Headers(init?.headers).get('authorization') === 'Bearer old') {
-      if (storage) await ready;
-      return Response.json({ statusCode: '401' }, { status: storage ? 400 : 401 });
-    }
-    if (storage) return new Response('document');
-    release();
-    return Response.json([]);
-  });
-  const [doc] = await Promise.all([sb.download('bucket', 'name'), sb.select('sf_sessions', 'select=id')]);
-  assert.equal(doc.toString(), 'document');
-  assert.equal(refreshed, 1);
+    const answer = await cloud.impl(url, init);
+    if (String(url).endsWith('/ls')) release();
+    return answer;
+  }) as typeof fetch);
+  const [files, list] = await Promise.all([api.all('files', {}), api.all('ls', {})]);
+  assert.deepEqual([files, list, renewed], [[], [], 1]);
 });
 
 test('sf login takes background sync along to another project, and leaves it alone otherwise', () => {

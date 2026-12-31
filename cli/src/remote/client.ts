@@ -4,7 +4,7 @@ import { isAgent, type AgentName } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { redactText } from '../sync/redact.js';
-import { untilAnswered } from '../sync/supabase.js';
+import { untilAnswered } from '../sync/api.js';
 import { cloudId, isCloudId, relativeTime } from '../util.js';
 import { ensureDeviceKey, loadSealKey, teamMachines, trustedMachines, type DeviceKey, type SealKey, type TeamMachine, type TrustedMachine } from './device.js';
 import {
@@ -98,8 +98,8 @@ export class RemoteClient {
   }
 
   async init() {
-    this.dk = await ensureDeviceKey(this.conn.sb, this.conn.keys, this.conn.cfg, this.opts.seal);
-    this.trusted = await trustedMachines(this.conn.sb, this.conn.keys);
+    this.dk = await ensureDeviceKey(this.conn.api, this.conn.keys, this.conn.cfg, this.opts.seal);
+    this.trusted = await trustedMachines(this.conn.api, this.conn.keys);
     return this;
   }
 
@@ -116,7 +116,7 @@ export class RemoteClient {
 
   /** Teammates' machines, from the database (fresh when `again`). */
   async teammates(again = false) {
-    if (!this.team || again) this.team = await teamMachines(this.conn.sb);
+    if (!this.team || again) this.team = await teamMachines(this.conn.api);
     return this.team;
   }
 
