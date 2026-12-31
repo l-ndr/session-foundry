@@ -168,6 +168,7 @@ export async function prepare(which: string, out: Outside = real): Promise<strin
       say(`${it.package} ${safe(it.version)}, ${safe(it.by)}${has ? ` (here now: ${safe(has.version)})` : ''}`);
       say(own ? `sf downloads it, checks that it is one of sf's own (built by ${releaseOf(it.package, it.version).split('/.github/')[0]}), and only then runs it, as you.` : 'sf will run this program as you. Go on only if you trust who wrote it.');
       if (await out.agree(has ? 'Install and run this version?' : 'Install and run it?')) {
+        say('Installing it...');
         await install(making, it, own, out);
         programOf(making, pkg);
         rmSync(dir, { recursive: true, force: true });

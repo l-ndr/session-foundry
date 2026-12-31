@@ -310,3 +310,15 @@ test('the command: its help, a flag it does not have, and what to do by hand', (
   }
   assert.match(run('--by-hand', dir).stderr, /needs --project/);
 });
+
+test('the setup says what it waits for, and in plain words when Supabase does not answer', async () => {
+  const said: string[] = [];
+  const silent = (async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } });
+  }) as typeof fetch;
+  await assert.rejects(provision('abcref', TOKEN, 'select 1', (s) => said.push(s), silent), (err: Error) => {
+    assert.match(err.message, /^Supabase did not answer \(UND_ERR_HEADERS_TIMEOUT\)\. .*sf setup --provider supabase.* again/);
+    return !err.message.includes(TOKEN);
+  });
+  assert.deepEqual(said, ['Updating the database. With many sessions in it, this can take a few minutes.']);
+});

@@ -85,7 +85,14 @@ export const wholeSql = (url: string, email?: string) => databaseSql(url, email)
 async function call(token: string, method: string, route: string, o: { json?: unknown; form?: FormData }, fetchImpl: Fetch) {
   const headers: Record<string, string> = { authorization: `Bearer ${token}` };
   if (o.json) headers['content-type'] = 'application/json';
-  const res = await fetchImpl(API + route, { method, headers, body: o.json ? JSON.stringify(o.json) : o.form });
+  let res: Response;
+  try {
+    res = await fetchImpl(API + route, { method, headers, body: o.json ? JSON.stringify(o.json) : o.form });
+  } catch (err) {
+    // Node waits five minutes for an answer and then says only "fetch failed".
+    const why = (err as { cause?: { code?: string } }).cause?.code;
+    throw new Error(`Supabase did not answer${why ? ` (${why})` : ''}. Check the network and https://status.supabase.com, then run ${AGAIN} again: each step can be repeated.`);
+  }
   if (!res.ok) {
     const text = await res.text();
     if (res.status === 401) throw new Error(`Supabase refused the access token (expired or revoked). Make a new one at ${TOKENS_PAGE}.`);
@@ -207,6 +214,7 @@ export function writeByHand(dir: string, url: string, email?: string): void {
 /** Database first (the functions read its tables), then the functions, then the version. */
 export async function provision(ref: string, token: string, sql: string, log: (s: string) => void, fetchImpl: Fetch = fetch) {
   const functions = FUNCTIONS.map((slug) => ({ slug, form: functionForm(slug) }));
+  log('Updating the database. With many sessions in it, this can take a few minutes.');
   // A concurrent upload can still be writing tables the schema needs.
   // Only retry a confirmed rollback, never an ambiguous network failure.
   for (let attempt = 1; ; attempt++) {
