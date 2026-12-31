@@ -5,7 +5,7 @@ import { openDb } from '../../local/src/db.js';
 import { functionsProvider, type Database } from './api-functions.js';
 import { startPg } from './pg.js';
 
-/** The contract, answered by the database functions: in a real Postgres where there is one, and in the one inside Node (sf local's). */
+/** The contract, answered by what sf puts in a Supabase project (sf-api and the database functions): in a real Postgres where there is one, and in the one inside Node (sf local's). */
 
 const { pg } = startPg();
 if (pg) {
@@ -19,10 +19,10 @@ if (pg) {
       return { message: /^.*?ERROR: {2}(.*)$/m.exec(got.error)?.[1] ?? got.error, detail: /^DETAIL: {2}(.*)$/m.exec(got.error)?.[1] };
     },
   };
-  contract('functions in Postgres', () => functionsProvider(db));
+  contract('Supabase, in Postgres', () => functionsProvider(db));
 }
 
-contract('functions in PGlite', async () => {
+contract('Supabase, in PGlite', async () => {
   const db = await openDb(fileURLToPath(import.meta.url));
   const provider = await functionsProvider({
     sql: (text) => db.exec(text),

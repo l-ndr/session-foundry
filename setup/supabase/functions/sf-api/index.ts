@@ -8,6 +8,8 @@
 //   GET  /functions/v1/sf-api              the operations, with their inputs, and
 //                                          the commands that need a machine
 //   POST /functions/v1/sf-api/<operation>  JSON in, JSON out (GET with ?query works too)
+//   /functions/v1/sf-api/v1/<operation>    the sf API, which sf itself calls (v1.ts), and
+//                                          .well-known/session-foundry.json, which says so
 //   POST /functions/v1/sf-api/mcp          MCP over streamable HTTP, stateless,
 //                                          every operation a tool but the skills
 //   POST /functions/v1/sf-api/mcp/manager  the same for the manager session: the
@@ -64,6 +66,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from './tools.ts';
+import { tooMany, v1 } from './v1.ts';
 
 type Json = Record<string, any>;
 /** `max`: the longest a text may be, where MAX_INPUT is too short. */
@@ -1346,7 +1349,7 @@ async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown, let
 }
 
 /** This call counted, and how many that makes this minute. If counting fails, the call goes on: a limit must not take the API down. */
-async function callsThisMinute(env: Env, who: Who): Promise<number> {
+async function callsThisMinute(env: Env, who: { auth: string }): Promise<number> {
   try {
     return Number(await auth(env, '/rest/v1/rpc/sf_count_call', { authz: who.auth, body: {} }));
   } catch (err) {
@@ -1363,6 +1366,13 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   // Supabase hands the function /sf-api/...; the rest of the path picks the door.
   const route = url.pathname.split('/').filter(Boolean).slice(1).join('/');
+  const said = await v1(req, env, route, {
+    lasting: async (token) => (token.startsWith(TOKEN_PREFIX) ? (await fromToken(env, token)) ?? null : undefined),
+    count: async (auth) => {
+      if (env.perMinute && (await callsThisMinute(env, { auth })) > env.perMinute) throw tooMany(`${env.perMinute} calls a minute is the most here.`, 60 - new Date().getUTCSeconds());
+    },
+  });
+  if (said) return said;
   if (!route && req.method === 'GET') {
     return answer({ operations: Object.entries(OPS).filter(([, op]) => !op.rest).map(([name, op]) => ({ name, description: op.description, input: schema(op) })), on_a_machine: Object.keys(TOOLS) });
   }

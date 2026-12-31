@@ -1,0 +1,181 @@
+// The sf API (api/openapi.json in the repository) on Supabase: what sf calls, under /functions/v1/sf-api/v1.
+// Most operations are database functions (sf_api_<operation> in schema.sql), and sf calls those by themselves:
+// discovery gives that shorter way. Here is what a function in the database can't do, which is signing in and
+// ending sign-ins (Supabase Auth) and the vector of a search by meaning, and the same operations for a caller
+// with a long-lived token, which only this function can turn into a sign-in.
+
+type Json = Record<string, any>;
+interface Env {
+  url: string;
+  anonKey: string;
+  embed?: (text: string) => Promise<number[]>;
+}
+
+export const DISCOVERY = '.well-known/session-foundry.json';
+/** Put in by sf setup as it deploys this. */
+const VERSION = '{{version}}';
+
+/** Answered by the database alone. */
+const DIRECT = [
+  'keyring_show', 'keyring_save', 'machines', 'machines_save', 'beat', 'ls', 'sessions_save', 'rm', 'restore', 'sync_prune', 'access',
+  'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies',
+];
+const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search'];
+/** What a long-lived token may ask: it may be where others can read it, so it reads sessions and changes nothing. */
+const FOR_TOKENS = ['machines', 'ls', 'access', 'store_read', 'store_search'];
+const MAX_REQUEST = 2_000_000;
+
+const STATUS = { invalid: 400, signed_out: 401, denied: 403, too_large: 413, busy: 429, unsupported: 501 };
+/** An answer that is no success, thrown from wherever it is found. */
+class No extends Error {
+  constructor(readonly code: keyof typeof STATUS, message: string, readonly after?: string | null) {
+    super(message);
+  }
+}
+
+function discovery(env: Env) {
+  return {
+    api: 1, provider: 'supabase', package: 'session-foundry-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
+    base: `${env.url}/functions/v1/sf-api/v1`, operations: [...HERE, ...DIRECT],
+    routes: [{ base: `${env.url}/rest/v1/rpc`, prefix: 'sf_api_', headers: { apikey: env.anonKey }, operations: DIRECT }],
+  };
+}
+
+/** A call to Supabase Auth: its answer, or undefined where it refuses. That it is busy or doesn't work is no refusal. */
+async function auth(env: Env, path: string, o: { body?: Json; authz?: string; refused?: (words: string) => boolean } = {}): Promise<any> {
+  const res = await fetch(`${env.url}/auth/v1/${path}`, {
+    method: path === 'user' ? 'GET' : 'POST',
+    headers: { apikey: env.anonKey, 'content-type': 'application/json', ...(o.authz && { authorization: o.authz }) },
+    body: o.body && JSON.stringify(o.body),
+  });
+  const text = await res.text();
+  if (res.ok) return text ? JSON.parse(text) : {};
+  if (res.status === 429) throw new No('busy', 'Too many sign-ins for now. Wait a minute and try again.', res.headers.get('retry-after') ?? '60');
+  if (res.status < 500 || o.refused?.(text)) return undefined;
+  throw new Error(`Auth ${path.split('?')[0]}: ${res.status}`);
+}
+
+const signIn = (s: Json, user = s.user) => ({
+  access_token: s.access_token, renew_token: s.refresh_token,
+  expires: new Date(s.expires_at ? s.expires_at * 1000 : Date.now() + (s.expires_in ?? 3600) * 1000).toISOString(),
+  person: { id: user.id, ...(user.email && { email: user.email }) },
+});
+
+const verify = (env: Env, body: Json) => auth(env, 'verify', { body });
+const words = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+/**
+ * What the person typed: the code, or the link that Supabase's own emails have in its place. The link is read
+ * and never opened. One that was opened already led to an address with the sign-in itself after its #.
+ */
+async function finish(env: Env, given: Json): Promise<Json> {
+  const [ticket, code, email] = [words(given.ticket), words(given.code), words(given.email)];
+  let s: any;
+  if (ticket) {
+    // <type>.<hash>, from pair_claim.
+    const dot = ticket.indexOf('.');
+    s = dot > 0 && (await verify(env, { type: ticket.slice(0, dot), token_hash: ticket.slice(dot + 1) }));
+  } else if (/^https?:\/\//i.test(code)) {
+    const link = URL.canParse(code) ? new URL(code) : undefined;
+    const after = new URLSearchParams(link?.hash.slice(1));
+    const access_token = after.get('access_token');
+    const refresh_token = after.get('refresh_token');
+    if (access_token && refresh_token) {
+      const user = await auth(env, 'user', { authz: `Bearer ${access_token}` });
+      s = user && { access_token, refresh_token, expires_in: Number(after.get('expires_in')) || undefined, user };
+    } else {
+      const hash = link?.searchParams.get('token_hash') ?? link?.searchParams.get('token');
+      if (!hash) throw new No('invalid', 'That is not the link from the sign-in email. Copy it there again (right-click, Copy Link).');
+      s = await verify(env, { type: link!.searchParams.get('type') ?? 'email', token_hash: hash });
+    }
+  } else {
+    if (!email || !code) throw new No('invalid', 'Signing in takes an email and its code, or a ticket.');
+    s = await verify(env, { type: 'email', email, token: code.replace(/\s/g, '') });
+  }
+  if (!s?.access_token) throw new No('denied', 'That code is wrong, used or too old. Run sf login again for a new one.');
+  return signIn(s);
+}
+
+/** The database function of that name, as the caller. Its answer goes back as it is, with the status it gave. */
+function database(env: Env, op: string, body: string, authz: string, trace: string | null): Promise<Response> {
+  return fetch(`${env.url}/rest/v1/rpc/sf_api_${op}`, {
+    method: 'POST', body,
+    headers: { apikey: env.anonKey, authorization: authz, 'content-type': 'application/json', ...(trace && { traceparent: trace }) },
+  });
+}
+
+async function run(req: Request, env: Env, op: string, o: Way): Promise<Response> {
+  if (req.method !== 'POST' || !(HERE.includes(op) || DIRECT.includes(op))) throw new No('unsupported', `This provider has no ${op}.`);
+  const raw = new Uint8Array(await req.arrayBuffer());
+  if (raw.length > MAX_REQUEST) throw new No('too_large', 'The request is over 2 MB. Send it in parts.');
+  const text = new TextDecoder().decode(raw);
+  let given: Json;
+  try {
+    given = JSON.parse(text);
+  } catch {
+    throw new No('invalid', 'The request is not JSON.');
+  }
+  if (!given || typeof given !== 'object') throw new No('invalid', 'The request is not a JSON object.');
+
+  if (op === 'login_start') {
+    const email = words(given.email);
+    if (!email) throw new No('invalid', 'Give the email to send a code to.');
+    // The database lets only some emails make an account (sf_guard_signup), and Auth calls that a failure of its own.
+    const sent = await auth(env, 'otp', { body: { email, create_user: true }, refused: (said) => /Database error saving new user/i.test(said) });
+    if (!sent) throw new No('denied', `${email} has no account here and may not make one. Check the address, or ask the project's owner to let it in.`);
+    return Response.json({});
+  }
+  if (op === 'login_finish') return Response.json(await finish(env, given));
+  if (op === 'login_renew') {
+    const s = await auth(env, 'token?grant_type=refresh_token', { body: { refresh_token: words(given.renew_token) } });
+    if (!s?.access_token) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
+    return Response.json(signIn(s));
+  }
+
+  const token = /^Bearer (.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1];
+  const lasting = token && (await o.lasting(token));
+  if (lasting && !FOR_TOKENS.includes(op)) throw new No('denied', 'A token only reads sessions. Do this on a machine signed in to sf.');
+  const authz = lasting ? lasting.auth : token && lasting === undefined ? `Bearer ${token}` : undefined;
+  if (!authz) throw new No('signed_out', 'Not signed in. Run sf login.');
+  await o.count(authz);
+
+  const end = async (others: boolean) => {
+    if (!(await auth(env, `logout?scope=${others ? 'others' : 'local'}`, { authz }))) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
+  };
+  if (op === 'logout') return await end(Boolean(given.others)), Response.json({});
+  let body = text;
+  if (op === 'store_search') {
+    // Words in quotes are looked for as they are, and a search without a vector still finds words.
+    const vector = typeof given.text === 'string' && !given.text.includes('"') ? await env.embed?.(given.text).catch(() => undefined) : undefined;
+    body = JSON.stringify({ ...given, vector: vector && `[${vector.join(',')}]` });
+  }
+  const said = await database(env, op, body, authz, req.headers.get('traceparent'));
+  // Marked first, then signed out: if ending the others fails, the same call again does both.
+  if (op === 'machines_rm' && said.ok) await end(true);
+  const headers = new Headers({ 'content-type': 'application/json' });
+  const after = said.headers.get('retry-after');
+  if (after) headers.set('retry-after', after);
+  return new Response(await said.text(), { status: said.status, headers });
+}
+
+export interface Way {
+  /** The sign-in behind a long-lived token: undefined for what is no such token, null for one that doesn't work. */
+  lasting(token: string): Promise<{ auth: string } | null | undefined>;
+  /** Counts this call, and throws tooMany where that is over the project's limit. */
+  count(authz: string): Promise<void>;
+}
+export const tooMany = (message: string, seconds: number) => new No('busy', message, String(seconds));
+
+/** The answer to a request under /sf-api, by the rest of its path; undefined for what is not of this API. */
+export async function v1(req: Request, env: Env, path: string, way: Way): Promise<Response | undefined> {
+  if (path === DISCOVERY && req.method === 'GET') return Response.json(discovery(env));
+  if (!path.startsWith('v1/')) return undefined;
+  const said = await run(req, env, path.slice(3), way).catch((err) => {
+    if (err instanceof No) return Response.json({ code: err.code, message: err.message }, { status: STATUS[err.code], headers: err.after ? { 'retry-after': err.after } : {} });
+    console.error('sf-api/v1', (err as Error).message);
+    return Response.json({ message: 'This did not work. Try again.' }, { status: 500 });
+  });
+  const trace = req.headers.get('traceparent');
+  if (trace) said.headers.set('traceparent', trace);
+  return said;
+}

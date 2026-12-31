@@ -101,7 +101,7 @@ test('a new project: the database, each function, the version last, then the com
     const files = form.getAll('file') as File[];
     assert.equal(await files[0].text(), functionSource(slug));
     // sf-api takes its redactor along.
-    assert.deepEqual(files.map((f) => f.name), slug === 'sf-api' ? ['index.ts', 'tools.ts', 'redact.wasm.js'] : ['index.ts']);
+    assert.deepEqual(files.map((f) => f.name), slug === 'sf-api' ? ['index.ts', 'tools.ts', 'v1.ts', 'redact.wasm.js'] : ['index.ts']);
   }
   assert.ok(calls[5].body.query.includes(`select '${SETUP_VERSION}'`));
   assert.match(said, /sf login abcref\.supabase\.co --email Dev@Example\.com/, 'to a program: no code');

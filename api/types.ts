@@ -40,6 +40,8 @@ export interface Discovery {
 export interface Route {
   /** On the site of the address too: sf sends its token nowhere else. */
   base: string;
+  /** Put before the operation's name, where this way calls it by a longer one: <base>/<prefix><operation>. */
+  prefix?: string;
   /** Sent with each call that goes this way, such as a public key. */
   headers?: Record<string, string>;
   operations: string[];

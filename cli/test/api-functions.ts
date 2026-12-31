@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { API, REQUIRED, STATUS } from '../../api/groups.js';
 import type { Provider } from '../../api/test/contract.js';
 import type { SignIn } from '../../api/types.js';
+import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 
 /**
- * The database functions of the API (sf_api_ in setup/supabase/schema.sql) as a provider for api/test/contract.ts,
- * with the little around them that Supabase does: PostgREST, which takes the status of an answer from the error, and
- * Auth. A database is given as two ways to run SQL.
+ * A Supabase project as far as the API goes, for api/test/contract.ts: the real Edge Function (sf-api) and the real
+ * database functions (sf_api_ in setup/supabase/schema.sql), with a stand-in for what Supabase puts around them:
+ * PostgREST, which takes the status of an answer from the error or from response.status, and Auth. What the
+ * stand-in says to a bad token is what PostgREST says. A database is given as two ways to run SQL.
  */
 export interface Database {
   /** As its owner. */
@@ -22,64 +23,71 @@ export async function functionsProvider(db: Database): Promise<Provider> {
   for (const p of people) {
     await db.sql(`insert into public.sf_allowed_emails (email) values ('${p.email}'); insert into auth.users (id, email) values ('${p.id}', '${p.email}');`);
   }
-  const signIns = new Map<string, { person: (typeof people)[number]; session: string }>();
-  const issue = (person: (typeof people)[number], session: string): SignIn => {
-    const [access_token, renew_token] = [randomUUID(), randomUUID()];
-    for (const t of [access_token, renew_token]) signIns.set(t, { person, session });
-    return { access_token, renew_token, expires: new Date(Date.now() + 3600_000).toISOString(), person };
+  type Known = { person: (typeof people)[number]; session: string; until: number };
+  /** An access token outlives its sign-in, as Supabase's do: it is the function in the database that refuses it. */
+  const access = new Map<string, Known>();
+  const renew = new Map<string, Known>();
+  const issue = (person: (typeof people)[number], session: string, seconds = 3600) => {
+    const [access_token, refresh_token] = [randomUUID(), randomUUID()];
+    const known = { person, session, until: Date.now() + seconds * 1000 };
+    access.set(access_token, known);
+    renew.set(refresh_token, known);
+    return { access_token, refresh_token, expires_at: Math.floor(known.until / 1000), user: person };
   };
-  const signIn = async (person: (typeof people)[number]) => {
+  const signIn = async (person: (typeof people)[number], seconds?: number): Promise<SignIn> => {
     const session = randomUUID();
     await db.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${person.id}')`);
-    return issue(person, session);
-  };
-  const end = async (person: string, session: string, others: boolean) => {
-    await db.sql(`delete from auth.sessions where user_id = '${person}' and id ${others ? '<>' : '='} '${session}'`);
-    for (const [t, s] of signIns) if (s.person.id === person && (s.session === session) !== others && t) signIns.delete(t);
+    const s = issue(person, session, seconds);
+    return { access_token: s.access_token, renew_token: s.refresh_token, expires: new Date(s.expires_at * 1000).toISOString(), person };
   };
 
   const server = createServer(async (req, res) => {
-    const trace = req.headers.traceparent;
-    const say = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json', ...(trace && { traceparent: String(trace) }) });
-      res.end(typeof body === 'string' ? body : JSON.stringify(body));
-    };
-    const no = (code: keyof typeof STATUS, message: string) => say(STATUS[code], { code, message });
     const parts: Buffer[] = [];
     for await (const part of req) parts.push(part);
-    const raw = Buffer.concat(parts).toString();
-    if (req.method === 'GET') return say(200, { api: API, provider: 'functions', package: 'session-foundry-functions', version: '0.0.0', base: `${address}/api`, operations: REQUIRED });
-    const op = req.url!.slice('/api/'.length);
-    if (!(REQUIRED as readonly string[]).includes(op)) return no('unsupported', `There is no ${op}.`);
-    let body: any;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      return no('invalid', 'The request is not JSON.');
+    const raw = Buffer.concat(parts);
+    const say = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { 'content-type': 'application/json', ...headers });
+      res.end(typeof body === 'string' ? body : JSON.stringify(body));
+    };
+    const url = new URL(req.url!, address);
+    if (url.pathname.startsWith('/functions/v1/')) {
+      const asked = new Request(address + req.url!.slice('/functions/v1'.length), { method: req.method, headers: req.headers as Record<string, string>, body: req.method === 'GET' ? undefined : raw });
+      const got = await handle(asked, { url: address, anonKey: 'public' });
+      return say(got.status, await got.text(), Object.fromEntries(got.headers));
     }
-    if (op === 'login_renew') {
-      const s = signIns.get(body.renew_token);
-      return s ? say(200, issue(s.person, s.session)) : no('signed_out', 'This sign-in has ended.');
+    if (req.headers.apikey !== 'public') return say(401, { message: 'No API key found in request' });
+    const token = req.headers.authorization?.slice('Bearer '.length);
+    const who = access.get(token ?? '');
+    if (url.pathname === '/auth/v1/token') {
+      const s = renew.get(JSON.parse(raw.toString()).refresh_token);
+      return s ? say(200, issue(s.person, s.session)) : say(400, { msg: 'Invalid Refresh Token' });
     }
-    // An access token outlives its sign-in, as Supabase's do, so it is the function that refuses it.
-    const who = known.get(req.headers.authorization?.slice('Bearer '.length) ?? '') ?? signIns.get(req.headers.authorization?.slice('Bearer '.length) ?? '');
-    if (!who) return no('signed_out', 'Not signed in.');
-    known.set(req.headers.authorization!.slice('Bearer '.length), who);
-    if (op === 'logout') return end(who.person.id, who.session, Boolean(body.others)).then(() => say(200, {}));
-    const got = await db.call(`sf_api_${op}`, raw, { sub: who.person.id, email: who.person.email, session_id: who.session }, trace ? { traceparent: trace } : {});
-    if (got.out === undefined) {
-      const detail = got.detail?.startsWith('{') ? JSON.parse(got.detail) : undefined;
-      return detail ? say(detail.status, got.message) : say(500, { message: got.message });
+    if (url.pathname === '/auth/v1/logout') {
+      if (!who || who.until < Date.now()) return say(403, { msg: 'invalid JWT' });
+      const others = url.searchParams.get('scope') === 'others';
+      await db.sql(`delete from auth.sessions where user_id = '${who.person.id}' and id ${others ? '<>' : '='} '${who.session}'`);
+      for (const [t, s] of renew) if (s.person.id === who.person.id && (s.session === who.session) !== others) renew.delete(t);
+      return say(204, '');
     }
-    if (op === 'machines_rm') await end(who.person.id, who.session, true);
-    say(Number(got.status || 200), got.out);
+    const fn = /^\/rest\/v1\/rpc\/(\w+)$/.exec(url.pathname)?.[1];
+    if (!fn) return say(404, { message: 'no such path' });
+    if (!token) return say(401, { code: '42501', message: 'permission denied for function sf_session_live' });
+    if (!who) return say(401, { code: 'PGRST301', message: 'JWSError' });
+    if (who.until < Date.now()) return say(401, { code: 'PGRST303', message: 'JWT expired', details: null, hint: null });
+    const trace = req.headers.traceparent;
+    const got = await db.call(fn, raw.toString(), { sub: who.person.id, email: who.person.email, session_id: who.session }, trace ? { traceparent: trace } : {});
+    const back: Record<string, string> = trace ? { traceparent: String(trace) } : {};
+    if (got.out !== undefined) return say(Number(got.status || 200), got.out, back);
+    if (!got.detail?.startsWith('{')) return say(got.message?.includes('invalid input syntax for type json') ? 400 : 500, { code: '22P02', message: got.message });
+    const detail = JSON.parse(got.detail);
+    say(detail.status, { ...JSON.parse(got.message!), details: null, hint: null }, { ...detail.headers, ...back });
   });
-  const known = new Map<string, { person: (typeof people)[number]; session: string }>();
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
-    address,
+    address: `${address}/functions/v1/sf-api`,
     first: await signIn(people[0]), second: await signIn(people[1]), ending: await signIn(people[0]), other: await signIn(people[0]),
+    expired: (await signIn(people[0], -10)).access_token,
     close: () => new Promise((ok) => (server.close(() => ok()), server.closeAllConnections())),
   };
 }

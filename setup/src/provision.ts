@@ -174,7 +174,8 @@ function functionForm(slug: string): FormData {
   form.append('metadata', JSON.stringify({ name: slug, entrypoint_path: 'index.ts', verify_jwt: false }));
   form.append('file', new Blob([functionSource(slug)], { type: 'application/typescript' }), 'index.ts');
   if (slug === 'sf-api') {
-    form.append('file', new Blob([supabaseFile('functions', slug, 'tools.ts')], { type: 'application/typescript' }), 'tools.ts');
+    const version = String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version);
+    for (const f of ['tools.ts', 'v1.ts']) form.append('file', new Blob([supabaseFile('functions', slug, f).replace('{{version}}', version)], { type: 'application/typescript' }), f);
     const name = 'redact.wasm.js';
     try {
       const text = supabaseFile('functions', slug, name);

@@ -38,6 +38,19 @@ export const STATUS: Record<ApiError['code'], number> = {
   invalid: 400, signed_out: 401, denied: 403, not_found: 404, conflict: 409, too_large: 413, moved: 421, busy: 429, unsupported: 501,
 };
 
+/**
+ * What an answer that is no success says, or undefined where it says nothing and counts as none. What stands in
+ * front of a provider (a gateway that finds a token expired) answers in its own words, often with a `code`
+ * too: then the status alone counts, and there is no message, since that one tells no person what to do.
+ */
+export function refusalOf(status: number, body: unknown): { code: ApiError['code']; message?: string } | undefined {
+  const said = body as Partial<ApiError> | null | undefined;
+  if (said?.code && Object.hasOwn(STATUS, said.code) && typeof said.message === 'string') return { code: said.code, message: said.message };
+  if (status === 503) return { code: 'busy' };
+  const code = (['signed_out', 'denied', 'not_found', 'conflict', 'too_large', 'busy'] as const).find((c) => STATUS[c] === status);
+  return code && { code };
+}
+
 export const MAX_REQUEST = 2_000_000;
 export const MAX_ANSWER = 1_000_000;
 export const MAX_ROWS = 1000;

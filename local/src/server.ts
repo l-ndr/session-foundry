@@ -1,14 +1,18 @@
 /**
- * What the uploader and the web app take for a Supabase project: sign-in, REST
- * (rest.ts), Storage as files in a folder, and sf-api itself, the same function
+ * The server of sf local: the sf API (api.ts), and beside it what the uploader and the web app still take for a
+ * Supabase project: sign-in, REST (rest.ts), Storage as files in a folder, and sf-api itself, the same function
  * Supabase runs. Only programs on this computer reach it, and only with a token
  * it signed: other people with an account here can't read the sessions through it.
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handle } from '../../setup/supabase/functions/sf-api/index.js';
+import type { SignIn } from '../../api/types.js';
+import { PACKAGE_ROOT } from '../../cli/src/util.js';
+import { Api, type Claims } from './api.js';
 import { USER, type Db } from './db.js';
 import type { Machine } from './machine.js';
 import { Rest, type Answer } from './rest.js';
@@ -27,6 +31,8 @@ export interface Local {
   linkToken: string;
   /** A sign-in for the uploader, as Supabase gives one. */
   session(): { access_token: string; refresh_token: string; expires_in: number; expires_at: number; token_type: string; user: object };
+  /** A sign-in of the API; each is one of its own, which ends alone. */
+  signIn(person?: { id: string; email: string }, seconds?: number): Promise<SignIn>;
   close(): Promise<void>;
 }
 
@@ -40,16 +46,35 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
   const serviceKey = `sb_secret_${randomBytes(24).toString('base64url')}`;
   const linkToken = randomBytes(24).toString('base64url');
   const sign = (text: string) => createHmac('sha256', o.secret).update(text).digest('base64url');
-  const token = (use: string, seconds: number) => {
-    const head = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ use, sub: USER.id, email: USER.email, role: 'authenticated', aud: 'authenticated', session_id: USER.id, iat: now(), exp: now() + seconds })}`;
+  const token = (use: string, seconds: number, person = USER, signIn = USER.id) => {
+    const head = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ use, sub: person.id, email: person.email, role: 'authenticated', aud: 'authenticated', session_id: signIn, iat: now(), exp: now() + seconds })}`;
     return `${head}.${sign(head)}`;
   };
-  const claims = (given: string | undefined, use: string): Record<string, any> | undefined => {
+  const claims = (given: string | undefined, use: string): Claims | undefined => {
     const [head, body, sig, more] = (given ?? '').split('.');
     if (!sig || more !== undefined || !same(sig, sign(`${head}.${body}`))) return undefined;
     const c = JSON.parse(Buffer.from(body, 'base64url').toString());
     return c.use === use && c.exp > now() ? c : undefined;
   };
+  const issue = (person: { id: string; email: string }, id: string, seconds = HOUR): SignIn => ({
+    access_token: token('access', seconds, person, id), renew_token: token('refresh', 365 * 24 * HOUR, person, id),
+    expires: new Date((now() + seconds) * 1000).toISOString(), person: { id: person.id, email: person.email },
+  });
+  const signIn = async (person = USER, seconds = HOUR) => {
+    const id = randomUUID();
+    await db.query('insert into auth.sessions (id, user_id) values ($1, $2)', [id, person.id]);
+    return issue(person, id, seconds);
+  };
+  const api = new Api(db, {
+    who: (given) => claims(given, 'access'),
+    enter: async (ticket) => (same(ticket, linkToken) ? signIn() : undefined),
+    async renew(given) {
+      const c = claims(given, 'refresh');
+      const { rows } = c ? await db.query('select 1 from auth.sessions where id = $1', [c.session_id]) : { rows: [] };
+      return c && rows.length ? issue({ id: c.sub, email: c.email }, c.session_id) : undefined;
+    },
+    end: async (who, others) => void (await db.query(`delete from auth.sessions where user_id = $1 and id ${others ? '<>' : '='} $2`, [who.sub, who.session_id])),
+  }, String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version), (op) => self.machine?.wrote(op === 'commands_send' ? 'sf_commands' : op === 'live_send' ? 'sf_live' : ''));
   const user = { id: USER.id, email: USER.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
   const session = () => ({ access_token: token('access', HOUR), refresh_token: token('refresh', 365 * 24 * HOUR), expires_in: HOUR, expires_at: now() + HOUR, token_type: 'bearer', user });
 
@@ -172,9 +197,14 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
       // A web page can point a name of its own at this computer; its requests then carry that name.
       if (req.headers.host !== `127.0.0.1:${self.port}`) out = no('Not found', 404);
       else {
-        const chunks: Buffer[] = [];
-        for await (const c of req) chunks.push(c as Buffer);
-        out = await answer(req, new URL(req.url ?? '/', self.url), Buffer.concat(chunks));
+        const url = new URL(req.url ?? '/', self.url);
+        const said = await api.answer(self.url, req.method, url.pathname, req.headers, req);
+        if (said) out = said;
+        else {
+          const chunks: Buffer[] = [];
+          for await (const c of req) chunks.push(c as Buffer);
+          out = await answer(req, url, Buffer.concat(chunks));
+        }
       }
     } catch (err) {
       out = no((err as Error).message, 500);
@@ -188,6 +218,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     port: 0,
     linkToken,
     session,
+    signIn,
     close: () => new Promise((ok) => {
       server.close(() => ok());
       server.closeAllConnections();

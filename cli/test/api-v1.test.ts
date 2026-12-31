@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { after, beforeEach, test } from 'node:test';
+import { REQUIRED } from '../../api/groups.js';
+import { handle } from '../../setup/supabase/functions/sf-api/index.js';
+
+// What the sf API on Supabase does in its Edge Function (sf-api/v1.ts): signing in, ending sign-ins, tokens and the
+// vector of a search. The rest is the database's (api-functions.test.ts). Supabase is a list of answers here.
+
+const real = globalThis.fetch;
+after(() => void (globalThis.fetch = real));
+type Asked = { path: string; body: any; authz: string | null };
+let asked: Asked[] = [];
+let answers: Record<string, (a: Asked) => { status?: number; body?: unknown; headers?: Record<string, string> }> = {};
+const user = { id: 'u1', email: 'first@example.test' };
+const session = { access_token: 'at', refresh_token: 'rt', expires_at: 2_000_000_000, user };
+beforeEach(() => {
+  asked = [];
+  answers = {};
+  globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+    const path = url.replace('http://sb.test', '');
+    const a = { path, body: init.body ? JSON.parse(String(init.body)) : undefined, authz: new Headers(init.headers).get('authorization') };
+    asked.push(a);
+    const said = answers[Object.keys(answers).find((k) => path.startsWith(k)) ?? '']?.(a) ?? { status: 404, body: {} };
+    return new Response(said.body === undefined ? null : JSON.stringify(said.body), { status: said.status ?? 200, headers: said.headers });
+  }) as typeof fetch;
+});
+const env = { url: 'http://sb.test', anonKey: 'public', serviceKey: 'secret', embed: async () => [0.5, 1] };
+const ask = async (op: string, body: unknown, token?: string, more = {}) => {
+  const res = await handle(new Request(`http://fn.test/sf-api/v1/${op}`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(body) }), { ...env, ...more });
+  return { status: res.status, headers: res.headers, body: (await res.json()) as any };
+};
+
+test('discovery lists every required operation, and never a direct way to one that needs Auth', async () => {
+  const found: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), env)).json();
+  assert.deepEqual([...found.operations].sort(), [...REQUIRED].sort());
+  const [way] = found.routes;
+  for (const op of ['machines_rm', 'store_search', 'logout', 'login_start']) assert.ok(!way.operations.includes(op), op);
+  assert.deepEqual([way.base, way.prefix, way.headers], ['http://sb.test/rest/v1/rpc', 'sf_api_', { apikey: 'public' }]);
+});
+
+test('an email that may not sign in is told so, and too many tries are busy', async () => {
+  answers['/auth/v1/otp'] = () => ({ body: {} });
+  assert.equal((await ask('login_start', { email: ' first@example.test ' })).status, 200);
+  assert.deepEqual(asked[0].body, { email: 'first@example.test', create_user: true });
+  answers['/auth/v1/otp'] = () => ({ status: 500, body: { msg: 'Database error saving new user' } });
+  const no = await ask('login_start', { email: 'x@example.test' });
+  assert.deepEqual([no.status, no.body.code], [403, 'denied']);
+  answers['/auth/v1/otp'] = () => ({ status: 429, body: {} });
+  const busy = await ask('login_start', { email: 'x@example.test' });
+  assert.deepEqual([busy.status, busy.body.code, busy.headers.get('retry-after')], [429, 'busy', '60']);
+  answers['/auth/v1/otp'] = () => ({ status: 502, body: {} });
+  assert.equal((await ask('login_start', { email: 'x@example.test' })).status, 500, 'a broken Auth is no answer, not a no');
+});
+
+test('signing in with a code, with either kind of link, and with a ticket', async () => {
+  answers['/auth/v1/verify'] = () => ({ body: session });
+  answers['/auth/v1/user'] = () => ({ body: user });
+  const out = { access_token: 'at', renew_token: 'rt', expires: '2033-05-18T03:33:20.000Z', person: user };
+  assert.deepEqual((await ask('login_finish', { email: user.email, code: '12345 67890' })).body, out);
+  assert.deepEqual(asked.pop()!.body, { type: 'email', email: user.email, token: '1234567890' });
+  assert.deepEqual((await ask('login_finish', { email: user.email, code: 'https://sb.test/auth/v1/verify?token=h1&type=magiclink' })).body, out);
+  assert.deepEqual(asked.pop()!.body, { type: 'magiclink', token_hash: 'h1' });
+  assert.deepEqual((await ask('login_finish', { ticket: 'magiclink.h2' })).body, out);
+  assert.deepEqual(asked.pop()!.body, { type: 'magiclink', token_hash: 'h2' });
+  const opened = await ask('login_finish', { email: user.email, code: 'http://localhost:3000/#access_token=a2&refresh_token=r2&expires_in=60' });
+  assert.deepEqual([opened.body.access_token, opened.body.renew_token, opened.body.person], ['a2', 'r2', user]);
+  assert.equal(asked.pop()!.authz, 'Bearer a2');
+  assert.equal((await ask('login_finish', { email: user.email, code: 'https://example.test/' })).body.code, 'invalid');
+  answers['/auth/v1/verify'] = () => ({ status: 403, body: { msg: 'Token has expired or is invalid' } });
+  const no = await ask('login_finish', { email: user.email, code: '1' });
+  assert.deepEqual([no.status, no.body.code], [403, 'denied']);
+});
+
+test('a renewal that Auth refuses is signed out, and one it could not do is not', async () => {
+  answers['/auth/v1/token'] = () => ({ status: 400, body: {} });
+  assert.equal((await ask('login_renew', { renew_token: 'old' })).body.code, 'signed_out');
+  answers['/auth/v1/token'] = () => ({ status: 503, body: {} });
+  assert.equal((await ask('login_renew', { renew_token: 'old' })).status, 500);
+});
+
+test('removing a machine marks it and then ends the other sign-ins, and only if it was marked', async () => {
+  answers['/rest/v1/rpc/sf_api_machines_rm'] = () => ({ body: {} });
+  answers['/auth/v1/logout'] = () => ({ status: 204 });
+  assert.equal((await ask('machines_rm', { id: 'm' }, 'at')).status, 200);
+  assert.deepEqual(asked.map((a) => a.path), ['/rest/v1/rpc/sf_api_machines_rm', '/auth/v1/logout?scope=others']);
+  asked = [];
+  answers['/auth/v1/logout'] = () => ({ status: 500, body: {} });
+  assert.equal((await ask('machines_rm', { id: 'm' }, 'at')).status, 500, 'not done until the sign-ins have ended');
+  asked = [];
+  answers['/rest/v1/rpc/sf_api_machines_rm'] = () => ({ status: 404, body: { code: 'not_found', message: 'No machine.' } });
+  assert.equal((await ask('machines_rm', { id: 'm' }, 'at')).status, 404);
+  assert.equal(asked.length, 1);
+});
+
+test('a search gets its vector here, but for words in quotes or when there is no model', async () => {
+  answers['/rest/v1/rpc/sf_api_store_search'] = () => ({ body: { mode: 'hybrid', hits: [] } });
+  await ask('store_search', { text: 'zebra' }, 'at');
+  assert.equal(asked.pop()!.body.vector, '[0.5,1]');
+  await ask('store_search', { text: '"zebra"', vector: '[9]' }, 'at');
+  assert.equal(asked.pop()!.body.vector, undefined, "a caller's own is not taken");
+  await ask('store_search', { text: 'zebra' }, 'at', { embed: async () => { throw new Error('no model'); } });
+  assert.equal(asked.pop()!.body.vector, undefined);
+});
+
+test('a long-lived token reads sessions as its owner, and does nothing else', async () => {
+  const token = `sft_${'x'.repeat(43)}`;
+  answers['/rest/v1/sf_tokens'] = (a) => ({ body: a.path.includes(createHash('sha256').update(token).digest('hex')) ? [{ id: 't', owner_id: 'u1', access_token: 'its-own', expires_at: '2099-01-01T00:00:00Z', last_used_at: new Date().toISOString() }] : [] });
+  answers['/rest/v1/rpc/'] = () => ({ body: { sessions: [] } });
+  assert.equal((await ask('ls', {}, token)).status, 200);
+  assert.equal(asked.at(-1)!.authz, 'Bearer its-own');
+  asked = [];
+  const may = ['access', 'ls', 'machines', 'store_read', 'store_search', 'login_start', 'login_finish', 'login_renew'];
+  for (const op of REQUIRED.filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
+  assert.ok(asked.every((a) => a.path.startsWith('/rest/v1/sf_tokens')));
+  assert.equal((await ask('ls', {}, 'sft_unknown')).body.code, 'signed_out');
+});
+
+test('the calls a minute that a project allows count here too', async () => {
+  answers['/rest/v1/rpc/sf_count_call'] = () => ({ body: 3 });
+  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: {} });
+  const busy = await ask('ls', {}, 'at', { perMinute: 2 });
+  assert.deepEqual([busy.status, busy.body.code], [429, 'busy']);
+  assert.ok(Number(busy.headers.get('retry-after')) > 0);
+  assert.equal((await ask('ls', {}, 'at', { perMinute: 3 })).status, 200);
+});

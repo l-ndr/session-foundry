@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
-import { API, MAX_REQUEST, missing, OPEN, OPTIONAL, REQUIRED, STATUS } from '../groups.js';
+import { API, MAX_REQUEST, missing, OPEN, OPTIONAL, REQUIRED, refusalOf, STATUS } from '../groups.js';
 import type { ApiError, Discovery, Message, Operation, Operations, SignIn, StoreSession } from '../types.js';
 import { misfits, named, shapes } from './schema.js';
 
@@ -19,6 +19,8 @@ export interface Provider {
   /** Two more sign-ins of the first: this test ends both. */
   ending: SignIn;
   other: SignIn;
+  /** An access token of the first person's that has run out, where one can be made. */
+  expired?: string;
   close?(): Promise<void>;
 }
 
@@ -39,16 +41,19 @@ export function contract(name: string, open: () => Promise<Provider>) {
   /** One call as sf makes it, by the way discovery gives for it. */
   async function raw(op: string, body: string, token?: string, headers: Record<string, string> = {}) {
     const way = found.routes?.find((r) => r.operations.includes(op));
-    return fetch(`${way?.base ?? found.base}/${op}`, {
+    return fetch(`${way?.base ?? found.base}/${way?.prefix ?? ''}${op}`, {
       method: 'POST', redirect: 'manual', body,
       headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip', ...way?.headers, ...(token && { authorization: `Bearer ${token}` }), ...headers },
     });
   }
   async function refusal(res: Response): Promise<Failure> {
     const body: any = await res.json();
-    assert.deepEqual(misfits(body, named('ApiError')), [], `HTTP ${res.status} ${JSON.stringify(body).slice(0, 300)}`);
-    assert.ok(res.status === STATUS[body.code as ApiError['code']] || (body.code === 'busy' && res.status === 503), `${body.code} came with ${res.status}`);
-    return { ...body, status: res.status };
+    const said = refusalOf(res.status, body);
+    assert.ok(said, `HTTP ${res.status} ${JSON.stringify(body).slice(0, 300)}`);
+    assert.ok(res.status === STATUS[said.code] || (said.code === 'busy' && res.status === 503), `${said.code} came with ${res.status}`);
+    // Only what refuses a token may stand in front of the provider and use its own words.
+    if (said.code !== 'signed_out') assert.deepEqual(misfits(body, named('ApiError')), [], JSON.stringify(body).slice(0, 300));
+    return { code: said.code, message: said.message ?? '', status: res.status };
   }
   async function ask<K extends Operation>(op: K, body: Operations[K][0], who: SignIn = p.first): Promise<Operations[K][1]> {
     assert.deepEqual(misfits(body, shapes(op).in), [], `this test asks ${op} wrongly`);
@@ -113,13 +118,14 @@ export function contract(name: string, open: () => Promise<Provider>) {
 
   it('answers nobody who is not signed in', async () => {
     for (const op of found.operations.filter((o) => !OPEN.includes(o as Operation) && !Object.values(OPTIONAL['tools for agents']).includes(o as any))) {
-      for (const token of [undefined, 'made-up']) assert.equal((await refusal(await raw(op, '{}', token))).code, 'signed_out', op);
+      for (const token of [undefined, 'made-up', 'eyJhbGciOiJIUzI1NiJ9.e30.bm8', p.expired]) assert.equal((await refusal(await raw(op, '{}', token))).code, 'signed_out', op);
     }
   });
 
   it('refuses what it cannot read, what is too large and what it does not have', async () => {
     const at = p.first.access_token;
-    assert.equal((await refusal(await raw('ls', '{', at))).code, 'invalid');
+    // What is no JSON may be refused before the provider sees it, in other words. sf sends none.
+    assert.equal((await raw('ls', '{', at)).status, 400);
     assert.equal((await refusal(await raw('beat', '{}', at))).code, 'invalid');
     assert.equal((await refusal(await raw('beat', JSON.stringify({ machine: here, pad: 'x'.repeat(MAX_REQUEST) }), at))).code, 'too_large');
     assert.equal((await refusal(await fetch(`${found.base}/no_such_operation`, { method: 'POST', body: '{}', headers: { authorization: `Bearer ${at}` } }))).code, 'unsupported');
