@@ -374,6 +374,46 @@ export function contract(name: string, open: () => Promise<Provider>) {
     await ask('ls', { ids: [id('one')] });
   });
 
+  it('keeps files behind links that work by themselves, if it has files', async () => {
+    if (!found.operations.includes('files')) return;
+    const session_id = id('one');
+    const url = (l: { url: string }) => {
+      assert.ok(l.url.startsWith('https://') || /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(l.url), 'a link is https, or on this computer');
+      return l.url;
+    };
+    const put = async (what: 'transcript' | 'documents', names: string[]) => {
+      const { links } = await ask('files_put', { session_id, what, names });
+      for (const l of links) assert.ok((await fetch(url(l), { method: 'PUT', headers: { 'content-type': 'application/octet-stream', ...l.headers }, body: `of ${l.name}` })).ok);
+      return links.map((l) => l.name);
+    };
+    const get = async (what: 'transcript' | 'documents', names?: string[]) =>
+      Promise.all((await ask('files_get', { session_id, what, ...(names && { names }) })).links.map(async (l) => (await fetch(url(l), { headers: l.headers })).text()));
+    assert.deepEqual(await put('transcript', ['000000-a', '000001-b', '000002-c']), ['000000-a', '000001-b', '000002-c']);
+    assert.deepEqual(await put('transcript', ['000001-b']), [], 'the same name is the same file');
+    assert.deepEqual(await get('transcript'), [], 'a file is the session\'s once its record says so');
+    await ask('sessions_save', { sessions: [{ id: session_id, chunks: p1(['000000-a', '000001-b']) }] });
+    assert.deepEqual(await get('transcript'), ['of 000000-a', 'of 000001-b']);
+    assert.deepEqual(await get('transcript', ['000001-b', '000002-c']), ['of 000001-b']);
+    assert.deepEqual(await ask('files_rm', { session_id, what: 'transcript', names: ['000001-b', '000002-c'] }), { kept: ['000001-b'] });
+    assert.deepEqual(await put('transcript', ['000001-b', '000002-c']), ['000002-c'], 'the one that nothing had is gone');
+    await put('documents', ['d1', 'd2']);
+    const doc = (n: string, updated_at: string) => ({ id: `${run}-${n}`, session_id, machine_id: here, path: `docs/${n}.md`, name: n, size_bytes: 5, updated_at });
+    await ask('files_put', { session_id, what: 'documents', documents: [doc('d1', MADE), doc('d2', '2026-01-03T03:04:05.000Z')] });
+    const { files, next } = await ask('files', { session_id, limit: 1 });
+    assert.deepEqual([files.map((f) => f.path), next], [['docs/d2.md'], undefined], 'newest first');
+    assert.equal((await ask('files', { session_id })).files.length, 2);
+    assert.deepEqual(await get('documents', ['d1']), ['of d1']);
+    assert.deepEqual(await ask('files_rm', { session_id, what: 'documents', names: ['d1'] }), { kept: ['d1'] });
+    // Nobody else's, and no name that could lead out of the session's own folder.
+    assert.deepEqual((await ask('files', { session_id }, p.second)).files, []);
+    for (const op of ['files_put', 'files_get', 'files_rm'] as const) {
+      assert.equal(await refused(op, { session_id, what: 'transcript', names: ['000000-a'] }, p.second), 'not_found', op);
+      assert.equal(await refused(op, { session_id, what: 'transcript', names: ['../x'] }), 'invalid', op);
+    }
+    const [link] = (await ask('files_get', { session_id, what: 'documents', names: ['d1'] })).links;
+    assert.ok((await fetch(link.url.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')))).status >= 400, 'a link is good for what it was made for');
+  });
+
   // Last: it ends the first person's other sign-ins.
   it('removes a machine for good, and every other sign-in with it', async () => {
     assert.equal(await refused('machines_rm', { id: here }, p.second), 'not_found');

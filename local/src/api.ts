@@ -4,12 +4,13 @@
  * rules. Only signing in is done here: with the link that sf local shows, since there is nobody to send a code to.
  */
 import type { IncomingHttpHeaders } from 'node:http';
-import { API, MAX_REQUEST, OPEN, REQUIRED, STATUS } from '../../api/groups.js';
-import type { ApiError, Discovery, LoginFinishIn, LoginRenewIn, LogoutIn, Operation, SignIn } from '../../api/types.js';
+import { API, MAX_REQUEST, OPEN, OPTIONAL, REQUIRED, STATUS } from '../../api/groups.js';
+import type { ApiError, Discovery, FileLinks, LoginFinishIn, LoginRenewIn, LogoutIn, Operation, SignIn } from '../../api/types.js';
 import type { Db } from './db.js';
 
 export const DISCOVERY = '/.well-known/session-foundry.json';
 const BASE = '/api/v1/';
+const OPERATIONS: readonly Operation[] = [...REQUIRED, ...OPTIONAL.files];
 
 /** What an access token says, as auth.jwt() reads it in the database. */
 export interface Claims { sub: string; session_id: string; email: string; [k: string]: unknown }
@@ -21,18 +22,24 @@ export interface SignIns {
   renew(token: string): Promise<SignIn | undefined>;
   end(who: Claims, others: boolean): Promise<void>;
 }
+/** The files themselves. A name is the path to it in the folder: <person>/<session>/<file>, or .../files/<file> for a document. */
+export interface Files {
+  /** Links that work by themselves for a while, to read files or, those that aren't there yet, to put them. */
+  links(names: string[], put: boolean): Promise<(string | undefined)[]>;
+  rm(names: string[]): Promise<void>;
+}
 export interface Said { status: number; body: unknown; headers?: Record<string, string> }
 
 const no = (code: ApiError['code'], message: string): Said => ({ status: STATUS[code], body: { code, message } });
 
 export class Api {
   /** `changed`: something was written that this computer acts on, by the operation that wrote it. */
-  constructor(private db: Db, private signIns: SignIns, private version: string, private changed: (op: Operation) => void) {}
+  constructor(private db: Db, private signIns: SignIns, private files: Files, private version: string, private changed: (op: Operation) => void) {}
 
   /** The answer to a request, or undefined for one that is for something else here. */
   async answer(url: string, method: string | undefined, path: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said | undefined> {
     if (path === DISCOVERY) {
-      const found: Discovery = { api: API, provider: 'local', package: 'session-foundry', version: this.version, base: url + BASE, operations: [...REQUIRED] };
+      const found: Discovery = { api: API, provider: 'local', package: 'session-foundry', version: this.version, base: url + BASE, operations: [...OPERATIONS] };
       return { status: 200, body: found };
     }
     if (!path.startsWith(BASE)) return undefined;
@@ -42,7 +49,7 @@ export class Api {
   }
 
   private async run(method: string | undefined, name: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said> {
-    const op = REQUIRED.find((r) => r === name);
+    const op = OPERATIONS.find((r) => r === name);
     if (method !== 'POST' || !op) return no('unsupported', `sf local has no ${name}.`);
     const who = this.signIns.who(/^Bearer (.+)$/i.exec(headers.authorization ?? '')?.[1]);
     if (!who && !OPEN.includes(op)) return no('signed_out', 'Not signed in. Open the link that sf local shows.');
@@ -79,8 +86,20 @@ export class Api {
     if (said.status === 200) {
       if (op === 'machines_rm') await this.signIns.end(who!, true);
       this.changed(op);
+      if (op.startsWith('files_')) said.body = await this.fileLinks(op, given, said.body);
     }
     return said;
+  }
+
+  /** The database has said whose folder it is, and which names the caller may have there. */
+  private async fileLinks(op: Operation, given: any, may: any): Promise<FileLinks | { kept: string[] }> {
+    const at = (name: string) => `${may.owner}/${given.session_id}/${given.what === 'documents' ? 'files/' : ''}${name}`;
+    if (op === 'files_rm') {
+      await this.files.rm(given.names.filter((n: string) => !may.kept.includes(n)).map(at));
+      return { kept: may.kept };
+    }
+    const urls = await this.files.links(may.names.map(at), op === 'files_put');
+    return { links: may.names.flatMap((name: string, i: number) => (urls[i] ? [{ name, url: urls[i] }] : [])) };
   }
 
   /** As PostgREST calls it: a function refuses with an error that carries the answer, or sets the status itself. */

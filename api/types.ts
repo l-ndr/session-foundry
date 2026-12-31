@@ -381,14 +381,15 @@ export interface PairClaimOut { ticket?: string; email?: string; wrapped_key?: s
 export interface SessionFile { id: Id; session_id: Id; owner_id?: Id; machine_id?: Id; path: string; name: string; size_bytes: number; updated_at: Time }
 export interface FilesIn { session_id?: Id; limit?: number; next?: Next }
 export interface FilesOut { files: SessionFile[]; next?: Next }
-/** Asks where to put files, by name. Documents are listed by a second call with `documents`, once they are there. */
+/** Asks where to put files, by name: each link takes one PUT. A name that is there already is the same file and gets no link. Documents are listed by a second call with `documents`, once they are there. */
 export interface FilesPutIn { session_id: Id; what: 'transcript' | 'documents'; names?: string[]; documents?: SessionFile[] }
 export interface FilesGetIn { session_id: Id; what: 'transcript' | 'documents'; names?: string[] }
 /** Each link works for a short time and by itself: sf sends no token with it. */
 export interface FileLinks { links: FileLink[]; expires?: Time }
 export interface FileLink { name: string; url: string; headers?: Record<string, string> }
 export interface FilesRmIn { session_id: Id; what: 'transcript' | 'documents'; names: string[] }
-export interface FilesRmOut {}
+/** `kept`: those that stay, because the session still has them. */
+export interface FilesRmOut { kept: string[] }
 
 // ---- Live: to be told at once ----
 

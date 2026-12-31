@@ -8,6 +8,7 @@ type Json = Record<string, any>;
 interface Env {
   url: string;
   anonKey: string;
+  serviceKey?: string;
   embed?: (text: string) => Promise<number[]>;
 }
 
@@ -18,9 +19,9 @@ const VERSION = '{{version}}';
 /** Answered by the database alone. */
 const DIRECT = [
   'keyring_show', 'keyring_save', 'machines', 'machines_save', 'beat', 'ls', 'sessions_save', 'rm', 'restore', 'sync_prune', 'access',
-  'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies',
+  'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies', 'files',
 ];
-const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search'];
+const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live'];
 /**
  * What a long-lived token may ask: exactly what the operations in index.ts give it. It may be where others can read
  * it, so it changes nothing here, and doesn't see keys, the trash, the steps between messages or who is in a team.
@@ -36,6 +37,8 @@ const FOR_TOKENS: Record<string, (given: Json) => Json> = {
     return given;
   },
   store_search: (given) => given,
+  files: (given) => given,
+  files_get: (given) => given,
 };
 const TOKEN_SESSION = [
   'owner_id', 'team_id', 'project', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'state', 'state_at',
@@ -44,7 +47,7 @@ const TOKEN_SESSION = [
 const only = (asked: unknown, may: string[]) => (Array.isArray(asked) ? asked.filter((f) => may.includes(f)) : may);
 const MAX_REQUEST = 2_000_000;
 
-const STATUS = { invalid: 400, signed_out: 401, denied: 403, too_large: 413, busy: 429, unsupported: 501 };
+const STATUS = { invalid: 400, signed_out: 401, denied: 403, not_found: 404, too_large: 413, busy: 429, unsupported: 501 };
 /** An answer that is no success, thrown from wherever it is found. */
 class No extends Error {
   constructor(readonly code: keyof typeof STATUS, message: string, readonly after?: string | null) {
@@ -139,6 +142,69 @@ function database(env: Env, op: string, body: string, authz: string, trace: stri
   });
 }
 
+/** A call to Storage, as the caller unless `key` is given. */
+async function storage(env: Env, method: string, path: string, body: Json, authz: string, key?: string): Promise<{ status: number; body: any }> {
+  const as = key ? { apikey: key, ...(key.startsWith('eyJ') && { authorization: `Bearer ${key}` }) } : { apikey: env.anonKey, authorization: authz };
+  const res = await fetch(`${env.url}/storage/v1/object/${path}`, { method, headers: { ...as, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const said = await res.json().catch(() => undefined);
+  // It often answers 400 and puts the real status in the body.
+  return { status: res.ok ? res.status : Number(said?.statusCode) || res.status, body: said };
+}
+const BUCKET = 'sf-traces';
+const GET_SECONDS = 60;
+const PUT_SECONDS = 7200; // Supabase's own, for a link to put a file
+
+/** Files, once the database has said whose folder it is and which names the caller may have there. */
+async function files(env: Env, op: string, given: Json, may: Json, authz: string): Promise<Json> {
+  const at = (name: string) => `${may.owner}/${given.session_id}/${given.what === 'documents' ? 'files/' : ''}${name}`;
+  const until = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+  if (op === 'files_rm') {
+    const gone = (given.names as string[]).filter((n) => !may.kept.includes(n));
+    const said = gone.length ? await storage(env, 'DELETE', BUCKET, { prefixes: gone.map(at) }, authz) : { status: 200 };
+    if (said.status >= 300) throw new Error(`Storage: ${said.status}`);
+    return { kept: may.kept };
+  }
+  if (!may.names.length) return { links: [] };
+  if (op === 'files_get') {
+    // The database allowed these, a teammate's among them, whose folder the caller's own sign-in doesn't open.
+    const said = await storage(env, 'POST', `sign/${BUCKET}`, { expiresIn: GET_SECONDS, paths: may.names.map(at) }, authz, env.serviceKey);
+    if (said.status >= 300) throw new Error(`Storage: ${said.status}`);
+    const links = said.body.map((l: Json, i: number) => ({ name: may.names[i], url: l.signedURL && `${env.url}/storage/v1${l.signedURL}` }));
+    if (links.some((l: Json) => !l.url)) throw new No('not_found', 'That file is not in the cloud.');
+    return { links, expires: until(GET_SECONDS) };
+  }
+  const links = await Promise.all(may.names.map(async (name: string) => {
+    const said = await storage(env, 'POST', `upload/sign/${BUCKET}/${at(name)}`, {}, authz);
+    if (said.status === 409) return undefined; // it is there
+    if (said.status >= 300) throw new Error(`Storage: ${said.status}`);
+    return { name, url: `${env.url}/storage/v1${said.body.url}`, headers: { 'content-type': 'application/octet-stream' } };
+  }));
+  return { links: links.filter(Boolean), expires: until(PUT_SECONDS) };
+}
+
+/**
+ * Supabase Realtime. The ticket is the caller's own sign-in: whether it may join a topic is for the policies on
+ * realtime.messages to say (schema.sql); that it is a sign-in at all, the database has said (run).
+ */
+function live(env: Env, given: Json, authz: string): Json {
+  const ticket = authz.slice('Bearer '.length);
+  let who: Json;
+  try {
+    who = JSON.parse(atob(ticket.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  } catch {
+    throw new Error('live: the access token is no JWT');
+  }
+  return {
+    url: `${env.url.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
+    ticket, expires: new Date(who.exp * 1000).toISOString(),
+    topics: {
+      ...(given.machine && { machine: `realtime:sf:${given.machine}` }),
+      ...(given.replies && { replies: `realtime:sf-replies:${who.sub}` }),
+      ...(given.screen && { screen: `realtime:sf-screen:${who.sub}:${given.screen}` }),
+    },
+  };
+}
+
 async function run(req: Request, env: Env, op: string, o: Way): Promise<Response> {
   if (req.method !== 'POST' || !(HERE.includes(op) || DIRECT.includes(op))) throw new No('unsupported', `This provider has no ${op}.`);
   const raw = new Uint8Array(await req.arrayBuffer());
@@ -178,6 +244,10 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     if (!(await auth(env, `logout?scope=${others ? 'others' : 'local'}`, { authz }))) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
   };
   if (op === 'logout') return await end(Boolean(given.others)), Response.json({});
+  if (op === 'live') {
+    const known = await database(env, 'ls', '{"ids":[]}', authz, null);
+    return known.ok ? Response.json(live(env, given, authz)) : new Response(await known.text(), { status: known.status, headers: { 'content-type': 'application/json' } });
+  }
   if (lasting) given = FOR_TOKENS[op](given);
   let body = lasting ? JSON.stringify(given) : text;
   if (op === 'store_search') {
@@ -189,6 +259,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   // Marked first, then signed out: if ending the others fails, the same call again does both.
   if (op === 'machines_rm' && said.ok) await end(true);
   if (lasting && op === 'ls' && said.ok) return Response.json(await unsaid(env, await said.json(), authz));
+  if (op.startsWith('files_') && said.ok) return Response.json(await files(env, op, given, await said.json(), authz));
   const headers = new Headers({ 'content-type': 'application/json' });
   const after = said.headers.get('retry-after');
   if (after) headers.set('retry-after', after);

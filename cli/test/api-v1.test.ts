@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
-import { REQUIRED } from '../../api/groups.js';
+import { OPTIONAL, REQUIRED } from '../../api/groups.js';
 import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 
 // What the sf API on Supabase does in its Edge Function (sf-api/v1.ts): signing in, ending sign-ins, tokens and the
@@ -33,9 +33,9 @@ const ask = async (op: string, body: unknown, token?: string, more = {}) => {
 
 test('discovery lists every required operation, and never a direct way to one that needs Auth', async () => {
   const found: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), env)).json();
-  assert.deepEqual([...found.operations].sort(), [...REQUIRED].sort());
+  assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['live updates']].sort());
   const [way] = found.routes;
-  for (const op of ['machines_rm', 'store_search', 'logout', 'login_start']) assert.ok(!way.operations.includes(op), op);
+  for (const op of ['machines_rm', 'store_search', 'logout', 'login_start', 'files_put', 'files_get', 'files_rm', 'live']) assert.ok(!way.operations.includes(op), op);
   assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
 });
 
@@ -120,7 +120,7 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   assert.equal((await ask('store_read', { id: 's', what: 'messages' }, token)).status, 200);
   asked = [];
   const may = ['ls', 'machines', 'store_read', 'store_search', 'login_start', 'login_finish', 'login_renew'];
-  for (const op of REQUIRED.filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
+  for (const op of [...REQUIRED, 'files_put', 'files_rm', 'live'].filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
   assert.ok(asked.every((a) => a.path.startsWith('/rest/v1/sf_tokens')));
   // One that may list a session and not read it gets no word of what was said there.
   const meta = `p1.${JSON.stringify({ title: 'A', lastMessage: 'said' })}`;
@@ -129,6 +129,17 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   delete answers['/rest/v1/rpc/'];
   assert.deepEqual((await ask('ls', {}, token)).body.sessions, [{ id: 'read', meta, progress: 'p1.{}' }, { id: 'listed', meta: 'p1.{"title":"A"}' }]);
   assert.equal((await ask('ls', {}, 'sft_unknown')).body.code, 'signed_out');
+});
+
+test('live gives the topics by name, and the sign-in it was asked with as the ticket', async () => {
+  const jwt = ['{"alg":"none"}', '{"sub":"u1","exp":2000000000}', ''].map((x) => Buffer.from(x).toString('base64url')).join('.');
+  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ status: 401, body: { code: 'PGRST303', message: 'JWT expired' } });
+  assert.equal((await ask('live', { replies: true }, jwt)).status, 401);
+  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: { sessions: [] } });
+  assert.deepEqual((await ask('live', { machine: 'm1', replies: true, screen: 's1' }, jwt)).body, {
+    url: 'ws://sb.test/realtime/v1/websocket?apikey=public&vsn=1.0.0', ticket: jwt, expires: '2033-05-18T03:33:20.000Z',
+    topics: { machine: 'realtime:sf:m1', replies: 'realtime:sf-replies:u1', screen: 'realtime:sf-screen:u1:s1' },
+  });
 });
 
 test('the calls a minute that a project allows count here too', async () => {

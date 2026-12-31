@@ -4072,6 +4072,102 @@ exception when others then
   raise;
 end $$;
 
+-- ---- Files (optional group) ----
+-- The files are in Storage, which only sf-api or sf local can make a link to: here is who may have which. What
+-- these three answer is for them: whose folder it is, and the names in it.
+
+create or replace function public.sf_api_files(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare at jsonb; given integer; wanted integer; docs jsonb[]; keys jsonb[];
+begin
+  perform public.sf_call_start($1);
+  at := ($1 ->> 'next')::jsonb;
+  given := coalesce((at ->> 0)::integer, 0);
+  wanted := public.sf_call_wanted($1);
+  select array_agg(to_jsonb(f) order by f.updated_at desc, f.id), array_agg(jsonb_build_array(f.updated_at, f.id) order by f.updated_at desc, f.id) into docs, keys from (
+    select * from public.sf_files x where ($1 ->> 'session_id' is null or x.session_id = $1 ->> 'session_id')
+      and (at is null or x.updated_at < (at -> 1 ->> 0)::timestamptz or (x.updated_at = (at -> 1 ->> 0)::timestamptz and x.id > at -> 1 ->> 1))
+    order by x.updated_at desc, x.id limit least(1001, wanted - given)) f;
+  return public.sf_call_page('files', coalesce(docs, '{}'), keys, given, wanted);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- The names sent with a request about a session's files, each what sf writes: they become a path.
+create or replace function public.sf_call_names(q jsonb) returns text[]
+language plpgsql stable set search_path = '' as $$
+declare names text[] := public.sf_call_list(q -> 'names');
+begin
+  if q ->> 'what' is null or q ->> 'what' not in ('transcript', 'documents') then perform public.sf_call_refuse('invalid', 'what is transcript or documents.'); end if;
+  if cardinality(names) > 1000 then perform public.sf_call_refuse('invalid', 'At most 1,000 files at once.'); end if;
+  if exists (select 1 from unnest(names) n where n !~ '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') then perform public.sf_call_refuse('invalid', 'That file has a name sf does not write.'); end if;
+  return names;
+end $$;
+-- A session's files that readers are shown: the transcript's in order, or the documents.
+create or replace function public.sf_call_files(s public.sf_sessions, what text) returns text[]
+language sql stable security invoker set search_path = '' as $$
+  select case when what = 'documents' then array(select distinct f.name from public.sf_files f where f.session_id = s.id)
+    when s.chunks like 'p1.%' then array(select jsonb_array_elements_text(substr(s.chunks, 4)::jsonb)) else '{}' end
+$$;
+
+create or replace function public.sf_api_files_put(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare names text[]; id text := $1 ->> 'session_id';
+begin
+  perform public.sf_call_start($1);
+  names := public.sf_call_names($1);
+  if not coalesce(public.sf_session_writable(id), false) then perform public.sf_call_refuse('not_found', 'There is no such session, or its machine was removed.'); end if;
+  if jsonb_array_length(nullif($1 -> 'documents', 'null')) > 0 then
+    if exists (select 1 from jsonb_array_elements($1 -> 'documents') d where d ->> 'session_id' is distinct from id) then
+      perform public.sf_call_refuse('invalid', 'A document is of another session.');
+    end if;
+    insert into public.sf_files as f (id, session_id, machine_id, path, name, size_bytes, updated_at)
+      select d.id, d.session_id, s.machine_id, d.path, d.name, coalesce(d.size_bytes, 0), coalesce(d.updated_at, now())
+      from jsonb_populate_recordset(null::public.sf_files, $1 -> 'documents') d join public.sf_sessions s on s.id = d.session_id
+      on conflict on constraint sf_files_pkey do update set path = excluded.path, name = excluded.name, size_bytes = excluded.size_bytes, updated_at = excluded.updated_at;
+  end if;
+  return jsonb_build_object('owner', (select auth.uid()), 'names', coalesce(to_jsonb(names), '[]'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_files_get(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare names text[]; s public.sf_sessions; owner uuid; act text := case $1 ->> 'what' when 'documents' then 'sf:ReadFiles' else 'sf:ReadTranscript' end;
+begin
+  perform public.sf_call_start($1);
+  names := public.sf_call_names($1);
+  select * into s from public.sf_sessions x where x.id = $1 ->> 'session_id' and x.deleted_at is null;
+  if not found then perform public.sf_call_refuse('not_found', 'There is no such session.'); end if;
+  owner := public.sf_team_read(s.id, act);
+  -- Not raised, so that the refusal stays in the team's log.
+  if owner is null then
+    return public.sf_call_denied(format('Not allowed: %s on that session; %s.', act, case when s.owner_id = (select auth.uid())
+      then 'this token was made without it (sf trust token --action)' else 'a team admin can grant it (sf team grant)' end));
+  end if;
+  return jsonb_build_object('owner', owner, 'names', to_jsonb(array(
+    select f.name from unnest(public.sf_call_files(s, $1 ->> 'what')) with ordinality f(name, i) where names is null or f.name = any (names) order by f.i)));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_files_rm(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' as $$
+declare names text[]; s public.sf_sessions;
+begin
+  perform public.sf_call_start($1);
+  names := public.sf_call_names($1);
+  select * into s from public.sf_sessions x where x.id = $1 ->> 'session_id' and x.owner_id = (select auth.uid());
+  if not found then perform public.sf_call_refuse('not_found', 'There is no such session.'); end if;
+  return jsonb_build_object('owner', s.owner_id, 'kept', to_jsonb(array(select n from unnest(names) n where n = any (public.sf_call_files(s, $1 ->> 'what')))));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
 -- Only for people who are signed in. By name, so that one added above is covered without a word.
 do $$
 declare f regprocedure;

@@ -1881,7 +1881,7 @@
       },
       "FilesPutIn": {
         "type": "object",
-        "description": "Asks where to put files, by name. Documents are listed by a second call with `documents`, once they are there.",
+        "description": "Asks where to put files, by name: each link takes one PUT. A name that is there already is the same file and gets no link. Documents are listed by a second call with `documents`, once they are there.",
         "required": [ "session_id", "what" ],
         "properties": {
           "session_id": { "$ref": "#/components/schemas/Id" },
@@ -1926,7 +1926,12 @@
           "names": { "type": "array", "items": { "type": "string" } }
         }
       },
-      "FilesRmOut": { "type": "object", "properties": {} },
+      "FilesRmOut": {
+        "type": "object",
+        "description": "`kept`: those that stay, because the session still has them.",
+        "required": [ "kept" ],
+        "properties": { "kept": { "type": "array", "items": { "type": "string" } } }
+      },
       "LiveIn": {
         "type": "object",
         "description": "What to be told of: commands for a machine, replies for the caller, or one screen's own channel.",

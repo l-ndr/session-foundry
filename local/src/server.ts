@@ -7,7 +7,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 import type { SignIn } from '../../api/types.js';
@@ -19,6 +19,8 @@ import { Rest, type Answer } from './rest.js';
 
 /** Its form tells supabase-js that it is no JWT; it opens nothing by itself. */
 export const PUBLIC_KEY = 'sb_publishable_sf_local';
+/** Where a file is reached with a link from the API. */
+const LINKS = '/api/files/';
 const BUCKET = 'sf-traces';
 const HOUR = 3600;
 
@@ -74,6 +76,14 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
       return c && rows.length ? issue({ id: c.sub, email: c.email }, c.session_id) : undefined;
     },
     end: async (who, others) => void (await db.query(`delete from auth.sessions where user_id = $1 and id ${others ? '<>' : '='} $2`, [who.sub, who.session_id])),
+  }, {
+    links: (names, put) => Promise.all(names.map(async (name) => {
+      const file = fileOf(name);
+      if (!file || (put && (await stat(file).catch(() => undefined)))) return undefined;
+      const until = String(now() + (put ? HOUR : 60));
+      return `${self.url}${LINKS}${name}?token=${until}.${linkSig(`${put ? 'PUT' : 'GET'} ${name}`, until)}`;
+    })),
+    rm: async (names) => void (await Promise.all(names.map((n) => fileOf(n)).map((f) => f && rm(f, { force: true })))),
   }, String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version), (op) => self.machine?.wrote(op === 'commands_send' ? 'sf_commands' : op === 'live_send' ? 'sf_live' : ''));
   const user = { id: USER.id, email: USER.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
   const session = () => ({ access_token: token('access', HOUR), refresh_token: token('refresh', 365 * 24 * HOUR), expires_in: HOUR, expires_at: now() + HOUR, token_type: 'bearer', user });
@@ -114,12 +124,25 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     if (!file) return no('Object not found', 404);
     if (req.method === 'GET') return read(file);
     if (req.method !== 'POST') return no('Not something sf local does', 405);
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(file, raw, { flag: 'wx', mode: 0o600 }).catch((err) => {
-      if (err.code !== 'EEXIST') throw err;
-    });
+    await put(file, raw);
     return { status: 200, body: { Key: plain } };
   }
+  /** A link the API gave: it says by itself what it is good for and how long. */
+  async function linked(req: IncomingMessage, url: URL, raw: Buffer): Promise<Answer> {
+    const name = url.pathname.slice(LINKS.length);
+    const file = fileOf(name);
+    const [until, sig = ''] = (url.searchParams.get('token') ?? '').split('.');
+    if (!file || !same(sig, linkSig(`${req.method} ${name}`, until)) || Number(until) <= now()) return no('That link has expired', 400);
+    if (req.method === 'GET') return read(file);
+    await put(file, raw);
+    return { status: 200, body: {} };
+  }
+  const put = async (file: string, data: Buffer) => {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(file, data, { flag: 'wx', mode: 0o600 }).catch((err) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+  };
   const read = async (file: string): Promise<Answer> => {
     const data = await readFile(file).catch(() => undefined);
     return data ? { status: 200, body: data } : no('Object not found', 404);
@@ -162,6 +185,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
   async function answer(req: IncomingMessage, url: URL, raw: Buffer): Promise<Answer> {
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     const [, area, , ...parts] = url.pathname.split('/');
+    if (url.pathname.startsWith(LINKS)) return linked(req, url, raw);
     if (area === 'storage') return storage(req, url, raw, bearer);
     const body = raw.length ? JSON.parse(raw.toString()) : undefined;
     if (area === 'auth') return auth(parts.join('/'), url.searchParams, body, bearer);

@@ -41,6 +41,8 @@ export async function functionsProvider(db: Database): Promise<Provider> {
     return { access_token: s.access_token, renew_token: s.refresh_token, expires: new Date(s.expires_at * 1000).toISOString(), person };
   };
 
+  const stored = new Map<string, string>();
+  const links = new Map<string, string>();
   const server = createServer(async (req, res) => {
     const parts: Buffer[] = [];
     for await (const part of req) parts.push(part);
@@ -54,6 +56,20 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       const asked = new Request(address + req.url!.slice('/functions/v1'.length), { method: req.method, headers: req.headers as Record<string, string>, body: req.method === 'GET' ? undefined : raw });
       const got = await handle(asked, { url: address, anonKey: 'public' });
       return say(got.status, await got.text(), Object.fromEntries(got.headers));
+    }
+    // Storage: a link signs a path for one use, and the rest is left to its policies, which are not tested here.
+    const signed = /^\/storage\/v1\/object\/(upload\/sign|sign)\/sf-traces\/(.+)$/.exec(url.pathname);
+    if (url.pathname.startsWith('/storage/')) {
+      if (signed && url.searchParams.has('token')) {
+        if (url.searchParams.get('token') !== links.get(`${signed[1]} ${signed[2]}`)) return say(400, { statusCode: '403', message: 'signature verification failed' });
+        if (req.method === 'PUT') return stored.set(signed[2], raw.toString()), say(200, {});
+        return say(200, stored.get(signed[2])!);
+      }
+      const link = (kind: string, name: string) => (links.set(`${kind} ${name}`, randomUUID()), `/object/${kind}/sf-traces/${name}?token=${links.get(`${kind} ${name}`)}`);
+      if (signed) return stored.has(signed[2]) ? say(400, { statusCode: '409', message: 'The resource already exists' }) : say(200, { url: link('upload/sign', signed[2]) });
+      const body = JSON.parse(raw.toString());
+      if (req.method === 'DELETE') return body.prefixes.forEach((n: string) => stored.delete(n)), say(200, []);
+      return say(200, body.paths.map((n: string) => (stored.has(n) ? { signedURL: link('sign', n) } : { signedURL: null, error: 'Either the object does not exist' })));
     }
     if (req.headers.apikey !== 'public') return say(401, { message: 'No API key found in request' });
     const token = req.headers.authorization?.slice('Bearer '.length);
