@@ -39,7 +39,7 @@ export function summary(s: any, { me, machines, people, teams }: Names): Session
     branch: m.gitBranch ?? null,
     state: needs ? 'waiting' : works ? 'running' : s.state ?? null,
     updated_at: s.updated_at,
-    // What an add-on brought is only read, and sf local's id means nothing to sf in a terminal.
+    // What an add-on brought is only read, and the local provider's id means nothing to sf in a terminal.
     attach: !LOCAL && !theirs && ['claude', 'codex'].includes(s.agent) && machine && machine.platform !== 'web' ? `sf attach ${s.id}` : null,
     ...(LOCAL && { ref: s.native_id }),
     ...(theirs && { owner: people[s.owner_id] ?? null }),

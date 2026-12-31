@@ -75,7 +75,7 @@ export function requireConnection() {
   return connect() ?? die(NOT_SIGNED_IN);
 }
 
-export const NOT_SIGNED_IN = 'This machine is not signed in. Run sf login <address>, or sf-setup first if you have no address yet.';
+export const NOT_SIGNED_IN = 'This machine is not signed in. Run sf login <address>, or sf setup first if you have no address yet.';
 
 export function die(msg: string): never {
   process.stderr.write(`sf: ${msg}\n`);

@@ -40,7 +40,7 @@ const LATE_MS = 75_000;
  * there as the person's own and leave this list; one passed on inside a terminal
  * session never does, so it stays, in its place by time. Without items there is
  * no conversation to put them in: then only what still waits comes back.
- * `by`: another way to give a message, which ends with what became of it (sf local's own, and the sample's).
+ * `by`: another way to give a message, which ends with what became of it (the local provider's own, and the sample's).
  */
 export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | undefined, by?: (words: string) => Promise<string | undefined>): SentBox {
   const [notes, setNotes] = useState<Note[]>([]);

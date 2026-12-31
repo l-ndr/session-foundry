@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 // An app the user connects (the Claude app) that a machine let in: the page that spends the
 // code (web/lib/wire.ts), sf-api, which has the app's token and asks, and the machine that acts
 // for it (remote/browser.ts, service.ts), against each other over the fake Supabase. What the
-// database itself refuses is in setup/test/database.test.ts.
+// database itself refuses is in providers/supabase/test/database.test.ts.
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-app-'));
 process.env.SF_STATE_DIR = path.join(tmp, 'state');
@@ -17,7 +17,7 @@ process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
 const { APP_TOOLS, TOOLS } = await import('../../api/tools.js');
-const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
+const { handle } = await import('../../providers/supabase/functions/sf-api/index.js');
 const { browserKey, createBrowserPairing } = await import('../src/remote/browser.js');
 const { ensureDeviceKey, loadDeviceKey } = await import('../src/remote/device.js');
 const { savePolicy } = await import('../src/remote/policy.js');

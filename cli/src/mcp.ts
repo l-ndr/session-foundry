@@ -22,7 +22,7 @@
  * names to its instructions, and only then are the skill tools that write added
  * here. Other sessions never see the skills.
  *
- * `sf mcp --local` is the same on a running sf local, in place of the signed-in
+ * `sf mcp --local` is the same on the provider that runs on this computer (local.ts), in place of the signed-in
  * provider: this computer's sessions alone, with no account (localTools).
  *
  * Replies and alerts reach the chat by themselves where its agent can take
@@ -38,7 +38,7 @@ import { Events, Tasks, type Need } from './mcp-push.js';
 import type { Api } from './sync/api.js';
 import { cliFile } from './util.js';
 
-/** The tools under sf local (sf mcp --local), where there is one machine: none for looking after others, and new starts here. */
+/** The tools of sf mcp --local, where there is one machine: none for looking after others, and new starts here. */
 export function localTools(machine: string): Record<string, Tool> {
   const { accounts, accounts_add, accounts_login, accounts_rename, accounts_rm, trust, upgrade, ...tools } = TOOLS;
   const { on, ...input } = tools.new.input;
@@ -111,11 +111,11 @@ const CHAT =
   'When the user wants to hear as soon as a session needs them, subscribe to session.needs_you where your client takes MCP events, else call inbox with wait, and again after each answer. ' +
   'Never call status in a loop: one inbox covers every session, and each look counts against a monthly limit.';
 
-const LOCAL = 'This is sf local: the sessions of this computer alone, with nothing in the cloud. A session open in a terminal can be read, not written to; the others can. ';
+const LOCAL = 'This is sf mcp --local: the sessions of this computer alone, with nothing in the cloud. A session open in a terminal can be read, not written to; the others can. ';
 
 export interface BridgeOptions {
   manager?: boolean;
-  /** Under sf local: the name of this machine, the one there is. */
+  /** With --local: the name of this machine, the one there is. */
   local?: string;
   input?: NodeJS.ReadableStream;
   write?: (s: string) => void;

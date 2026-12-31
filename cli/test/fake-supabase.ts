@@ -203,7 +203,7 @@ export function fakeSupabase(maxRows = 1000) {
       return data ? new Response(new Uint8Array(data), { status: 200 }) : missing();
     }
     if (url.pathname === '/rest/v1/rpc/sf_skill_save') {
-      // As setup/supabase/schema.sql's sf_skill_save does it, for one user.
+      // As providers/supabase/schema.sql's sf_skill_save does it, for one user.
       const cur = tables.sf_skills.find((x) => x.name === body.skill_name);
       const fail = (message: string) => new Response(JSON.stringify({ message }), { status: 400 });
       if (body.base != null && (cur?.version ?? 0) !== body.base) return fail(`sf_skill_conflict: ${body.skill_name} is at version ${cur?.version ?? 0}, not ${body.base}`);

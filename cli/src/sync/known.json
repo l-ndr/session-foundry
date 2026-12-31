@@ -3,5 +3,5 @@
   "settings": "supabase.json",
   "host": ".supabase.co",
   "path": "/functions/v1/sf-api",
-  "setup": "sf-setup"
+  "setup": "sf setup --provider supabase"
 }

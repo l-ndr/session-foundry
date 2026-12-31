@@ -3,12 +3,12 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Provider } from '../../api/test/contract.js';
 import type { SignIn } from '../../api/types.js';
-import type { openDb } from '../../local/src/db.js';
-import { handle } from '../../setup/supabase/functions/sf-api/index.js';
+import type { openDb } from '../../providers/local/src/db.js';
+import { handle } from '../../providers/supabase/functions/sf-api/index.js';
 
 /**
  * A Supabase project as far as the API goes, for api/test/contract.ts: the real Edge Function (sf-api) and the real
- * database functions (sf_api_ in setup/supabase/schema.sql), with a stand-in for what Supabase puts around them:
+ * database functions (sf_api_ in providers/supabase/schema.sql), with a stand-in for what Supabase puts around them:
  * PostgREST, which takes the status of an answer from the error or from response.status, and Auth. What the
  * stand-in says to a bad token is what PostgREST says. A database is given as two ways to run SQL.
  */
@@ -19,7 +19,7 @@ export interface Database {
   call(fn: string, body: string, claims: Record<string, unknown>, headers: object): Promise<{ out?: string; status?: string; message?: string; detail?: string }>;
 }
 
-/** sf local's database, which has the same schema. */
+/** The local provider's database, which has the same schema. */
 export const inPglite = (db: Awaited<ReturnType<typeof openDb>>): Database => ({
   sql: async (text) => String(Object.values(((await db.exec(text)) as { rows: object[] }[]).at(-1)?.rows[0] ?? { none: '' })[0]),
   call: (fn, body, claims, headers) =>

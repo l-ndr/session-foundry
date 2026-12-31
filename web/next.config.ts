@@ -27,7 +27,7 @@ const config: NextConfig = {
   // This folder, not the repository above it, which has a lockfile of its own.
   turbopack: { root: import.meta.dirname },
   outputFileTracingRoot: import.meta.dirname,
-  // sf local keeps only what the app runs with (local/src/install.ts), a tenth of what it is built with.
+  // The local provider keeps only what the app runs with (providers/local/src/install.ts), a tenth of what it is built with.
   output: process.env.SF_LOCAL_URL ? 'standalone' : undefined,
   poweredByHeader: false,
   // Next.js would add its own notes to AGENTS.md on every start.

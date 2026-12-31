@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { cloudEvents, handle, loadRedactor, parts, REDACT_VERSION } from '../../setup/supabase/functions/sf-api/index.js';
-import { redactor as built } from '../../setup/src/provision.js';
+import { cloudEvents, handle, loadRedactor, parts, REDACT_VERSION } from '../../providers/supabase/functions/sf-api/index.js';
+import { redactor as built } from '../../providers/supabase/src/provision.js';
 import { redact as native } from '../src/sync/redact.js';
 import { nativeCheck } from '../src/sync/daemon.js';
 import { fakeSupabase } from './fake-supabase.js';

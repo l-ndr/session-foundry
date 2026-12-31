@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
 import { OPTIONAL, REQUIRED } from '../../api/groups.js';
-import { handle } from '../../setup/supabase/functions/sf-api/index.js';
+import { handle } from '../../providers/supabase/functions/sf-api/index.js';
 
 // What the sf API on Supabase does in its Edge Function (sf-api/v1.ts): signing in, ending sign-ins, tokens and the
 // vector of a search. The rest is the database's (api-functions.test.ts). Supabase is a list of answers here.

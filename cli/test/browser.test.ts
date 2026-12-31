@@ -67,7 +67,7 @@ function project(...machines: [id: string, name: string][]) {
 
 /**
  * Lets a browser in, as the page does, with what `machine` left in Supabase for its code. The browser's
- * row is the one app_browser_claim makes of that (the SQL is checked in setup/test/database.test.ts).
+ * row is the one app_browser_claim makes of that (the SQL is checked in providers/supabase/test/database.test.ts).
  */
 async function letIn(p: ReturnType<typeof project>, machine = MACHINE) {
   const { code } = await createBrowserPairing({ keys, cfg: { ...cfg, machineId: machine }, api: p.api });

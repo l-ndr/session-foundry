@@ -1,0 +1,114 @@
+# A tag such as provider-supabase-v1.2.3 (providers/supabase, the version in its package.json) becomes a GitHub
+# release and a version that waits on npm for a maintainer, with no release of sf.
+# docs/releasing.md has the steps. For a pull request that raises a provider's version it only tries
+# every package, as a rehearsal.
+#
+# npm trusts this workflow by name, as it does release.yml. So does sf: a provider's short name runs only what this file
+# built at such a tag (cli/src/provider-setup.ts), so its name and the tags' form stay as they are.
+name: provider
+on:
+  push:
+    tags: ['provider-*-v[0-9]*']
+  pull_request:
+    paths: ['providers/*/package.json'] # it has the version
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  release:
+    name: is it a release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - id: version
+        run: |
+          build=$(bash .github/scripts/is-release.sh 'providers/*/package.json')
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+  build:
+    needs: release
+    if: needs.release.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read # to check who built the redactor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      # No npm cache: nothing another workflow could have written goes into a release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - name: The tag is package.json's version, on main
+        if: github.event_name == 'push'
+        run: |
+          provider=${GITHUB_REF_NAME%-v[0-9]*} provider=${provider#provider-}
+          test "$GITHUB_REF_NAME" = "provider-$provider-v$(node -p 'require(`./providers/${process.argv[1]}/package.json`).version' "$provider")" || { echo "::error::the tag and the provider's version differ"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          echo "PROVIDER=$provider" >> "$GITHUB_ENV"
+      # A release takes what native.yml published; a rehearsal builds it, since it may be newer than any release.
+      - run: |
+          npm ci && npm run build
+          if [ "$GITHUB_EVENT_NAME" = push ]; then node cli/native/get.mjs --all; else rustup target add wasm32-unknown-unknown && npm run native; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # As release.yml checks the native programs: the redactor runs on people's projects.
+      - name: The redactor is the one native.yml built
+        if: ${{ github.event_name == 'push' && !github.event.repository.private }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module -e '
+            import { writeFileSync } from "node:fs";
+            import wasm from "./cli/native/bin/redact.wasm.js";
+            writeFileSync(process.argv[1], Buffer.from(wasm, "base64"));' "$RUNNER_TEMP/sf-redact.wasm"
+          gh attestation verify "$RUNNER_TEMP/sf-redact.wasm" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/native.yml" --source-ref refs/heads/main
+      - run: npm test
+      - run: |
+          mkdir out
+          for dir in providers/${PROVIDER:-*}/; do npm pack "$(node providers/pack.mjs "$(basename "$dir")")" --pack-destination out; done
+      - run: for file in out/*.tgz; do bash .github/scripts/check-provider.sh "$file"; done
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: package, path: out/*.tgz }
+  github:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package, path: out }
+      - name: Release notes from the commits to its folder
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && exit 0 # run again after npm failed
+          tag=${GITHUB_REF_NAME%-v[0-9]*}
+          last=$(git describe --tags --abbrev=0 --match "$tag-v[0-9]*" "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          git log --no-merges --format='- %s' "${last:+$last..}$GITHUB_REF_NAME" -- "providers/${tag#provider-}" > notes.md
+          # "Latest" stays sf's own release.
+          gh release create "$GITHUB_REF_NAME" out/*.tgz --verify-tag --latest=false --notes-file notes.md
+  npm:
+    if: github.event_name == 'push' && !github.event.repository.private
+    needs: github
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package, path: out }
+      - run: npm stage publish ./out/*.tgz --access public

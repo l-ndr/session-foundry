@@ -31,7 +31,7 @@ test('nothing in sf or the web app names a provider or its own ways', () => {
     readFileSync(path.join(root, file), 'utf8').split('\n').forEach((line, i) => {
       // The redactor knows many services' keys by their shape, and says of what it removed whose it was.
       if (/plain\("supabase_key"/.test(line)) return;
-      if (/supabase|postgrest|\/rest\/v1|\/functions\/v1|\/storage\/v1|\/auth\/v1|sf-api\b|sf-setup --/i.test(line)) found.push(`${file}:${i + 1}: ${line.trim().slice(0, 120)}`);
+      if (/supabase|postgrest|\/rest\/v1|\/functions\/v1|\/storage\/v1|\/auth\/v1|sf-api\b/i.test(line)) found.push(`${file}:${i + 1}: ${line.trim().slice(0, 120)}`);
     });
   }
   assert.ok(seen > 100, `${seen} files`);

@@ -25,9 +25,9 @@ here too (the security rules above all), except where this file differs.
   `gate` (`lib/gate.ts`), which refuses what comes from another site; never give a page's script more than `lib/relay.ts` does.
 - **A failed read leaves the open page alone.** Wrap a page that reads in `kept` (`components/dash.tsx`): what
   was typed there and its live screen stay, with a notice, until a read works again.
-- **`sf local` runs this app too** (`LOCAL` in `lib/local.ts`), for one machine and with no
+- **The local provider runs this app too** (`LOCAL` in `lib/local.ts`), for one machine and with no
   account: only Now, Sessions, a session's page and starting one (`IN_LOCAL` in `proxy.ts`), no Attach. What acts there
-  (`components/here.tsx`) is an sf command run by sf local (`act` in `app/app/here.ts`), not a browser's sealed one (`lib/live.ts`). Its settings come when it starts, not from the build.
+  (`components/here.tsx`) is an sf command run by that provider (`act` in `app/app/here.ts`), not a browser's sealed one (`lib/live.ts`). Its settings come when it starts, not from the build.
 - **Look before you send.** `npm run demo` shows every page with sample data and no
   accounts. Keep it true for a new page (`lib/demo.ts`).
 - Before a pull request: `npm test` and `npm run build`, which checks the types too.

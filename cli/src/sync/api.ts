@@ -6,7 +6,8 @@ import type { ApiError as Refusal, Discovery, FileLink, Operation, Operations, P
 import { makeStateDir, sfStateDir, writeJson, writePrivate } from '../util.js';
 import { deleteSecret, getSecret, setSecret } from './credstore.js';
 import { lightFetch } from './http.js';
-import { DISCOVERY, known, PACKAGE_NAME, setupCommand, siteOf, type ProviderConfig } from './provider.js';
+import { DISCOVERY, known, setupCommand, siteOf, type ProviderConfig } from './provider.js';
+import { PACKAGE_NAME } from '../npm.js';
 
 /**
  * sf's client for the sf API (api/openapi.json): the one way it reaches the server at the address this machine is
@@ -64,6 +65,17 @@ export async function untilAnswered<T>(ask: () => Promise<T>, o: { end?: number;
 interface Found extends Pick<Discovery, 'base' | 'operations' | 'routes' | 'package'> { address: string; at: number }
 
 interface Session { access: string; renew: string; expires: number; person?: Person }
+
+function saveTokens(s: Session) {
+  setSecret('refresh-token', s.renew);
+  // The background work signs in with this while it lasts, instead of spending the one-time token each time.
+  // A space between the two, not a tab: macOS's `security -w` prints a value with a control
+  // character as hex, so it would never read back and every command would sign in again.
+  setSecret('access-token', `${s.expires} ${s.access}`);
+}
+
+/** A sign-in that came another way than through the API (local.ts). */
+export const saveSignIn = (s: SignIn) => saveTokens({ access: s.access_token, renew: s.renew_token, expires: Math.floor(Date.parse(s.expires) / 1000) });
 
 const seconds = () => Math.floor(Date.now() / 1000);
 
@@ -325,11 +337,7 @@ export class Api {
   /** Commits the sign-in, once the key is there and this machine is registered. */
   saveSession() {
     if (!this.session?.renew) throw new ApiError('Not signed in. Run sf login.', 'signed_out', 401);
-    setSecret('refresh-token', this.session.renew);
-    // The background work signs in with this while it lasts, instead of spending the one-time token each time.
-    // A space between the two, not a tab: macOS's `security -w` prints a value with a control
-    // character as hex, so it would never read back and every command would sign in again.
-    setSecret('access-token', `${this.session.expires} ${this.session.access}`);
+    saveTokens(this.session);
     this.pendingLogin = false;
   }
 

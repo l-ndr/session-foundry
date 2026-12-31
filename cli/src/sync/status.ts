@@ -5,14 +5,19 @@ import { backend } from './credstore.js';
 import { connect } from './connect.js';
 import { serviceStatus } from './daemon.js';
 import { missing, REQUIRED } from '../../../api/groups.js';
+import { installedProviders } from '../provider-setup.js';
 import { providerUpdate } from '../update.js';
 import { signInEnded } from './api.js';
 import { loadProvider, setupCommand } from './provider.js';
 
 /** What `sf doctor` says of sync from this machine alone. `ended`: the provider no longer takes the sign-in saved here (cloudStatus). */
 export function syncStatus(ended = false): Check[] {
+  return [...signedIn(ended), ...installedProviders().map((p) => ({ ok: true, label: `Set up a provider with ${stripControl(`${p.package} ${p.version} (${p.integrity}), from ${p.from}`)}` }))];
+}
+
+function signedIn(ended: boolean): Check[] {
   const cfg = loadProvider();
-  if (!cfg) return [{ ok: false, label: 'Sync with your other machines: not set up', fix: 'Run sf trust machine on a machine that is set up: it shows a code and the sf login command. First machine: sf login sessionfoundry.ai, or run sf-setup for a provider of your own.', who: 'user', optional: true }];
+  if (!cfg) return [{ ok: false, label: 'Sync with your other machines: not set up', fix: 'Run sf trust machine on a machine that is set up: it shows a code and the sf login command. First machine: sf login sessionfoundry.ai, or sf setup for a provider of your own.', who: 'user', optional: true }];
   const checks: Check[] = [{ ok: true, label: `Signed in to ${new URL(cfg.address).hostname}` }];
   const conn = connect();
   checks.push(

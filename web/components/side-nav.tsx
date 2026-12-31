@@ -19,7 +19,7 @@ const TEAM = { href: '/app/team', label: 'Team', icon: 'team' } as const;
 const LIVE = 9;
 
 /**
- * team: how many invites wait, or null for someone Team is not for. local: only what sf local has. skills: whether the provider keeps them. live: the sessions to jump to.
+ * team: how many invites wait, or null for someone Team is not for. local: only what the local provider has. skills: whether the provider keeps them. live: the sessions to jump to.
  * What could not be read this time is left out, and stays as it was.
  */
 export function SideNav({ local, skills, ...read }: { waiting?: number; team?: number | null; local: boolean; skills: boolean; live?: { id: string; title: string; group: string }[] }) {

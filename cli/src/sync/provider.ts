@@ -83,9 +83,6 @@ export function siteOf(url: string): string {
 /** What brings a provider up to date: its own setup program, by the short name that sf's own packages have. */
 export const setupCommand = (pkg: string) => `sf setup --provider ${pkg.replace(/^session-foundry-(?=[a-z0-9-]+$)/, '')}`;
 
-/** The name of a package on npm, and nothing else that could be said in its place. */
-export const PACKAGE_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]{0,100}$/;
-
 /** Where a provider says what it is and where its operations are. */
 export const DISCOVERY = '/.well-known/session-foundry.json';
 

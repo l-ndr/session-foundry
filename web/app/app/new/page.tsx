@@ -8,7 +8,7 @@ import { sf } from '@/lib/sf';
 
 export const metadata: Metadata = { title: 'New session' };
 
-// Starting a session, in sf local: the folders and accounts to choose from are those of the latest sessions.
+// Starting a session, in the local provider: the folders and accounts to choose from are those of the latest sessions.
 
 const FOLDERS = 20;
 

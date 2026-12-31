@@ -121,7 +121,7 @@ jobs:
           want=$(node -p 'require("./package.json").version')
           cd "$RUNNER_TEMP"
           test "$(sf --version)" = "$want"
-          sf-setup --help
+          sf setup --help
           sf ls --all --json
       # The build checks the types too.
       - name: Test and build the web app

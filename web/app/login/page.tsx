@@ -58,7 +58,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<Re
         <div className="card stack" style={{ padding: 32, borderRadius: 22, '--gap': '12px' } as React.CSSProperties}>
           <h1 className="serif" style={{ fontSize: 40, textAlign: 'center', lineHeight: 1 }}>{coding ? 'Check your email' : LOCAL ? 'Your sessions' : 'Sign in'}</h1>
           <p style={{ textAlign: 'center', fontSize: 15, marginBottom: 10 }}>
-            {coding ? <>We sent a code to <b style={{ color: 'var(--ink)' }}>{email}</b>. If the email has a link instead, open it in this browser.</> : LOCAL ? <>Open the link that <code>sf local</code> shows in its terminal. After that, this address is enough.</> : SIGN_IN_LINE}
+            {coding ? <>We sent a code to <b style={{ color: 'var(--ink)' }}>{email}</b>. If the email has a link instead, open it in this browser.</> : LOCAL ? <>Open the link that <code>sf setup --provider local</code> shows in its terminal. After that, this address is enough.</> : SIGN_IN_LINE}
           </p>
           {error && !LOCAL && <p role="alert" className="alert">{Object.hasOwn(ERRORS, error) ? ERRORS[error] : ERRORS.oauth}</p>}
           {LOCAL ? null : coding ? (

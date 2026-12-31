@@ -225,7 +225,7 @@ test('the hot operations take the way the provider gives for them, with its head
 test('a project from before there was an API says what to run', { skip }, async () => {
   const m = await machine('older', (q) => (q.op === 'session-foundry.json' ? { status: 404, body: { error: 'No such operation.' } } : undefined));
   try {
-    assert.match((await m.sync()).error, /is older than this sf: run sf-setup/);
+    assert.match((await m.sync()).error, /is older than this sf: run sf setup --provider supabase/);
   } finally {
     m.close();
   }

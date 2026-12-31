@@ -27,7 +27,7 @@ export interface Session {
   updated_at: string;
   /** What to type to work with it live (sf attach <id>); null for a teammate's session. */
   attach: string | null;
-  /** What to call it in a terminal, where that is not its id here (sf local). */
+  /** What to call it in a terminal, where that is not its id here (the local provider). */
   ref?: string;
   /** A teammate's session, seen through a team grant: whose it is, and the team and project. */
   owner?: string | null;
@@ -35,7 +35,7 @@ export interface Session {
   project?: string | null;
   last_message?: string | null;
   progress?: Progress | null;
-  /** What it waits on, where this page can answer it (sf local). */
+  /** What it waits on, where this page can answer it (the local provider). */
   waiting?: Waiting | null;
 }
 /** request: the id an answer names, so that it answers this and nothing that came after. */
@@ -205,9 +205,9 @@ export async function sf<K extends keyof Ops>(op: K, input: Ops[K][0]): Promise<
   return DEMO ? demo(op, input) as Ops[K][1] : RUN[op](input);
 }
 
-/** An sf command run on this computer, which only sf local does. */
+/** An sf command run on this computer, which only the local provider does. */
 export async function here(command: string, given: Record<string, unknown>) {
-  if (!LOCAL) throw new SfError('Only sf local can do this.', 404);
+  if (!LOCAL) throw new SfError('Only the provider on this computer can do this.', 404);
   return localCommand(command, given, await token());
 }
 

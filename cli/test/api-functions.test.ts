@@ -1,11 +1,11 @@
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { contract } from '../../api/test/contract.js';
-import { openDb } from '../../local/src/db.js';
+import { openDb } from '../../providers/local/src/db.js';
 import { functionsProvider, inPglite, type Database } from './api-functions.js';
 import { startPg } from './pg.js';
 
-/** The contract, answered by what sf puts in a Supabase project (sf-api and the database functions): in a real Postgres where there is one, and in the one inside Node (sf local's). */
+/** The contract, answered by what sf puts in a Supabase project (sf-api and the database functions): in a real Postgres where there is one, and in the one inside Node (the local provider's). */
 
 const { pg } = startPg();
 if (pg) {
@@ -23,7 +23,7 @@ if (pg) {
 }
 
 contract('Supabase, in PGlite', async () => {
-  const db = await openDb(fileURLToPath(import.meta.url));
+  const db = await openDb();
   const provider = await functionsProvider(inPglite(db));
   return { ...provider, close: async () => (await provider.close?.(), await db.close()) };
 });

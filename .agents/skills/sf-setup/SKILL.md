@@ -13,7 +13,7 @@ theirs: signing in, secrets, and yes or no to what changes their machine.
 and lets them control sessions on one machine from another.
 
 If the user only wants to look at this machine's sessions in a browser, none of this is
-needed: once sf is installed, `sf local` in their own terminal shows them, without an account, and lets
+needed: once sf is installed, `sf setup --provider local` in their own terminal shows them, without an account, and lets
 them start, answer, stop and delete them there. While it runs, `sf mcp --local` gives an agent the same.
 
 ## Who does what
@@ -21,7 +21,7 @@ them start, answer, stop and delete them there. While it runs, `sf mcp --local` 
 | You | The user, in their own terminal or browser |
 | --- | --- |
 | Check Node and git, clone, build, link | Sign in to GitHub, Claude Code and Codex |
-| Give the user the exact command for their part | First machine: create the Supabase project, and run `sf-setup` with an access token |
+| Give the user the exact command for their part | First machine: create the Supabase project, and run `sf setup --provider supabase` with an access token |
 | Say what comes next | `sf login`: the one-time code, saving the recovery code, yes or no to remote control |
 | Check that everything works | `sf trust`: letting anything in, or removing it |
 
@@ -29,7 +29,7 @@ Ground rules:
 
 - **Never** ask for the recovery code, an access token, the
   one-time code or the emailed code in the chat, and never pass them as arguments or environment
-  variables. `sf-setup`, `sf login` and `sf trust machine` need a real terminal and
+  variables. `sf setup`, `sf login` and `sf trust machine` need a real terminal and
   stop without one. Give the user the exact command, say what it will
   ask, and wait for them to say it's done.
 - Never fetch or use a secret or `service_role` key; `sf` refuses them.
@@ -93,15 +93,16 @@ git clone https://github.com/l-ndr/session-foundry && cd session-foundry
 npm install
 npm run build
 npm run native     # sf's native program, which background sync needs; built with Rust, or downloaded
-npm link           # puts `sf` and `sf-setup` on PATH
+npm link           # puts `sf` on PATH
 sf doctor
 ```
 
-If `sf-setup` reports a missing, damaged or outdated redactor, run
+In a clone, `sf setup` makes a provider's package from the clone itself. If it says that files are
+not there, or reports a missing, damaged or outdated redactor, run `npm run build` and
 `npm run native` in the checkout. For an unpublished version, use Rust
 with `rustup target add wasm32-unknown-unknown`. The check runs before
 the database changes. Give `--project` a ref or a plain project URL.
-If PostgreSQL rolls back setup after a deadlock, sf-setup retries twice.
+If PostgreSQL rolls back setup after a deadlock, the setup retries twice.
 If it still fails, wait for active uploads to finish and run it again.
 
 Don't skip `npm link`: without it `sf` is "command not found". A terminal
@@ -113,7 +114,7 @@ there.
 If `npm link` fails with a permissions error, don't use sudo. Either set a
 user prefix (`npm config set prefix ~/.local` and make sure `~/.local/bin` is
 on PATH) and retry, or use `node <repo>/dist/cli/src/cli.js` wherever these steps
-say `sf` (`dist/setup/src/cli.js` for `sf-setup`) and tell the user how to add an alias.
+say `sf` and tell the user how to add an alias.
 
 `sf accounts --json` should list the user's Claude Code and Codex logins, each
 with `state` `signed-in`. Agents they don't use can be missing. For one that is
@@ -131,14 +132,17 @@ The user creates a project at https://supabase.com/dashboard/new, if they have
 none for this. Then **the user runs**, in their own terminal:
 
 ```sh
-sf-setup --email <their email>
+sf setup --provider supabase --email <their email>
 ```
+
+sf says which package that is and asks before it downloads and runs it: only the user can
+answer that, and sf refuses to run it for an agent. A short name such as `supabase` runs only what sf's own repository built.
 
 Use a dedicated project. If sf finds unrelated users or tables it requires the person
 to type the project ref in a terminal. Explain that the email allowlist applies to
 every new sign-up in that project. Never confirm on the person's behalf.
 
-It asks for a Supabase access token from
+The setup then asks for a Supabase access token from
 https://supabase.com/dashboard/account/tokens (unless `SUPABASE_ACCESS_TOKEN`
 or the Supabase CLI's login has one) and which project to use, and sets up the
 database and the Edge Functions. It keeps the token only if the user says yes
@@ -146,7 +150,7 @@ database and the Edge Functions. It keeps the token only if the user says yes
 belongs to a machine that is set up, this one should join instead (step 4).
 
 It ends with the `sf login` command for this machine and a one-time code (10 minutes;
-`sf-setup --email <their email>` again shows a new one). **The user runs
+`sf setup --provider supabase --email <their email>` again shows a new one). **The user runs
 that** in the same terminal. It:
 
 1. Asks for the code. They type it, it never goes in the chat.
@@ -165,7 +169,7 @@ token") does the same by hand.
 **The user runs**, in their own terminal, the command that `sf trust machine` showed on the other machine:
 
 ```sh
-sf login <project-ref>.supabase.co     # or a website, such as sessionfoundry.ai
+sf login <project-ref>.supabase.co/functions/v1/sf-api     # or a website, such as sessionfoundry.ai
 ```
 
 Give it with the real address they pasted, never a made-up one. It asks for the one-time code
@@ -178,8 +182,8 @@ too, but brings no key for remote control. So sf then asks for their recovery co
 one to save on the first machine. If they lost it, `sf trust recovery` on a machine that is in
 makes a new one, but a code from `sf trust machine` there needs none.
 
-Someone they let into their own project with `sf-setup --email <address>` can also sign in with
-`sf login <project-ref>.supabase.co --email <address>` and the code from the email. If the email has a link, they
+Someone they let into their own project with `sf setup --provider supabase --email <address>` can also sign in with
+`sf login <project-ref>.supabase.co/functions/v1/sf-api --email <address>` and the code from the email. If the email has a link, they
 copy it without opening it and paste it.
 
 ## 5. Finish
@@ -243,8 +247,8 @@ tell them the exact path. It can be needed again after an update. If
 the fix `sf doctor` gives for background sync is `kill <pid>`, a run hangs: do
 that, then check the log.
 
-If an sf command says the Supabase project is older than this sf, the user runs
-`sf-setup` (see "Updating sf on a machine" below).
+If an sf command says the provider is older than this sf, the user runs
+the command it names (see "Updating sf on a machine" below).
 
 ## 6. Check that the machines reach each other
 
@@ -283,9 +287,9 @@ the steps by hand instead (`git pull && npm install && npm run build`,
 still says the native program is missing or out of date after `npm run native`,
 nothing uploads; say so rather than work around it.
 
-Some updates need a newer Supabase project too. `sf upgrade` and `sf doctor` say
-so. Then **the user runs** `sf-setup` in their own terminal, once, on any machine
-that is signed in: it finds the project itself, and asks for a Supabase access
+Some updates need a newer provider too. `sf upgrade` and `sf doctor` say
+so, with the command. Then **the user runs** that in their own terminal, once, on any machine
+that is signed in. For a Supabase project it is `sf setup --provider supabase`: it finds the project itself, and asks for a Supabase access
 token unless `SUPABASE_ACCESS_TOKEN`, the Supabase CLI's login or the credential
 store has one. Never ask for the token yourself.
 

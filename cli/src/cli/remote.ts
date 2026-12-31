@@ -83,7 +83,7 @@ export function pickup(client: RemoteClient, m: Pick<TrustedMachine, 'id' | 'nam
   // This machine is the one asking, so it is on.
   const here = m.id === client.self;
   const seen = here ? undefined : client.lastSeen(m.id);
-  // sf local takes commands itself, the moment they are there.
+  // A provider here takes commands itself, the moment they are there.
   if (process.env.SF_LOCAL) return { pickupSeconds: 1, text: 'It is picked up at once.' };
   return seen && !isOnline(seen)
     ? { pickupSeconds: null, text: `${safe(m.name)} is offline (last seen ${relativeTime(seen)}), so this waits until it is back (kept for ${lasts}).` }

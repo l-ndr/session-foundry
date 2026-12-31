@@ -450,7 +450,7 @@ test('push stops with instructions when an older sf set the project up, and when
     String(url).endsWith('/store_write')
       ? new Response(JSON.stringify({ code: 'unsupported', message: 'There is no store_write here.' }), { status: 501 })
       : real(url, init)) as any;
-  await assert.rejects(p.sync(), /run sf-setup/);
+  await assert.rejects(p.sync(), /run sf setup --provider supabase/);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 0);
   assert.equal((await p.sync()).sessions, 1, 'the lock was released');

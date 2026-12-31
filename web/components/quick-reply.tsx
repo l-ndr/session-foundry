@@ -4,7 +4,7 @@ import type { Waiting } from '@/lib/sf';
 import { Composer, Fate, pretend, useSent } from './chat';
 import { Asks, writeHere } from './here';
 
-/** Answers a session from the Now page. Once the agent is back at work, the page moves it to Working. here: in sf local, which knows what it waits on. */
+/** Answers a session from the Now page. Once the agent is back at work, the page moves it to Working. here: in the local provider, which knows what it waits on. */
 export function QuickReply({ session, machine, agent, sample, here, waiting }: { session: string; machine: string; agent: string; sample: boolean; here: boolean; waiting?: Waiting | null }) {
   const sent = useSent(session, undefined, sample ? pretend : here ? writeHere(session, waiting) : undefined);
   return (

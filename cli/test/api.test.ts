@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { brotliCompressSync } from 'node:zlib';
-import { handle, OPS } from '../../setup/supabase/functions/sf-api/index.js';
+import { handle, OPS } from '../../providers/supabase/functions/sf-api/index.js';
 import { mcpBridge } from '../src/mcp.js';
 import { TOOLS } from '../../api/tools.js';
 import { shortHash } from '../src/util.js';

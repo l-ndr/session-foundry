@@ -6,7 +6,7 @@ import path from 'node:path';
 /**
  * A throwaway Postgres with just enough of Supabase (auth.uid(), auth.jwt(),
  * auth.sessions, the anon/authenticated roles, Storage's tables, realtime.send) to load
- * setup/supabase/schema.sql and check its policies and functions for real, which the
+ * providers/supabase/schema.sql and check its policies and functions for real, which the
  * fake REST server in fake-supabase.ts can't. pg_cron is a stand-in too. Every
  * user is signed in from the start, in a session with the user's own id, which
  * `as` puts in the token; a test ends that sign-in by deleting the row from
@@ -108,7 +108,7 @@ export function startPg(): { pg?: Pg; why?: string } {
     stop();
     return { why: `pgvector is missing: ${(err as Error).message.slice(0, 200)}` };
   }
-  let schema = readFileSync(new URL('../../../setup/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
+  let schema = readFileSync(new URL('../../../providers/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
   // halfvec came in pgvector 0.7; older ones (Ubuntu 24.04 ships 0.6) get vector, which works the same here.
   if (!run(`select 1 from pg_type where typname = 'halfvec'`)) schema = schema.replace(/halfvec_cosine_ops/g, 'vector_cosine_ops').replace(/halfvec/g, 'vector');
   try {

@@ -5,8 +5,8 @@ import { refreshAgents } from './remote/switch.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck, runnerFile } from './sync/daemon.js';
 import type { Discovery } from '../../api/types.js';
-import { fetchWithin } from './sync/http.js';
-import { PACKAGE_NAME, setupCommand } from './sync/provider.js';
+import { onNpm, PACKAGE_NAME, run, VERSION_NUMBER } from './npm.js';
+import { setupCommand } from './sync/provider.js';
 import { cliFile, oldNode, PACKAGE_ROOT, stripControl } from './util.js';
 
 /**
@@ -23,14 +23,6 @@ const BRANCH = 'main';
 export interface Updated {
   from: string;
   to: string;
-}
-
-function run(cmd: string, args: string[], cwd: string, o: SpawnSyncOptions = {}): string {
-  // npm is a .cmd script on Windows, which only starts through a shell.
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' && cmd === 'npm', ...o });
-  if (r.error) throw new Error(`${cmd} ${args.join(' ')}: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed${r.stderr ? `: ${String(r.stderr).trim().split('\n').slice(-3).join(' ')}` : ''}`);
-  return String(r.stdout ?? '').trim();
 }
 
 /** Output goes to the terminal, or with the rest of the log when sf updates itself in the background. */
@@ -190,25 +182,15 @@ export async function finish(): Promise<void> {
   }
 }
 
-const REGISTRY = 'https://registry.npmjs.org';
-
 /**
  * Whether the package that set the provider up has a newer version, or takes back the one it runs: that is how
  * its makers announce a security fix (npm deprecate). sf keeps no list of providers or versions; npm is asked about the
  * package the provider itself names, and told nothing else. One that names none is not for its people to update.
  * Without an answer nothing is said.
  */
-export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl: typeof fetch = fetchWithin(5000, 0)): Promise<{ label: string; fix: string } | undefined> {
-  if (!pkg || !PACKAGE_NAME.test(pkg) || !/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) return undefined;
-  const about = async (v: string): Promise<{ version?: unknown; deprecated?: unknown } | undefined> => {
-    try {
-      const res = await fetchImpl(`${REGISTRY}/${pkg.replace('/', '%2f')}/${v}`);
-      return res.ok ? ((await res.json()) as object) : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  const [latest, now] = await Promise.all([about('latest'), about(version)]);
+export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl?: typeof fetch): Promise<{ label: string; fix: string } | undefined> {
+  if (!pkg || !PACKAGE_NAME.test(pkg) || !VERSION_NUMBER.test(version)) return undefined;
+  const [latest, now] = await Promise.all([onNpm(pkg, 'latest', fetchImpl), onNpm(pkg, version, fetchImpl)]);
   const fix = `Run ${setupCommand(pkg)} in a terminal, on one machine`;
   if (typeof now?.deprecated === 'string' && now.deprecated) return { label: `Your provider runs ${pkg} ${version}, which must not be used any more: ${stripControl(now.deprecated).slice(0, 300)}`, fix };
   if (typeof latest?.version === 'string' && newer(latest.version, version)) return { label: `Your provider runs ${pkg} ${version}, and ${stripControl(latest.version)} is out`, fix };

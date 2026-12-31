@@ -17,7 +17,7 @@ claude mcp add sf -- sf mcp
 codex mcp add sf -- sf mcp
 ```
 
-Without an account, for this computer only: keep [`sf local`](web-app.md#on-one-computer-without-an-account)
+Without an account, for this computer only: keep [`sf setup --provider local`](web-app.md#on-one-computer-without-an-account)
 running and add `sf mcp --local` instead.
 
 Then ask that chat what is going on. It shows what each session wants and passes

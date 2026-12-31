@@ -311,8 +311,8 @@ sf replies --json --wait 15        # kind "upgrade": "done" with what changed, o
 
 Every machine signed in to the project takes it, remote control on or off.
 It may take a few minutes after pickup (npm, build, native program). If the
-`text` says the Supabase project is older than sf, the user runs `sf-setup` in a
-terminal on one machine (it needs a Supabase access token).
+`text` says the provider has an update, the user runs the command it names
+(`sf setup --provider ...`) in a terminal on one machine.
 
 ## Sign agent accounts in again
 

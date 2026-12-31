@@ -102,7 +102,7 @@ const FRESH_RETRY_MS = 3000;
 export const ATTACH_LEASE_MS = 150_000;
 /** Sessions followed for viewers at once, so watching can't load a busy machine. */
 const MAX_ATTACHED = 8;
-// sf local has no hooks in the sessions a person opens (local/src/machine.ts), so it can only say where to answer.
+// A provider here has no hooks in the sessions a person opens (here.ts), so it can only say where to answer.
 const LOCAL = Boolean(process.env.SF_LOCAL);
 const TERMINALS_OFF = LOCAL ? 'that session is open in a terminal: write to it there, or close it and send this again' : 'that session is open in a terminal on this machine; run "sf remote on" there to let messages reach it';
 const NO_HOOKS = LOCAL ? 'If it is open in a terminal, write to it there' : 'If it is open in a terminal there, run "sf remote on" there and start it again, or fork it with sf fork';

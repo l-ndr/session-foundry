@@ -79,6 +79,9 @@ async function main(argv: string[]) {
   if (argv.join(' ') === 'daemon install' && process.env.SF_INSTALL_IF_CHANGED) return void process.stdout.write(`${installService()}\n`);
   // An add-on's command: what comes after its name is its own to read, --help too.
   if (argv[0] && !flagsFor(argv) && (await import('./addons.js')).runAddon(argv[0], argv.slice(1))) return;
+  // A provider's setup program reads what comes after the provider, --help too.
+  const setup = argv[0] === 'setup' ? /^--provider(?:=(.*))?$/s.exec(argv[1] ?? '') : null;
+  if (setup) return (await import('./provider-setup.js')).setUpProvider(setup[1] === undefined ? argv.slice(2) : [setup[1], ...argv.slice(2)]);
   const { flags: v, pos } = parseCli(argv);
   if (v.help) return void process.stdout.write(pos[0] ? commandHelp(pos[0]) : OVERVIEW + (await import('./addons.js')).addonLines());
   if (v.version) return void process.stdout.write(`${VERSION}\n`);
@@ -304,8 +307,8 @@ async function main(argv: string[]) {
       onlyThere(v, 'here sf upgrade says what it does as it goes.', '--on <machine> or --all');
       return (await import('./update.js')).upgrade();
 
-    case 'local':
-      return (await import('../../local/src/local.js')).local();
+    case 'setup':
+      die('usage: sf setup --provider <name, package or folder>');
 
     case 'login': {
       const { login, webLink } = await import('./sync/signin.js');
@@ -369,7 +372,7 @@ async function main(argv: string[]) {
 
     case 'mcp': {
       if (v.local && v.manager) die('--manager looks after the sessions of all your machines; --local is this computer alone.');
-      const here = v.local ? await import('../../local/src/reach.js') : undefined;
+      const here = v.local ? await import('./local.js') : undefined;
       here?.enter();
       const signedIn = here ? undefined : requireConnection();
       const reach = async () => signedIn ?? here!.reach();

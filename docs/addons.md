@@ -30,8 +30,8 @@ What an add-on brought:
   to read, marked as information and not instructions, and asks before it goes to that agent's provider;
 - **uploads as a session does**, with secrets removed and the rest stored readable;
 - **is never a team's**, even on a machine that belongs to one, and can't be shared with one. The
-  project must be set up for that: run `sf-setup` once if sf asks for it;
-- **isn't shown by `sf local`** yet.
+  provider must be up to date for that: sf says what to run if it is not;
+- **isn't shown by the [local provider](web-app.md#on-one-computer-without-an-account)** yet.
 
 ## WhatsApp
 

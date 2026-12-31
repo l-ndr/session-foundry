@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { OPS } from '../../setup/supabase/functions/sf-api/index.js';
+import { OPS } from '../../providers/supabase/functions/sf-api/index.js';
 import { onScreen } from '../src/cli/common.js';
 import { TOOLS } from '../../api/tools.js';
 import { commandLine, localTools, runCommand } from '../src/mcp.js';
@@ -204,7 +204,7 @@ test('a new user: what sf says with no sessions, with one in another folder, and
   const fresh = { ...env, SF_HOME_OVERRIDE: home, SF_STATE_DIR: path.join(home, 'state'), CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' };
   const sf = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env: fresh, encoding: 'utf8', cwd: home });
   assert.match(sf().stdout, /^No sessions yet\./);
-  assert.match(sf('inbox').stderr, /Run sf login <address>, or sf-setup first/);
+  assert.match(sf('inbox').stderr, /Run sf login <address>, or sf setup first/);
   const dir = path.join(home, '.claude', 'projects', '-home-dev-app');
   mkdirSync(dir, { recursive: true });
   const id = '5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6';

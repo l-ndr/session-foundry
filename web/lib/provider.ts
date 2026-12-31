@@ -6,7 +6,7 @@ import 'server-only';
 import { LOCAL, LOCAL_URL } from './local.ts';
 
 const trim = (url: string) => url.replace(/\/+$/, '');
-/** From sf's own settings (start.mjs), or from sf local. Empty in the demo. */
+/** From sf's own settings (start.mjs), or from the local provider. Empty in the demo. */
 export const ADDRESS = trim(LOCAL_URL ?? process.env.SF_PROVIDER ?? '');
 
 /** A read or change that failed: what to tell the person, and the status and code it came with. */
@@ -23,7 +23,7 @@ export class SfError extends Error {
 export const saidNo = (err: unknown): err is SfError => err instanceof SfError && err.status >= 400 && err.status < 500;
 
 /** Nothing answered: the network, or the provider itself. The page that is open stays, and says this (kept in components/dash.tsx). */
-export const unanswered = () => new SfError(LOCAL ? 'sf local did not answer.' : "Your sessions can't be reached. Is this computer online?", 503);
+export const unanswered = () => new SfError(LOCAL ? 'The provider on this computer did not answer.' : "Your sessions can't be reached. Is this computer online?", 503);
 
 const CODES: Record<string, number> = { invalid: 400, signed_out: 401, denied: 403, not_found: 404, conflict: 409, too_large: 413, moved: 421, busy: 429, unsupported: 501 };
 const WAIT_MS = 15_000;
@@ -122,7 +122,7 @@ export async function every<T = any>(ask: (input: object) => Promise<any>, input
   return all;
 }
 
-/** A command for sf local itself, which is on this computer. Its errors are for the person at the page. */
+/** A command for the local provider itself, which is on this computer. Its errors are for the person at the page. */
 export async function localCommand(command: string, input: object, token: string) {
   const { status, body } = await send(`${ADDRESS}/sf-local/${encodeURIComponent(command)}`, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(input),

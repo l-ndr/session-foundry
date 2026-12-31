@@ -135,7 +135,7 @@ test('an address says which provider it is: one that answers there, or the one a
   for (const bad of [{}, null, '<html>', { url: 7 }, { base: 7 }]) await assert.rejects(providerAt('example.com', at({ [WELL_KNOWN]: bad })), /does not answer as a Session Foundry provider\. Check the address\.$/);
   await assert.rejects(providerAt('example.com', at({ [WELL_KNOWN]: provider }, 301)), /does not answer/, 'a redirect is not followed');
   await assert.rejects(providerAt('example.com', at({ [WELL_KNOWN]: { url: 'http://api.example.com' } })), /https/);
-  await assert.rejects(providerAt('abc.supabase.co', at({})), /run sf-setup/, 'one that an older sf set up, or none');
+  await assert.rejects(providerAt('abc.supabase.co', at({})), /run sf setup --provider supabase/, 'one that an older sf set up, or none');
 });
 
 test('a machine that signed in before there were addresses carries on, and an sf from then never takes its sign-in elsewhere', () => {
@@ -236,7 +236,7 @@ test('a provider that is too old for this sf says so, with what updates it', asy
   // Somebody else's to update, and one that has no API at all.
   await assert.rejects(pairIn(older('https://older.example.test', { package: undefined }), newPairingCode()), /it has to be updated by whoever runs it\.$/);
   const none = new Api({ address: 'https://abc.supabase.co/functions/v1/sf-api' }, (async () => new Response('{"message":"Requested function was not found"}', { status: 404 })) as typeof fetch);
-  await assert.rejects(pairIn(none, newPairingCode()), /older than this sf: run sf-setup\.$/);
+  await assert.rejects(pairIn(none, newPairingCode()), /older than this sf: run sf setup --provider supabase\.$/);
 });
 
 test('an interrupted login leaves the current provider signed in, even after refreshing', async () => {

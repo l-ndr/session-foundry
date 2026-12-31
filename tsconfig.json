@@ -12,7 +12,8 @@
     "skipLibCheck": true,
     "types": ["node"],
     "declaration": false,
-    "sourceMap": false
+    "sourceMap": false,
+    "paths": { "session-foundry/provider": ["./cli/src/provider.ts"] }
   },
-  "include": ["api/**/*.ts", "cli/src/**/*.ts", "cli/test/**/*.ts", "setup/src/**/*.ts", "setup/test/**/*.ts", "local/src/**/*.ts", "local/test/**/*.ts", "addons/*/test/**/*.ts", "setup/supabase/functions/sf-api/index.ts", "setup/supabase/functions/sf-embed/index.ts"]
+  "include": ["api/**/*.ts", "cli/src/**/*.ts", "cli/test/**/*.ts", "providers/*.ts", "providers/*/src/**/*.ts", "providers/*/test/**/*.ts", "addons/*/test/**/*.ts", "providers/supabase/functions/sf-api/index.ts", "providers/supabase/functions/sf-embed/index.ts"]
 }

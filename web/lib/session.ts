@@ -10,7 +10,7 @@ import { LOCAL } from './local.ts';
 export interface SignIn { access_token: string; renew_token: string; expires: string }
 export interface Jar { get(name: string): { value: string } | undefined; set(name: string, value: string, options: object): unknown }
 
-// Ports share their cookies, so the names say which provider they are for: sf local beside npm start has its own.
+// Ports share their cookies, so the names say which provider they are for: the local provider beside npm start has its own.
 const mark = LOCAL ? 'local' : createHash('sha256').update(ADDRESS).digest('hex').slice(0, 8);
 export const ACCESS = `sf_${mark}_access`;
 /** The token that renews, after the time the other one runs out. */

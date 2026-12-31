@@ -183,7 +183,7 @@ async function savedChecks(claudeEntry, codexEntry) {
  * the database to save (sf_save, tested in cli/test/teams.test.ts) is put in the fake one.
  */
 async function cloudSession(fake) {
-  const { handle, loadRedactor } = await import(path.join(root, 'dist/setup/supabase/functions/sf-api/index.js'));
+  const { handle, loadRedactor } = await import(path.join(root, 'dist/providers/supabase/functions/sf-api/index.js'));
   const wasm = await import(path.join(root, 'cli/native/bin/redact.wasm.js'));
   const redactor = await loadRedactor(Buffer.from(wasm.default, 'base64'));
   const http = await import('node:http');
