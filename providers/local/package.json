@@ -39,7 +39,7 @@
     "node": ">=22"
   },
   "peerDependencies": {
-    "session-foundry": ">=0.6.5"
+    "session-foundry": ">=0.7.0"
   },
   "peerDependenciesMeta": {
     "session-foundry": {

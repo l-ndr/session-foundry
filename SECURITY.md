@@ -16,7 +16,8 @@ Only the latest release gets fixes. `sf upgrade` installs it.
 
 ## In short
 
-- sf sends your data to your own Supabase project and nowhere else.
+- sf sends your data to the provider you signed in to and nowhere else. This page tells of a Supabase project
+  of your own. With [another provider](docs/providers.md) the same leaves your machine, and whoever runs it can read what it stores.
 - Secrets are removed on your machine before anything is uploaded.
 - **Session history is then stored readable, not encrypted**, so that it can be
   searched. Anyone who can read your Supabase project can read it.
@@ -230,9 +231,9 @@ don't know appears, run `sf trust rm`.
 
 ## The API, MCP and tokens
 
-- **The API only reads**, and saves chats. It can't send, start or approve
-  anything, so a leaked token can read your sessions but not act on your
-  machines. It runs with the caller's own access. The one exception is an app you let in, next.
+- **A token only reads**, and saves chats. It can't send, start or approve
+  anything, so a leaked one can read your sessions but not act on your
+  machines. It runs with its owner's own access. The one exception is an app you let in, next.
 - **An app you let in can act.** The Claude app, connected with a code from `sf trust app`, can start,
   message, approve, stop and trash your sessions through that one machine, which needs `sf remote on`. It can't sign
   an agent in, add an account, update a machine or change who has access. That machine takes only commands encrypted with the
@@ -308,7 +309,8 @@ don't know appears, run `sf trust rm`.
 - What lets a browser in is a device key's signature over the machine's id and the
   browser's, kept on the browser's row. That row is never deleted, only marked
   removed, so the same browser can't be let in a second time.
-- Supabase is reached only over https.
+- A provider is reached only over https, but for one on this same computer. sf sends its sign-in to the site of
+  the address you gave, whatever that says of itself, and follows no redirect.
 - If sf can't read your login shell's variables, it can't recognise the secrets
   in them, so it uploads nothing. A damaged content key stops uploads too.
 - sf uses only the native program made for its version, so an old one never

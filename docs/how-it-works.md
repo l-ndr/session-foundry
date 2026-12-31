@@ -347,9 +347,9 @@ code and shows it to you; Supabase gets the same name and hash as above. A new c
 one before, and signing out ends it as well. A code from `sf setup --provider supabase`, for the first machine of a
 project, is one of this kind too, made for the email you gave.
 
-`sf login <address>` takes a website or a project. sf asks the website which project it is for
-(`/.well-known/session-foundry.json`: the project's address and its public key), and
-always takes a code there, never an email. A project says its own public key, through the `sf-pair` function.
+`sf login <address>` takes the address of a [provider](providers.md), or a website that names one. sf reads
+`/.well-known/session-foundry.json` there: a provider says where its operations are, which have to be on that same
+site, and a website says which project it is for. Through a website sf always takes a code, never an email.
 
 ## Security
 

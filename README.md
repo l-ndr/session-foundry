@@ -10,8 +10,8 @@ account, on another machine, or in a different agent.
 
 It reads the transcripts Claude Code and Codex already write, so you keep
 running `claude`, `codex` or the VS Code extension as usual. Sync goes through
-a Supabase project you own. Secrets are removed on your machine before anything
-is uploaded. Your sessions are then stored readable in your project, so you can
+a [provider](docs/providers.md), such as a Supabase project you own. Secrets are removed on your machine
+before anything is uploaded. Your sessions are then stored readable there, so you can
 search them, and commands between your machines are encrypted and signed.
 
 > Status: early. Used every day across several machines. Runs on macOS, Linux and
@@ -229,6 +229,7 @@ All of this is on the [documentation site](https://l-ndr.github.io/session-found
 
 - [How sf works](docs/how-it-works.md): what goes up, what runs in the
   background, search, and working on other machines.
+- [Providers](docs/providers.md): where your sessions sync to, and how to make a provider of your own.
 - [sf for agents](docs/agents.md): the MCP server, the API, and saving chats and
   cloud sessions.
 - [Teams](docs/teams.md): sharing sessions with others.

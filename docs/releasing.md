@@ -37,6 +37,14 @@ after the system, so it never counts as "CI passed".
 5. Approve the version on npmjs.com, in the package's **Staged Packages** tab, with your second factor.
    Until then nobody can install it.
 
+**When a provider changes with it**, that goes first, since people run its setup again before the new sf works with it:
+
+1. The pull request also raises the provider's version. Where the provider needs this sf, `peerDependencies` names it:
+   an older sf then says to upgrade.
+2. After the merge, wait for the native program's release, then [release the provider](#a-provider).
+3. Bring the projects you run for others up to date. The sf and the web app that people have keep working with them.
+4. Release sf.
+
 `release.yml` checks the tag, builds the package, checks that the native programs in it
 are the ones `native.yml` built on main, tries it, makes the GitHub
 release with notes from the merged pull requests, and hands the package to npm (`npm stage publish`).
@@ -80,7 +88,7 @@ Then allow the tags `<name>-v*` in the `npm` environment, and add them to the ru
 
 ## A provider
 
-A provider in `providers/` has its own version and package too, and needs no release of sf. As for an add-on:
+A provider in `providers/` has its own version and package too, and can be released without sf. As for an add-on:
 
 1. In a pull request: `cd providers/<name> && npm version patch --no-git-tag-version` (or `minor`). Merge it.
 2. Tag main, and approve the run, then the version on npmjs.com:
