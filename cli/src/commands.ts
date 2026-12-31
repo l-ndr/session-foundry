@@ -27,7 +27,7 @@ import { nextNeed, overview, planText, saw, Shown, unseen } from './overview.js'
 import { chatId, forget, pendingSent, replies, type SentRecord } from './remote/replies.js';
 import { VERSION, OVERVIEW, commandHelp, flagsFor } from './help.js';
 import { byPerson, parseCli, requireConnection, printJson, die, asAgent, confirm, countOf, onlyThere } from './cli/common.js';
-import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, materialize, sessionStatus, remove, refuseRunning, picked, knownNames } from './cli/sessions.js';
+import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, withQuestions, materialize, sessionStatus, remove, refuseRunning, picked, knownNames } from './cli/sessions.js';
 import { printEvent, remoteFor, dispatch, printReplies, busyStop, roomHere } from './cli/remote.js';
 import { allowTranscripts, syncSettings, skillsCommand, reportHere, accountsList, accountsLoginOn, accountsChange, upgradeOn } from './cli/machine.js';
 
@@ -133,7 +133,7 @@ async function main(argv: string[]) {
       }
       await knownNames(v, entries);
       entries = entries.filter(keep);
-      const shown = entries.slice(0, limit);
+      const shown = await withQuestions(entries.slice(0, limit));
       if (v.json) return printJson(shown);
       if (!shown.length) return void process.stdout.write('No sessions found.\n');
       process.stdout.write(sessionRows(shown, { showRepo: wide }) + '\n');

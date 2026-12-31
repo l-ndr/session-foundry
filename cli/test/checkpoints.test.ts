@@ -400,8 +400,8 @@ test('unreadable settings and secrets in a team path hold back the upload until 
   assert.equal(fake.tables.sf_sessions.length, 1);
   const meta = JSON.parse(fake.tables.sf_sessions[0].meta.slice(3));
   assert.equal(meta.cwd, cwd);
-  assert.equal(meta.gitBranch, 'test/[REDACTED:env_value]');
-  assert.ok(!JSON.stringify(fake.tables.sf_messages).includes(literal));
+  // The folder's own name, which its path shows, is no secret once no secret-looking variable has it.
+  assert.equal(meta.gitBranch, 'test/' + literal);
 });
 
 test('a shell secret or known key format in the folder prevents upload', async () => {
@@ -428,7 +428,7 @@ test('ordinary .env values preserve the exact sf:Path and sf:Repo used for team 
   const meta = JSON.parse(fake.tables.sf_sessions[0].meta.slice(3));
   assert.equal(meta.cwd, cwd);
   assert.equal(path.basename(meta.cwd), 'secret-billing');
-  assert.equal(JSON.parse(fake.tables.sf_messages[0].body.slice(3)).text, '[REDACTED:env_value] [REDACTED:env_value]');
+  assert.equal(JSON.parse(fake.tables.sf_messages[0].body.slice(3)).text, '[REDACTED:env_value] secret-billing');
 });
 
 test('ordinary shell and .env names keep the exact team path but their values still disappear from text', async () => {

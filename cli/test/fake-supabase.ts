@@ -79,7 +79,7 @@ export function fakeSupabase(maxRows = 1000) {
           case 'gte':
             return r[k] != null && cmp(r[k], val) >= 0;
           case 'like':
-            return String(r[k]).startsWith(val.replace(/\*$/, ''));
+            return new RegExp(`^${val.split('*').map((x) => x.replace(/[.?+^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(String(r[k] ?? ''));
           case 'in':
             return val.replace(/^\(|\)$/g, '').split(',').map((x) => x.replace(/^"|"$/g, '')).includes(String(r[k]));
           default:

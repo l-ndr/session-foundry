@@ -17,7 +17,7 @@ import { signInEnded } from '../sync/supabase.js';
 import { markDeleted, pull, remoteLatest, remoteSessions, savedConversation, transcriptParts } from '../sync/engine.js';
 import type { SessionFile } from '../sync/files.js';
 import { isOnline } from '../sync/check.js';
-import { atWorkHere, movedAt, parseProgress, planCount, type Progress, type TurnRow } from '../sync/progress.js';
+import { atWorkHere, movedAt, parseProgress, planCount, waitsElsewhere, waitsHere, type Progress, type TurnRow } from '../sync/progress.js';
 import { machineNames, safeMachineName } from '../remote/device.js';
 import { requestId } from '../remote/protocol.js';
 import { loadLocalStates } from '../remote/states.js';
@@ -206,6 +206,18 @@ function withStates(entries: Entry[], conn?: Connection): Entry[] {
     else if ((working.has(e.path) || looksRunning(e.path)) && !(h && Date.parse(h.at) + 5000 > Math.max(Date.parse(e.updatedAt), working.get(e.path) ?? 0))) e.state = 'running';
   }
   return entries;
+}
+
+/**
+ * Marks the sessions whose last turn ended in a question, for sf ls. Only there: such a session does nothing,
+ * so sf rm and the like go by the states without it. Asks Supabase only when another machine's are shown.
+ */
+export async function withQuestions(entries: Entry[]): Promise<Entry[]> {
+  const conn = connect();
+  if (!conn) return entries;
+  const here = waitsHere();
+  const there = entries.some((e) => e.remoteId) ? await waitsElsewhere(conn.sb, conn.cfg.machineId).catch(() => new Set<string>()) : new Set<string>();
+  return entries.map((e) => (e.remoteId ? there.has(e.remoteId) : here.has(e.path)) ? { ...e, state: 'waiting' } : e);
 }
 
 /** A session's id in Supabase, which the API and MCP tools give, whichever machine it is on. */

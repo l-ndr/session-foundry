@@ -605,19 +605,25 @@ impl Redactor {
         }
     }
 
-    /// Every value of a .env file, without its quotes or the comment after it.
-    fn add_env_file(&mut self, text: &str) {
+    /// Every value of a .env file, without its quotes or the comment after it. Not the name of the folder
+    /// it is in (`own`), which is no secret, unless a variable for secrets has it: an app is often named after its
+    /// folder, and its sessions' titles would lose what they are about.
+    fn add_env_file(&mut self, text: &str, own: &str) {
         for line in text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)) {
             let Some(m) = self.env_line.captures(line) else { continue };
             let name = &m[1];
+            let public = |v: &str| v.eq_ignore_ascii_case(own) && !self.secret_env.is_match(name);
             let raw = crate::js::trim(&m[2]);
-            if let Some(q) = self.quoted.captures(raw) {
-                self.add_literal(q.get(1).or(q.get(2)).map_or("", |m| m.as_str()), name);
+            let quoted = self.quoted.captures(raw).map(|q| q.get(1).or(q.get(2)).map_or("", |m| m.as_str()));
+            let bare = self.comment.replace(raw, "");
+            if public(quoted.unwrap_or(&bare)) { continue }
+            if let Some(value) = quoted {
+                self.add_literal(value, name);
                 continue;
             }
             // Readers of .env files differ on whether " #" begins a comment, so the value counts both ways.
             self.add_literal(raw, name);
-            self.add_literal(&self.comment.replace(raw, ""), name);
+            self.add_literal(&bare, name);
         }
     }
 
@@ -626,8 +632,9 @@ impl Redactor {
     /// unredacted, so its sessions wait until it can.
     pub fn add_repo(&mut self, cwd: Option<&str>) -> Result<(), String> {
         let Some(cwd) = cwd else { return Ok(()) };
+        let own = std::path::Path::new(cwd).file_name().unwrap_or_default().to_string_lossy();
         for text in repo_env(cwd)? {
-            self.add_env_file(&text);
+            self.add_env_file(&text, &own);
         }
         Ok(())
     }
@@ -1603,10 +1610,26 @@ mod tests {
         let latin1: Vec<u8> = line.chars().map(|c| c as u8).collect();
         for bytes in [line.clone().into_bytes(), utf16, latin1] {
             let mut r = rules();
-            env_texts(bytes).iter().for_each(|t| r.add_env_file(t));
+            env_texts(bytes).iter().for_each(|t| r.add_env_file(t, "app"));
             becomes(&r, &format!("it is {value}."), "it is [REDACTED:env_value].");
         }
         assert!(!env_texts(vec![0x85, 0x01, 0xff, 0xfe, 0x00, 0x41]).is_empty());
+    }
+
+    #[test]
+    fn the_folders_own_name_is_no_secret() {
+        let with = |env: &str| {
+            let mut r = rules();
+            r.add_env_file(env, "acme-router");
+            r
+        };
+        for env in ["APP_NAME=Acme-Router", "APP_NAME=\"Acme-Router\"", "APP_NAME=Acme-Router # shown to users"] {
+            becomes(&with(env), "Acme-Router launch review", "Acme-Router launch review");
+        }
+        // A secret with that value is still one, wherever else it stands, and so is a value that only holds the name.
+        let env = "APP_NAME=acme-router\nDB_PASSWORD=acme-router\nHOST=acme-router.internal\n";
+        becomes(&with(env), "acme-router at acme-router.internal", "[REDACTED:env_value] at [REDACTED:env_value]");
+        becomes(&with("APP_NAME=another-app"), "another-app", "[REDACTED:env_value]");
     }
 
     #[test]
