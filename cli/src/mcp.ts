@@ -18,12 +18,12 @@
  * something in is a person's.
  *
  * `sf mcp --manager` is for the manager session alone: it talks to
- * sf-api/mcp/manager, which adds the skill tools and the saved skills' names
- * to its instructions, and only then are the skill tools that write added
+ * the provider as the manager, which adds the skill tools and the saved skills'
+ * names to its instructions, and only then are the skill tools that write added
  * here. Other sessions never see the skills.
  *
- * `sf mcp --local` is the same on a running sf local, in place of a Supabase
- * project: this computer's sessions alone, with no account (localTools).
+ * `sf mcp --local` is the same on a running sf local, in place of the signed-in
+ * provider: this computer's sessions alone, with no account (localTools).
  *
  * Replies and alerts reach the chat by themselves where its agent can take
  * them, both extensions of MCP 2026-07-28 (mcp-push.ts): a command to another
@@ -35,7 +35,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../setup/supabase/functions/sf-api/tools.js';
 import { Events, Tasks, type Need } from './mcp-push.js';
-import { type Supabase } from './sync/supabase.js';
+import type { Api } from './sync/api.js';
 import { cliFile } from './util.js';
 
 /** The tools under sf local (sf mcp --local), where there is one machine: none for looking after others, and new starts here. */
@@ -119,7 +119,7 @@ export interface BridgeOptions {
   local?: string;
   input?: NodeJS.ReadableStream;
   write?: (s: string) => void;
-  /** The id in Supabase of a session, by the short id sf shows it under here. sf-api would have to read every session to find it. */
+  /** The id in the cloud of a session, by the short id sf shows it under here. The provider would have to read every session to find it. */
   cloudIdOf?: (short: string) => string | undefined;
   /** Calls back each time a session comes to need the user, until the signal ends it. */
   watch?: (event: (n: Need) => void, signal: AbortSignal) => Promise<void>;
@@ -127,9 +127,10 @@ export interface BridgeOptions {
   heartbeatMs?: number;
 }
 
-export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], stdin?: string) => Promise<unknown> = runCommand, opts: BridgeOptions = {}): Promise<void> {
+export function mcpBridge(api: Pick<Api, 'call'>, run: (argv: string[], stdin?: string) => Promise<unknown> = runCommand, opts: BridgeOptions = {}): Promise<void> {
   const { input = process.stdin, write = (s: string) => void process.stdout.write(s + '\n') } = opts;
-  const fn = opts.manager ? 'sf-api/mcp/manager' : 'sf-api/mcp';
+  /** What the provider answers to a message; nothing to a notification, so none is sent. */
+  const ask = async (msg: Record<string, unknown>): Promise<any> => (msg.id === undefined ? undefined : api.call('mcp', { ...msg, ...(opts.manager && { manager: true }) }));
   const local = Object.fromEntries(Object.entries(opts.local ? localTools(opts.local) : TOOLS).filter(([, t]) => opts.manager || !t.manager));
   const chat = opts.local ? LOCAL + CHAT : CHAT;
   const send = (msg: object) => write(JSON.stringify({ jsonrpc: '2.0', ...msg }));
@@ -156,9 +157,9 @@ export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], st
     const reply = (result: object) => ({ id: msg.id, result: { resultType: 'complete', ...result } });
     if (version !== MODERN) return fail(-32022, `Unsupported protocol version ${version}`, { supported: [MODERN], requested: version });
     if (msg.method === 'server/discover') {
-      // The instructions, with the manager's skills in them, are sf-api's.
-      const hello: any = await sb.invoke(fn, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: LEGACY, capabilities: {} } });
-      if (!hello?.result) return fail(-32603, hello?.error?.message ?? 'sf-api did not answer');
+      // The instructions, with the manager's skills in them, are the provider's.
+      const hello: any = await ask({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: LEGACY, capabilities: {} } });
+      if (!hello?.result) return fail(-32603, hello?.error?.message ?? 'The provider did not answer');
       return reply({
         supportedVersions: [MODERN],
         capabilities: { tools: {}, extensions: { [`${META}tasks`]: {}, ...(opts.watch && { [`${META}events`]: {} }) } },
@@ -186,13 +187,13 @@ export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], st
     return reply({ ...out.result, ...(msg.method === 'tools/list' && { ttlMs: 3600_000, cacheScope: 'private' }) });
   };
 
-  /** The versions with a handshake: this machine's tools here, the rest from sf-api. */
+  /** The versions with a handshake: this machine's tools here, the rest from the provider. */
   const older = async (msg: any): Promise<object | undefined> => {
     if (msg.method === 'tools/call' && Object.hasOwn(local, String(msg.params?.name))) return { id: msg.id, result: await call(msg.params.name, msg.params.arguments ?? {}, false) };
     const id = msg.method === 'tools/call' ? msg.params?.arguments?.id : undefined;
     const cloud = typeof id === 'string' ? opts.cloudIdOf?.(id.trim().toLowerCase()) : undefined;
     if (cloud) msg = { ...msg, params: { ...msg.params, arguments: { ...msg.params.arguments, id: cloud } } };
-    const out: any = await sb.invoke(fn, msg);
+    const out: any = await ask(msg);
     if (msg.method === 'initialize' && out?.result) out.result.instructions = `${out.result.instructions}\n\n${chat}`;
     if (msg.method === 'tools/list' && out?.result?.tools) {
       out.result.tools.push(

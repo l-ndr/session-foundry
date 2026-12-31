@@ -15,7 +15,7 @@ process.env.SF_STATE_DIR = path.join(tmp, 'state');
 process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { prune } = await import('../src/sync/engine.js');
 const { cloudId } = await import('../src/util.js');
@@ -66,24 +66,24 @@ function setup() {
 
 test('file lists respect a smaller project row limit even when reading pages concurrently', async () => {
   const fake = fakeSupabase(2);
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'http://localhost' }, fake.impl);
   const rows = Array.from({ length: 13 }, (_, i) => ({ session_id: 'demo', id: String(i).padStart(2, '0') }));
   fake.tables.sf_files.push(...rows);
-  assert.deepEqual(await sessionFiles(sb.api, 'demo'), rows);
-  assert.deepEqual(await recentFiles(sb.api, 7), rows.slice(0, 7));
+  assert.deepEqual(await sessionFiles(api, 'demo'), rows);
+  assert.deepEqual(await recentFiles(api, 7), rows.slice(0, 7));
 });
 
 test('file lists page past 1000 rows, break ties consistently and honor -n', async () => {
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'http://localhost' }, fake.impl);
   for (let i = 1005; i > 0; i--) {
     const id = String(i).padStart(4, '0');
     fake.tables.sf_files.push({ session_id: 'demo', id, path: id, updated_at: '2026-01-01' });
   }
-  const all = await sessionFiles(sb.api, 'demo');
+  const all = await sessionFiles(api, 'demo');
   assert.equal(all.length, 1005);
   assert.equal(findFile(all, '1005').path, '1005');
-  const recent = await recentFiles(sb.api, 1002);
+  const recent = await recentFiles(api, 1002);
   assert.deepEqual(recent, all.slice(0, 1002));
   assert.deepEqual(fake.requests.at(-1)!.body, { limit: 1002, next: '1000' });
 });
@@ -102,11 +102,11 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
   assert.deepEqual(stored.map((k) => k.replace(/[0-9a-f]{32}$/, '<name>')), [`user-1/${id}/files/<name>`], 'only the document, and no transcript');
 
   // sf files reads it back, redacted.
-  const sb = new Supabase({ url: (await serve(fake)).url, anonKey: 'anon' }, fetch);
-  const rows = await sessionFiles(sb.api, id);
+  const api = new Api({ address: (await serve(fake)).url }, fetch);
+  const rows = await sessionFiles(api, id);
   assert.equal(rows.length, 1);
-  assert.equal((await recentFiles(sb.api, 10)).length, 1);
-  const text = await fileText(sb.api, findFile(rows, 'spec.md'));
+  assert.equal((await recentFiles(api, 10)).length, 1);
+  const text = await fileText(api, findFile(rows, 'spec.md'));
   assert.match(text, /^# Spec/);
   assert.ok(text.includes('[REDACTED:github_token]'));
   assert.ok(!text.includes('ghp_a1B2'));
@@ -126,7 +126,7 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
   assert.equal(edited.files, 1);
   assert.ok(!fake.files.has(old), 'the old copy is deleted');
   assert.equal(fake.files.size, 1);
-  assert.equal(await fileText(sb.api, (await sessionFiles(sb.api, id))[0]), '# Spec v2\n');
+  assert.equal(await fileText(api, (await sessionFiles(api, id))[0]), '# Spec v2\n');
 
   // It grows past the limit: the copy stays, and the next one that fits replaces it.
   const v2 = [...fake.files.keys()][0];
@@ -157,7 +157,7 @@ test('documents a session wrote go up redacted; code, secrets, binaries and big 
   fake.files.delete([...fake.files.keys()].find((k) => k !== v3)!);
 
   // Pruning transcripts leaves a session's documents alone.
-  await prune(sb.api);
+  await prune(api);
   assert.equal(fake.files.size, 1);
 });
 
@@ -167,7 +167,7 @@ test('upload.files off keeps documents on the machine', { skip }, async () => {
   setSecret('refresh-token', 'rt');
   const { url } = await serve(fake);
   mkdirSync(process.env.SF_STATE_DIR, { recursive: true });
-  writeFileSync(path.join(process.env.SF_STATE_DIR, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: 'm-2', upload: { files: 'off' } }));
+  writeFileSync(path.join(process.env.SF_STATE_DIR, 'provider.json'), JSON.stringify({ address: url, machineId: 'm-2', upload: { files: 'off' } }));
   const { nativePush } = await import('../src/sync/engine.js');
   const r = await nativePush({});
   assert.ok(r.sessions >= 1);

@@ -4,21 +4,21 @@ import { gunzipSync } from 'node:zlib';
 import type { Fetch } from './api.js';
 
 /**
- * The part of fetch that sf's Supabase client uses, over node:https, and the
- * only way sf reaches Supabase but for setting a project up (setup/src/provision.ts).
+ * The part of fetch that sf's client for the API uses, over node:https, and the
+ * only way sf reaches a provider.
  * Node's own fetch loads a whole HTTP client on first use (over 20 MB, for as
- * long as the process lives) and has no time limit: a Supabase that stops
+ * long as the process lives) and has no time limit: a provider that stops
  * answering would hold a command forever. This one gives up after QUICK_MS
  * without a connection, or without a byte of the answer.
  *
  * A command asks many times, one after another, and a network that drops
  * packets (a firewall, a VPN) would make it wait that long each time. So once
- * Supabase has not answered, every request still waiting ends with it, and so
+ * the provider has not answered, every request still waiting ends with it, and so
  * does each new one for REST_MS: the command is over in QUICK_MS, with one
  * reason. A process that stays (sf mcp, sf attach) asks again after that.
  *
  * Answers are asked for compressed, as fetch does: a list of sessions is several times smaller,
- * and Supabase counts what it sends (egress).
+ * and what a provider sends often has a limit or a price.
  */
 
 const QUICK_MS = 15_000;
@@ -34,9 +34,9 @@ const agents = {
   'https:': new https.Agent({ keepAlive: true, maxSockets: 2 }),
 };
 
-/** A fetch with these limits, and its own memory of whether Supabase answers. */
+/** A fetch with these limits, and its own memory of whether the provider answers. */
 export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fetch {
-  /** Requests with no answer yet, which end when Supabase is found not to answer. */
+  /** Requests with no answer yet, which end when the provider is found not to answer. */
   const waiting = new Set<http.ClientRequest>();
   let restUntil = 0;
   const noAnswer = (host: string, ms: number) => new Error(`${host} did not answer in ${Math.round(ms / 1000)} seconds`);

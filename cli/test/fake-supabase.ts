@@ -1,4 +1,3 @@
-import { NEEDS_SETUP } from '../src/sync/supabase.js';
 import { fakeApi } from './fake-api.js';
 
 /**
@@ -6,7 +5,7 @@ import { fakeApi } from './fake-api.js';
  * queries, and its Storage API. No RLS: tests that need it check the SQL separately.
  */
 export function fakeSupabase(maxRows = 1000) {
-  const tables: Record<string, any[]> = { sf_sessions: [], sf_messages: [], sf_steps: [], sf_machines: [], sf_commands: [], sf_browsers: [], sf_live: [], sf_files: [], sf_tokens: [], sf_skills: [], sf_skill_versions: [] };
+  const tables: Record<string, any[]> = { sf_sessions: [], sf_messages: [], sf_steps: [], sf_machines: [], sf_commands: [], sf_browsers: [], sf_live: [], sf_files: [], sf_tokens: [], sf_skills: [], sf_skill_versions: [], sf_keyring: [], sf_pairings: [] };
   const pk: Record<string, string[]> = {
     sf_sessions: ['id'],
     sf_messages: ['session_id', 'seq'],
@@ -38,6 +37,8 @@ export function fakeSupabase(maxRows = 1000) {
     through: 'eeeeeeee-0000-4000-8000-00000000000e' as string | null,
     /** Whether it says their message may answer a question (they have sf:Approve there). */
     answers: false,
+    /** What the team operations answer. */
+    says: (_op: string, _body: any): any => ({}),
   };
   /** sf_count_call: what this minute's count stands at. */
   const calls = { count: 0 };
@@ -159,7 +160,6 @@ export function fakeSupabase(maxRows = 1000) {
       return ok(undefined);
     }
     if (url.pathname === '/rest/v1/rpc/sf_save') return ok(saved(body));
-    if (url.pathname === '/rest/v1/rpc/sf_setup_version') return ok(NEEDS_SETUP);
     if (url.pathname === '/rest/v1/rpc/sf_count_call') return ok(++calls.count);
     if (url.pathname === '/rest/v1/rpc/sf_actions') return ok(actions);
     // A message the caller may not read is not in the table here, as row-level security would have it.

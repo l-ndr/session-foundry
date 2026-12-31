@@ -16,7 +16,7 @@ import { bold, dim } from '../../cli/src/render.js';
 import { setSecret } from '../../cli/src/sync/credstore.js';
 import { nativeCheck, NEEDS_NATIVE } from '../../cli/src/sync/daemon.js';
 import { lock, machineName } from '../../cli/src/sync/engine.js';
-import { loadProject, saveProject } from '../../cli/src/sync/supabase.js';
+import { loadProvider, saveProvider } from '../../cli/src/sync/provider.js';
 import { sfStateDir, stripControl, writePrivate } from '../../cli/src/util.js';
 import { openDb, USER, type Db } from './db.js';
 import { databasePackage, webApp, webAppIsReady } from './install.js';
@@ -59,11 +59,11 @@ async function appPort(): Promise<number> {
  * tells projects apart by address, and with another one it reads every session again.
  */
 export async function project(db: Db, files: string): Promise<Local> {
-  const saved = loadProject();
+  const saved = loadProvider();
   const keyFile = path.join(sfStateDir(), 'key');
   if (!existsSync(keyFile)) writePrivate(keyFile, randomBytes(32).toString('hex'));
   const secret = readFileSync(keyFile, 'utf8');
-  const port = Number(saved && new URL(saved.url).port) || undefined;
+  const port = Number(saved && new URL(saved.address).port) || undefined;
   const local = await serve(db, { files, secret, port }).catch((err) => {
     if (port && ['EADDRINUSE', 'EACCES'].includes(err.code)) return serve(db, { files, secret });
     throw err;
@@ -74,7 +74,7 @@ export async function project(db: Db, files: string): Promise<Local> {
      on conflict (id) do update set name = excluded.name, last_seen = now()`,
     [machineId, USER.id, machineName(), `${process.platform}-${process.arch}`],
   );
-  saveProject({ url: local.url, address: local.url, anonKey: PUBLIC_KEY, email: USER.email, machineId, machineName: machineName(), loginAt: saved?.loginAt ?? new Date().toISOString() });
+  saveProvider({ address: local.url, email: USER.email, machineId, machineName: machineName(), loginAt: saved?.loginAt ?? new Date().toISOString() });
   const s = local.session();
   setSecret('refresh-token', s.refresh_token);
   setSecret('access-token', `${s.expires_at} ${s.access_token}`);

@@ -10,8 +10,7 @@ import { looksRunning } from '../fork.js';
 import { atWorkHere } from '../sync/progress.js';
 import type { Keys } from '../sync/crypto.js';
 import { redact, redactText, REDACTION_FAILED, RedactionUnavailable } from '../sync/redact.js';
-import { refused } from '../sync/api.js';
-import type { Supabase } from '../sync/supabase.js';
+import { refused, type Api } from '../sync/api.js';
 import { cloudId, envWith, expandHome, homeDir, LOG_SAYS_WHY, oneLine, makeStateDir, sfStateDir, shortRequest, topicName, uuidv4, writeJson } from '../util.js';
 import { bgList, bgStart, bgStop, bgSupported, closeOpen, whereIs } from './claude-bg.js';
 import { connectServer } from './codex-server.js';
@@ -255,7 +254,7 @@ export class RemoteService {
   private lastHosted = new Map<string, number>();
   private outbox: LiveRow[] = [];
   /**
-   * Answers to commands that ran, until Supabase has them (unsent.json): sent again, by the next run if
+   * Answers to commands that ran, until the provider has them (unsent.json): sent again, by the next run if
    * this one ends first, since running the command again is refused.
    */
   private unsent = new Map<string, Record<string, unknown>>();
@@ -298,7 +297,7 @@ export class RemoteService {
   private offerAt = 0;
 
   constructor(
-    private sb: Supabase,
+    private api: Api,
     private keys: Keys,
     private dk: DeviceKey,
     private self: string,
@@ -343,10 +342,6 @@ export class RemoteService {
       /* none left */
     }
     this.logins = new Logins({ binaries: opts.binaries, onEnd: (end) => void this.loginEnded(end) });
-  }
-
-  private get api() {
-    return this.sb.api;
   }
 
   /** True while anything is hosted or a sign-in waits, so the daemon stays and polls more often. */
@@ -417,7 +412,7 @@ export class RemoteService {
       let browser: { name: string; app?: string } | undefined;
       let unknown: unknown;
       try {
-        if (row.sender_browser) browser = await letInBy(this.sb, trusted, row.sender_browser);
+        if (row.sender_browser) browser = await letInBy(this.api, trusted, row.sender_browser);
       } catch (err) {
         if (!(err instanceof Rejected) && !refused(err)) {
           // No answer. That says nothing about the sender, so the command waits for the next round.
@@ -733,7 +728,7 @@ export class RemoteService {
   /** Throws once the browser or machine that sent this may not any more. */
   private async stillAllowed(row: CommandRow) {
     const trusted = await trustedMachines(this.api, this.keys);
-    if (row.sender_browser) await letInBy(this.sb, trusted, row.sender_browser);
+    if (row.sender_browser) await letInBy(this.api, trusted, row.sender_browser);
     else if (!trusted.has(row.sender_machine)) throw new Rejected('that machine was revoked');
   }
 

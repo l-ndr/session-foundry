@@ -34,7 +34,7 @@ Work with running sessions, on any machine:
   sf attach <id>          sit at a session
 
 This machine:
-  sf login <address>      join, and start syncing. No project yet? Run sf-setup first
+  sf login <address>      join, and start syncing. No address yet? Run sf-setup first
   sf logout               leave, and undo everything sf set up here
   sf remote on|off        let your other machines and your agents use sf here, or not
   sf sync                 upload now; on|off for the background
@@ -156,14 +156,14 @@ Work with running sessions, on any machine:
 
 This machine:
   sf login <address> [--email <you>]
-                              join this machine: sessionfoundry.ai, or <project-ref>.supabase.co for a
-                              project of your own. It asks for a one-time code, from sf trust machine on a
+                              join this machine: sessionfoundry.ai, or the address that
+                              sf-setup printed. It asks for a one-time code, from sf trust machine on a
                               machine that is in, from the website's Add a machine page, or from sf-setup,
                               and whether your other machines and your agents may use sf here. Then it
                               starts background sync and lists what is left to do. The first machine shows
                               a recovery code to save; after that, only a code from sf trust machine works
                               without it. --email, or Enter in place of a code, signs in with an emailed
-                              code, in a project of your own
+                              code, at a provider of your own
        [--web <address>]      instead, on a machine that is in: print a link that signs you in to the web
                               app on this computer, once (npm start in web/ does this for you)
   sf logout                   leave: stop background sync, turn remote control off, take sf's skill and
@@ -193,7 +193,7 @@ This machine:
                               remove whole transcripts from the cloud that their own machines still have
                               (--dry-run: only say how many. -y skips the question)
   sf upgrade                  update sf here, and repair its hooks and background sync. It says when the
-                              update also needs a newer Supabase project: then run sf-setup, once
+                              provider needs an update too, and how
        [--on <machine>]       update another of your machines instead; sf replies says how it went
        [--all]                every other machine, then this one (--wait <minutes>, --json)
   sf doctor [--json]          check this machine, and give the fix for anything that doesn't work or is

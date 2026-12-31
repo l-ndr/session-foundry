@@ -3,13 +3,13 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rm
 import path from 'node:path';
 import { alive, homeDir, makeStateDir, nodePath, oldNode, PACKAGE_ROOT, sfStateDir } from '../util.js';
 import { CHECK_EVERY_MS, checkedFile } from './check.js';
-import { loadProject } from './supabase.js';
+import { loadProvider } from './provider.js';
 
 /**
  * Has the system's own scheduler start a check every minute (check.ts): a
  * launchd agent on macOS, a systemd user timer on Linux, a scheduled task on
  * Windows. It runs as you, so it can read the agents' folders, and it only
- * talks to Supabase.
+ * talks to the provider.
  *
  * The check is sf's native program (cli/native/, sf-check), built or downloaded
  * for this machine by npm run native. It also uploads (sf-check --sync), so
@@ -279,7 +279,7 @@ export async function syncOn(): Promise<number> {
   try {
     say(installService());
     say(oldNode());
-    if (!loadProject()?.machineId) say('Nothing uploads until this machine is signed in: sf login');
+    if (!loadProvider()?.machineId) say('Nothing uploads until this machine is signed in: sf login');
     return 0;
   } catch (err) {
     if (!(err instanceof NoScheduler)) throw err;

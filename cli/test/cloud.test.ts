@@ -22,7 +22,7 @@ Object.assign(process.env, { SF_STATE_DIR: state, SF_HOME_OVERRIDE: home, SF_CRE
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
 const { deleteSecret, setSecret } = await import('../src/sync/credstore.js');
 const { Api, refused, signInEnded } = await import('../src/sync/api.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+
 const { fetchWithin } = await import('../src/sync/http.js');
 const { remoteLatest, remoteSessions, savedConversation } = await import('../src/sync/engine.js');
 const { cloudId } = await import('../src/util.js');
@@ -64,7 +64,7 @@ const url = `http://127.0.0.1:${(server.address() as any).port}`;
 
 // This machine, signed in, with one session of its own; another machine with one more.
 mkdirSync(state, { recursive: true, mode: 0o700 });
-writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', email: 'dev@example.test', machineId: HERE, machineName: 'laptop' }), { mode: 0o600 });
+writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ address: url, email: 'dev@example.test', machineId: HERE, machineName: 'laptop' }), { mode: 0o600 });
 setSecret('refresh-token', 'rt');
 const contentKey = newContentKey();
 setSecret('content-key', contentKey.toString('base64'));
@@ -92,7 +92,7 @@ function sf(...args: string[]): Promise<{ out: string; err: string; code: number
 }
 
 test('a renewal the provider refuses is a sign-in that has ended; a failure of its own is not, and a gateway\'s words are not shown', async () => {
-  const api = (status: number, body: object) => new Api({ url: 'https://abc.supabase.co' }, (async (u: any, init: any) => (String(u).endsWith('/login_renew') ? new Response(JSON.stringify(body), { status }) : fake.impl(u, init))) as typeof fetch);
+  const api = (status: number, body: object) => new Api({ address: 'https://sf.example.test' }, (async (u: any, init: any) => (String(u).endsWith('/login_renew') ? new Response(JSON.stringify(body), { status }) : fake.impl(u, init))) as typeof fetch);
   deleteSecret('access-token');
   const ended = await api(401, { code: 'signed_out', message: 'Already used.' }).once('machines', {}).catch((e) => e);
   assert.equal(ended.message, ENDED);
@@ -100,8 +100,8 @@ test('a renewal the provider refuses is a sign-in that has ended; a failure of i
   // Too many at once, or it fails: not this machine's sign-in.
   for (const [status, body, says] of [
     [429, { code: 'busy', message: 'Too many at once.' }, 'Too many at once.'],
-    [503, { message: 'upstream connect error' }, 'abc.supabase.co is busy. Try again in a while.'],
-    [500, { message: 'Database error' }, 'abc.supabase.co did not answer (login_renew: HTTP 500).'],
+    [503, { message: 'upstream connect error' }, 'sf.example.test is busy. Try again in a while.'],
+    [500, { message: 'Database error' }, 'sf.example.test did not answer (login_renew: HTTP 500).'],
   ] as const) {
     const err = await api(status, body).once('machines', {}).catch((e) => e);
     assert.equal(err.message, says);
@@ -222,7 +222,7 @@ test('what each reading command asks the provider: no call that another has answ
   const counted = async (...args: string[]) => {
     fake.requests.length = 0;
     assert.equal((await sf(...args)).code, 0, args.join(' '));
-    assert.ok(fake.requests.every((r) => /\/sf-api\//.test(r.url)), `sf ${args.join(' ')} asks nothing but the API`);
+    assert.ok(fake.requests.every((r) => /\/v1\/\w+$|\/session-foundry\.json$/.test(r.url)), `sf ${args.join(' ')} asks nothing but the API`);
     return asked(fake.requests).sort();
   };
   fake.tables.sf_messages.push({ session_id: THERE, seq: 0, body: p1({ role: 'user', text: 'Hello there' }) });
@@ -354,7 +354,7 @@ test('a row that is not what sf writes takes no list down: every column and ever
     db.team.directory = { people: { 'user-2': 'mate@example.test' }, teams: { 'team-1': 'Team' } };
     db.tables.sf_machines.push({ id: HERE, name: 'laptop' }, { id: MINI, name: 'mini' });
     db.tables.sf_sessions.push(row('a'), odd, row('c'));
-    const found = await remoteSessions(new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, db.impl).api, HERE);
+    const found = await remoteSessions(new Api({ address: 'https://sf.example.test' }, db.impl), HERE);
     const list = assignShortIds(found.sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)));
     assert.ok(list.length >= 2, `${what}: the rows beside it are listed`);
     sessionRows(list, { showRepo: true, width: 100 });
@@ -393,9 +393,9 @@ test('a message, a step or a progress report that is not one is left out, and th
       { session_id: e.remoteId, seq: 1, turn: 0, body },
       { session_id: e.remoteId, seq: 2, turn: 1, body: p1([5, null, 'x', { kind: 'tool_result', callId: 5, output: 'x' }, { kind: 'reasoning', text: ['x'] }, { kind: 'message', role: 'assistant', text: 'fine', ts: {} }]) },
     );
-    const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, db.impl);
-    assert.deepEqual(await remoteLatest(sb.api, e), [{ role: 'user', text: 'hello' }, { role: 'user', text: 'again' }], String(body));
-    const whole = await savedConversation(sb.api, e);
+    const sb = new Api({ address: 'https://sf.example.test' }, db.impl);
+    assert.deepEqual(await remoteLatest(sb, e), [{ role: 'user', text: 'hello' }, { role: 'user', text: 'again' }], String(body));
+    const whole = await savedConversation(sb, e);
     assert.deepEqual(whole.events.map((ev) => ev.kind), ['message', 'tool_call', 'message', 'message'], String(body));
     renderTranscript(e, whole, { full: true });
   }
@@ -452,8 +452,8 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
   };
   // What the session there waits on, as its machine reports it.
   Object.assign(there, { state: 'waiting', state_at: ago(1) });
-  await new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl)
-    .insert('sf_live', sealEvent(keys, { privateKey: miniKey.privateKey, publicKey: miniPublic }, MINI, THERE, { k: 'waiting', what: 'approval', request: 'r1', text: 'Bash: npm test' }));
+  await new Api({ address: 'https://sf.example.test' }, fake.impl)
+    .call('live_send', { events: [sealEvent(keys, { privateKey: miniKey.privateKey, publicKey: miniPublic }, MINI, THERE, { k: 'waiting', what: 'approval', request: 'r1', text: 'Bash: npm test' })] });
   try {
     const request = (await json('status', THERE)).waiting.request;
     const soon = { pickupSeconds: 60, text: 'mini should answer within seconds (about a minute if live updates don\'t reach it).' };
@@ -519,7 +519,7 @@ test('sf sync allow for a session of another machine says where to run it, and a
   const all = JSON.parse((await sf('ls', '--all', '--json')).out) as { id: string; machine?: string; nativeId: string }[];
   const there = all.find((e) => e.machine === 'mini')!;
   const mine = all.find((e) => !e.machine)!;
-  const upload = () => JSON.parse(readFileSync(path.join(state, 'supabase.json'), 'utf8')).upload;
+  const upload = () => JSON.parse(readFileSync(path.join(state, 'provider.json'), 'utf8')).upload;
   const elsewhere = `sf: ${there.id} is a session of mini, and its transcript is there. On that machine: sf sync allow ${there.nativeId}`;
   // By the id sf ls --all gives it and by its id in Supabase, alone and after one of this machine.
   assert.deepEqual(await sf('sync', 'allow', there.id), { out: '', err: `${elsewhere}\n`, code: 1 });

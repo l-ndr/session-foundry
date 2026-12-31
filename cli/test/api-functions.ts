@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Provider } from '../../api/test/contract.js';
 import type { SignIn } from '../../api/types.js';
+import type { openDb } from '../../local/src/db.js';
 import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 
 /**
@@ -17,6 +18,18 @@ export interface Database {
   /** One function as a signed-in person: its answer with the status it set, or the error's message and detail. */
   call(fn: string, body: string, claims: Record<string, unknown>, headers: object): Promise<{ out?: string; status?: string; message?: string; detail?: string }>;
 }
+
+/** sf local's database, which has the same schema. */
+export const inPglite = (db: Awaited<ReturnType<typeof openDb>>): Database => ({
+  sql: async (text) => String(Object.values(((await db.exec(text)) as { rows: object[] }[]).at(-1)?.rows[0] ?? { none: '' })[0]),
+  call: (fn, body, claims, headers) =>
+    db.transaction(async (tx) => {
+      await tx.query(`select set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)`, [JSON.stringify(claims), JSON.stringify(headers)]);
+      await tx.exec('set local role authenticated');
+      const { rows: [{ out }] } = await tx.query<{ out: string }>(`select public.${fn}($1::jsonb)::text as out`, [body]);
+      return { out, status: (await tx.query<{ s: string }>(`select current_setting('response.status', true) as s`)).rows[0].s };
+    }).catch((err) => ({ message: err.message, detail: err.detail })),
+});
 
 export async function functionsProvider(db: Database): Promise<Provider> {
   const people = ['first', 'second'].map((name) => ({ id: randomUUID(), email: `${name}-${randomUUID().slice(0, 8)}@example.test` }));

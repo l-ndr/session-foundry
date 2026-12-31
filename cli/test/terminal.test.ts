@@ -21,7 +21,7 @@ delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_HOME;
 
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { cloudId, nodePath } = await import('../src/util.js');
 const { keyTag, nameTag } = await import('../src/remote/device.js');
@@ -231,15 +231,15 @@ test('daemon: a message for a session open in a terminal goes through its hooks,
 
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB));
   const session = cloudId(B, 'claude', 'default', NATIVE);
   fake.tables.sf_sessions.push({ id: session, machine_id: B, agent: 'claude', account: 'default', native_id: NATIVE, updated_at: new Date().toISOString() });
   setSecret('content-key', 'unused');
   fake.tables.sf_machines.push({ id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api, keys, cfg: { address: '', machineId: A } }).init();
   const logs: string[] = [];
-  const svc = new RemoteService(sb, keys, dkB, B, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions() });
+  const svc = new RemoteService(api, keys, dkB, B, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions() });
   const entry = { ...listSessions()[0], path: `remote:${session}`, remoteId: session, machineId: B, machine: 'mini' };
   const result = async (id: string) => {
     await svc.tick();
@@ -332,7 +332,7 @@ test('a reply from a hook is redacted with its folder\'s .env, and kept until Su
     if (drop === 'after') await fake.impl(url, init);
     throw new Error(`dropped ${drop}`);
   }) as typeof fetch;
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
+  const api = new Api({ address: 'https://sf.example.test' }, impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
   const session = cloudId(B, 'claude', 'default', NATIVE);
   savePolicy({ enabled: true, terminals: true });
@@ -340,17 +340,17 @@ test('a reply from a hook is redacted with its folder\'s .env, and kept until Su
   await runHook('claude', 'stop', { session_id: NATIVE, cwd: repo, last_assistant_message: `it says ${secret}` });
   const waiting = () => readdirSync(T.outboxDir()).length;
 
-  const first = new RemoteService(sb, keys, dkB, B, { sessions: () => [] });
+  const first = new RemoteService(api, keys, dkB, B, { sessions: () => [] });
   await assert.rejects(first.tick(), /dropped before/);
   assert.equal(waiting(), 1, 'a run that ends here leaves the reply for the next');
-  const svc = new RemoteService(sb, keys, dkB, B, { sessions: () => [] });
+  const svc = new RemoteService(api, keys, dkB, B, { sessions: () => [] });
   drop = 'after';
   await assert.rejects(svc.tick(), /dropped after/);
   assert.equal(waiting(), 1);
   drop = '';
   await svc.tick();
   assert.equal(waiting(), 0);
-  const client = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  const client = await new RemoteClient({ api, keys, cfg: { address: '', machineId: A } }).init();
   assert.deepEqual((await client.events(session)).map((x) => (x.ev.k === 'text' ? x.ev.text : x.ev.k)), ['it says [REDACTED:env_value]', 'done']);
 
   unreadable(path.join(repo, '.env'));

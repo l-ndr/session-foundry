@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { API, OPTIONAL, REQUIRED, refusalOf } from '../../../api/groups.js';
 import type { ApiError as Refusal, Discovery, FileLink, Operation, Operations, Person, SignIn } from '../../../api/types.js';
-import { makeStateDir, PACKAGE_ROOT, sfStateDir, writeJson, writePrivate } from '../util.js';
+import { makeStateDir, sfStateDir, writeJson, writePrivate } from '../util.js';
 import { deleteSecret, getSecret, setSecret } from './credstore.js';
 import { lightFetch } from './http.js';
+import { DISCOVERY, known, PACKAGE_NAME, setupCommand, siteOf, type ProviderConfig } from './provider.js';
 
 /**
  * sf's client for the sf API (api/openapi.json): the one way it reaches the server at the address this machine is
@@ -15,7 +16,6 @@ import { lightFetch } from './http.js';
 
 export type Fetch = typeof fetch;
 
-const DISCOVERY = '/.well-known/session-foundry.json';
 const DISCOVERED = 'provider-answers.json';
 const DISCOVERED_FOR = 86_400;
 const BUSY = 'provider-busy';
@@ -26,14 +26,6 @@ const LONGEST_WAIT_MS = 30_000;
 const MAX_WAIT_MS = 300_000;
 /** What spends a code or a token that works once; every other operation may be sent again. */
 const ONCE = /^(login|pair)_/;
-
-/** The address sf had before it asked for one, in a file of its own: known.json says why. */
-const known: { path: string; setup: string } = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'cli/src/sync/known.json'), 'utf8'));
-
-/** Where the sf API is, for a machine signed in to `cfg`; one that signed in before addresses has only the URL from then. */
-export function addressOf(cfg: { url: string; address?: string }): string {
-  return (process.env.SF_PROVIDER || cfg.address || cfg.url.replace(/\/+$/, '') + known.path).replace(/\/+$/, '');
-}
 
 /** A call that did not give what it was asked for. `no_answer`: nobody said no, so asking again could go otherwise. */
 export class ApiError extends Error {
@@ -68,18 +60,8 @@ export async function untilAnswered<T>(ask: () => Promise<T>, o: { end?: number;
   }
 }
 
-/** `https://host:port` of a URL, if sf may go there: tokens and what sessions said go with it, so https, or plain http to this machine alone. */
-export function siteOf(url: string): string {
-  if (!URL.canParse(url)) throw new Error(`Not a web address: ${url}`);
-  const u = new URL(url);
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) throw new Error(`The provider's address must start with https:// (got ${u.protocol}//${u.host}).`);
-  if (u.username || u.password) throw new Error("The provider's address must not contain a user name or password.");
-  return u.origin;
-}
-
 /** What is kept of the provider's answer about itself, as api.rs keeps it. */
-interface Found extends Pick<Discovery, 'base' | 'operations' | 'routes'> { address: string; at: number }
+interface Found extends Pick<Discovery, 'base' | 'operations' | 'routes' | 'package'> { address: string; at: number }
 
 interface Session { access: string; renew: string; expires: number; person?: Person }
 
@@ -101,8 +83,8 @@ export class Api {
   // it must neither use the sign-in there was nor replace it.
   private pendingLogin = false;
 
-  constructor(cfg: { url: string; address?: string }, private fetchImpl: Fetch = lightFetch) {
-    this.address = addressOf(cfg);
+  constructor(cfg: Pick<ProviderConfig, 'address'>, private fetchImpl: Fetch = lightFetch) {
+    this.address = cfg.address;
     this.site = siteOf(this.address);
     this.host = new URL(this.address).host;
   }
@@ -125,7 +107,7 @@ export class Api {
 
   private discover(): Promise<Found> {
     this.found = this.about().then((d) => {
-      const keep: Found = { base: d.base, operations: d.operations, routes: d.routes ?? [], address: this.address, at: seconds() };
+      const keep: Found = { base: d.base, operations: d.operations, routes: d.routes ?? [], ...(d.package && { package: d.package }), address: this.address, at: seconds() };
       makeStateDir();
       writeJson(path.join(sfStateDir(), DISCOVERED), keep);
       this.fresh = true;
@@ -152,21 +134,28 @@ export class Api {
     return body;
   }
 
-  private behind() {
-    return new ApiError(`${this.host} is older than this sf: ${this.address.endsWith(known.path) ? `run ${known.setup}` : 'update it'}.`, 'unsupported');
+  /** `pkg`: what sets the provider up; one that doesn't name it is somebody else's to update. */
+  private behind(pkg?: string) {
+    const setup = pkg && PACKAGE_NAME.test(pkg) ? setupCommand(pkg) : this.address.endsWith(known.path) ? known.setup : undefined;
+    return new ApiError(`${this.host} is older than this sf: ${setup ? `run ${setup}` : 'it has to be updated by whoever runs it'}.`, 'unsupported');
   }
 
   /** Why an operation isn't there: a group the provider leaves out on purpose, or one it is too old for. */
   private async without(op: Operation) {
-    const { operations } = await this.discovery();
+    const { operations, package: pkg } = await this.discovery();
     const group = Object.entries(OPTIONAL).find(([, ops]) => (ops as readonly string[]).includes(op));
     const whole = REQUIRED.every((o) => operations.includes(o));
-    return group && whole && !group[1].some((o) => operations.includes(o)) ? new ApiError(`${this.host} has no ${group[0]}.`, 'unsupported') : this.behind();
+    return group && whole && !group[1].some((o) => operations.includes(o)) ? new ApiError(`${this.host} has no ${group[0]}.`, 'unsupported') : this.behind(pkg);
   }
 
   /** Whether the provider has it: the optional ones it can be without. */
   async has(op: Operation): Promise<boolean> {
     return Boolean(await this.route(op));
+  }
+
+  /** Where every operation is, for what others send there by themselves with a long-lived token. */
+  async base(): Promise<string> {
+    return (await this.discovery()).base;
   }
 
   private async route(op: string): Promise<{ base: string; headers?: Record<string, string> } | undefined> {
@@ -221,6 +210,11 @@ export class Api {
       await this.discover();
       return ask();
     }
+  }
+
+  /** A step of signing in: it needs no sign-in and works once, so a lost answer is the person's to try again. */
+  step<K extends 'login_start' | 'login_finish' | 'login_renew' | 'pair_claim'>(op: K, body: Operations[K][0]): Promise<Operations[K][1]> {
+    return this.lookedUp(() => this.ask(op, body));
   }
 
   /** One call, once: for what is asked again soon anyway. */
@@ -366,7 +360,7 @@ export class Api {
     // The stored token first: each one works once, and another sf process may have used ours since.
     const renew_token = (this.pendingLogin ? undefined : getSecret('refresh-token')) ?? this.session?.renew;
     if (!renew_token) throw new ApiError('Not signed in. Run sf login.', 'signed_out', 401);
-    const s: SignIn = await this.lookedUp(() => this.ask('login_renew', { renew_token })).catch((err) => {
+    const s: SignIn = await this.step('login_renew', { renew_token }).catch((err) => {
       throw err instanceof ApiError && err.code === 'signed_out' ? new ApiError(SIGN_IN_ENDED, 'signed_out', 401) : err;
     });
     this.signedIn(s, 'renewal');
@@ -379,11 +373,12 @@ export class Api {
   }
 }
 
-const ROWS = { ls: 'sessions', machines: 'machines', files: 'files', store_read: 'rows', replies: 'events' } as const;
+const ROWS = { ls: 'sessions', machines: 'machines', files: 'files', store_read: 'rows', replies: 'events', skills: 'skills' } as const;
 type Rows = {
   ls: Operations['ls'][1]['sessions'][number];
   machines: Operations['machines'][1]['machines'][number];
   files: Operations['files'][1]['files'][number];
   store_read: Operations['store_read'][1]['rows'][number];
   replies: Operations['replies'][1]['events'][number];
+  skills: Operations['skills'][1]['skills'][number];
 };

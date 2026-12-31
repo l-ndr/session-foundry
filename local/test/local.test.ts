@@ -12,8 +12,7 @@ import { fileURLToPath } from 'node:url';
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-local-'));
 const home = path.join(tmp, 'home');
 Object.assign(process.env, { SF_STATE_DIR: path.join(tmp, 'state'), SF_HOME_OVERRIDE: home, SF_CREDSTORE: 'file', CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' });
-delete process.env.SF_SUPABASE_URL;
-delete process.env.SF_SUPABASE_ANON_KEY;
+delete process.env.SF_PROVIDER;
 
 const { nativePush } = await import('../../cli/src/sync/engine.js');
 const { sfStateDir } = await import('../../cli/src/util.js');

@@ -22,7 +22,7 @@ const { upload } = await import('./upload.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { listAccounts, renameAccount } = await import('../src/accounts.js');
 const { claudeInfo, parseClaude, readClaudeSession } = await import('../src/agents/claude.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { prune, cloudTrash, markDeleted } = await import('../src/sync/engine.js');
 
 function fixture() {
@@ -356,7 +356,7 @@ test('prune skips a new manifest and retries only retired names after a failed d
   const { fake } = fixture();
   const row = { id: 'demo', meta: 'p1.{"local":true}', chunks: 'p1.["old"]' };
   fake.tables.sf_sessions.push(row);
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, ((url: any, init: any) => fake.impl(url, init)) as typeof fetch);
+  const api = new Api({ address: 'http://localhost' }, ((url: any, init: any) => fake.impl(url, init)) as typeof fetch);
   // Another machine uploads between the list and the prune.
   let between = true;
   let failing = false;
@@ -367,16 +367,16 @@ test('prune skips a new manifest and retries only retired names after a failed d
     if (between && String(url).endsWith('/ls')) Object.assign(row, { meta: 'p1.{}', chunks: 'p1.["new"]' });
     return answer;
   }) as typeof fake.impl;
-  assert.deepEqual(await prune(sb.api), { sessions: 0, files: 0 });
+  assert.deepEqual(await prune(api), { sessions: 0, files: 0 });
   assert.equal(row.chunks, 'p1.["new"]');
   between = false;
   Object.assign(row, { meta: 'p1.{"local":true}', chunks: 'p1.["old"]' });
   failing = true;
-  await assert.rejects(prune(sb.api), /interrupted/);
+  await assert.rejects(prune(api), /interrupted/);
   Object.assign(row, { meta: 'p1.{}', chunks: 'p1.["new"]' });
   for (const name of ['old', 'new']) fake.files.set(`user-1/demo/${name}`, Buffer.alloc(0));
   failing = false;
-  assert.deepEqual(await prune(sb.api), { sessions: 1, files: 1 });
+  assert.deepEqual(await prune(api), { sessions: 1, files: 1 });
   assert.deepEqual([...fake.files.keys()], ['user-1/demo/new']);
   assert.equal(row.chunks, 'p1.["new"]');
 });
@@ -384,13 +384,13 @@ test('prune skips a new manifest and retries only retired names after a failed d
 test('cloud trash and restore only affect the caller', async () => {
   const { fake, sync, q } = fixture();
   await sync([q]);
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'http://localhost' }, fake.impl);
   const row = fake.tables.sf_sessions[0];
   fake.tables.sf_sessions.push({ ...row, owner_id: 'other', id: 'shared', deleted_at: 'then' });
-  await markDeleted(sb.api, row.id, true);
-  assert.deepEqual((await cloudTrash(sb.api)).map((t) => t.id), [row.id]);
-  await markDeleted(sb.api, row.id, false);
-  assert.deepEqual(await cloudTrash(sb.api), []);
+  await markDeleted(api, row.id, true);
+  assert.deepEqual((await cloudTrash(api)).map((t) => t.id), [row.id]);
+  await markDeleted(api, row.id, false);
+  assert.deepEqual(await cloudTrash(api), []);
   assert.equal(fake.tables.sf_sessions[1].deleted_at, 'then');
 });
 

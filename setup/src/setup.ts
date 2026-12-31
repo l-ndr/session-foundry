@@ -2,7 +2,7 @@ import { byPerson } from '../../cli/src/cli/common.js';
 import { ask } from '../../cli/src/prompt.js';
 import { bold, dim } from '../../cli/src/render.js';
 import type { Fetch } from '../../cli/src/sync/api.js';
-import { loadProject, projectRef } from '../../cli/src/sync/supabase.js';
+import { known, loadProvider } from '../../cli/src/sync/provider.js';
 import { accessToken, databaseSql, emailCodes, firstCode, forgetToken, listProjects, managementQuery, printedSql, provision, SETUP_VERSION, signInCode } from './provision.js';
 
 /**
@@ -19,6 +19,18 @@ export interface Options {
   project?: string;
   email?: string;
   printSql?: boolean;
+}
+
+export function projectRef(url: string): string {
+  const m = /^https:\/\/([a-z0-9]+)\.supabase\.(?:co|in)\/*$/.exec(url);
+  if (!m) throw new Error(`Use a hosted Supabase URL like https://<project-ref>.supabase.co without a path or query.`);
+  return m[1];
+}
+
+/** The project this machine is signed in to, where its provider is one. */
+function ownProject(): string | undefined {
+  const { address } = loadProvider() ?? {};
+  return address?.endsWith(known.path) ? address.slice(0, -known.path.length) : undefined;
 }
 
 /** The project's address, from its ref or its URL. */
@@ -47,7 +59,7 @@ function checkEmail(email: string): string {
 }
 
 export async function setUp(o: Options, fetchImpl: Fetch = fetch, person = byPerson()): Promise<void> {
-  const project = o.project ?? loadProject()?.url;
+  const project = o.project ?? ownProject();
   const given = project === undefined ? undefined : projectUrl(project);
   if (o.email !== undefined) checkEmail(o.email);
   if (o.printSql) {

@@ -48,7 +48,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
   // Not `terminals`: that takes sf's hooks in the agents' own settings, which are the real sf's to change (sf remote on).
   savePolicy({ enabled: true, start: true });
   const conn = connect()!;
-  const { api, sb, keys, cfg } = conn;
+  const { api, keys, cfg } = conn;
   const tools = localTools(cfg.machineName!);
   const client = await remoteClient(conn);
 
@@ -58,7 +58,7 @@ export async function machine(o: { log: (s: string) => void; changed: () => void
     uploading = next;
     return next;
   };
-  const service = new RemoteService(sb, keys, await ensureDeviceKey(api, keys, cfg), cfg.machineId, {
+  const service = new RemoteService(api, keys, await ensureDeviceKey(api, keys, cfg), cfg.machineId, {
     log: o.log,
     native: nativeCheck(),
     upload: async (e) => {

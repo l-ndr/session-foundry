@@ -22,7 +22,7 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 const { newContentKey, readText } = await import('../src/sync/crypto.js');
 /** Content is stored readable: anything else is a failure. */
 const plain = (stored: string) => readText(stored);
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { pull, remoteMessages, remoteSessions } = await import('../src/sync/engine.js');
 const { cloudSearch } = await import('../src/sync/search.js');
@@ -63,7 +63,7 @@ function sessions() {
 
 function state(dir: string, url: string, machineId: string, transcripts: 'all' | 'off' = 'all') {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId, upload: { transcripts } }), { mode: 0o600 });
+  writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ address: url, machineId, upload: { transcripts } }), { mode: 0o600 });
   const was = process.env.SF_STATE_DIR;
   process.env.SF_STATE_DIR = dir;
   setSecret('refresh-token', 'rt');
@@ -85,18 +85,18 @@ function runRust(env: Record<string, string> = {}) {
 }
 
 /** Everything a reader gets back: titles, messages, search, and the whole transcript. */
-async function readBack(sb: InstanceType<typeof Supabase>) {
+async function readBack(api: InstanceType<typeof Api>) {
   const out: any[] = [];
-  for (const e of (await remoteSessions(sb.api, 'reader')).sort((a, b) => a.agent.localeCompare(b.agent))) {
+  for (const e of (await remoteSessions(api, 'reader')).sort((a, b) => a.agent.localeCompare(b.agent))) {
     const was = process.env.SF_STATE_DIR;
     process.env.SF_STATE_DIR = path.join(tmp, `pull-${out.length}-${Math.random()}`);
-    const file = await pull(sb.api, e);
+    const file = await pull(api, e);
     process.env.SF_STATE_DIR = was;
     out.push({
       agent: e.agent,
       title: e.title,
       cwd: e.cwd,
-      messages: (await remoteMessages(sb.api, e)).events,
+      messages: (await remoteMessages(api, e)).events,
       transcript: readFileSync(file, 'utf8'),
     });
   }
@@ -123,14 +123,14 @@ test('the scheduled upload: redacted, readable, read back by sf, and only what c
     assert.ok(rustFake.tables.sf_machines.length === 0 || rustFake.tables.sf_machines[0].last_seen);
     assert.match(readFileSync(path.join(RUST_STATE, 'schedule'), 'utf8'), /^since\t\d+\nsoon\t\d+\nlate\t\d+\n/);
 
-    const rustSb = new Supabase({ url: rustServer.url, anonKey: 'anon' }, fetch);
-    const fromRust = await readBack(rustSb);
+    const rustApi = new Api({ address: rustServer.url }, fetch);
+    const fromRust = await readBack(rustApi);
     assert.equal(fromRust.length, 2);
     assert.deepEqual(fromRust.map((x) => x.agent), ['claude', 'codex']);
     assert.ok(fromRust[0].transcript.includes('[REDACTED:github_token]'));
     if (process.platform !== 'win32') assert.ok(!fromRust[0].transcript.includes(shellSecret), 'a secret set only in the login shell was redacted');
     assert.ok(fromRust[0].messages.some((m: any) => /login bug/.test(m.text)));
-    assert.ok((await cloudSearch(rustSb.api, 'login')).hits.length > 0);
+    assert.ok((await cloudSearch(rustApi, 'login')).hits.length > 0);
     const before = rustFake.requests.length;
     assert.doesNotMatch(await runRust(), /pushed/);
     assert.deepEqual(asked(rustFake.requests.slice(before)).filter((op) => op !== 'login_renew' && op !== 'beat'), [], 'nothing new: nothing uploaded');
@@ -141,7 +141,7 @@ test('the scheduled upload: redacted, readable, read back by sf, and only what c
     const files = rustFake.files.size;
     await runRust();
     assert.equal(rustFake.files.size, files);
-    const after = await readBack(rustSb);
+    const after = await readBack(rustApi);
     assert.ok(after[0].transcript.endsWith('"content":"thanks, also add a test"},"sessionId":"x","timestamp":"2026-12-01T09:01:00.000Z"}\n'));
   } finally {
     process.env.SF_STATE_DIR = path.join(tmp, 'state-node');
@@ -327,16 +327,16 @@ test('a large session goes up without its transcript, and in full once allowed',
     const dir = path.join(tmp, 'state-large');
     state(dir, server.url, 'm-1');
     // Over 1 KB: both fixtures; the Codex one is allowed, the Claude one is held.
-    const cfg = JSON.parse(readFileSync(path.join(dir, 'supabase.json'), 'utf8'));
+    const cfg = JSON.parse(readFileSync(path.join(dir, 'provider.json'), 'utf8'));
     const upload = { allow: [rollout], transcripts: 'all' as const };
-    writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ ...cfg, upload }));
+    writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ ...cfg, upload }));
     await runBin([dir], { SF_SERVICE: '1', SF_MAX_MB: '0.001', SHELL: '/bin/sh', HOME: home, ENV: path.join(home, '.profile') });
     assert.equal(JSON.parse(readFileSync(path.join(dir, 'daemon.json'), 'utf8')).state, 'up to date; 1 large session synced without the transcript (sf sync --dry-run names them)');
     const chunks = (f: typeof fake) => Object.fromEntries(f.tables.sf_sessions.map((r: any) => [r.agent, Boolean(r.chunks)]));
     assert.deepEqual(chunks(fake), { claude: false, codex: true });
 
     // Allowed: sf-check uploads the whole transcript.
-    writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ ...cfg, upload: { ...upload, allow: [rollout, file] } }));
+    writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ ...cfg, upload: { ...upload, allow: [rollout, file] } }));
     await runBin([dir], { SF_SERVICE: '1', SF_MAX_MB: '0.001', SHELL: '/bin/sh', HOME: home, ENV: path.join(home, '.profile') });
     assert.deepEqual(chunks(fake), { claude: true, codex: true });
     assert.equal(JSON.parse(readFileSync(path.join(dir, 'daemon.json'), 'utf8')).state, 'up to date');
@@ -368,8 +368,8 @@ test('by default what the console shows goes up, redacted, and no transcript', {
 
     const rows = fake.tables.sf_sessions.map((r: any) => ({ ...r, meta: JSON.parse(plain(r.meta)) }));
     assert.ok(rows.length === 2 && rows.every((r: any) => r.meta.local && !('chunks' in r)));
-    const rustSb = new Supabase({ url: server.url, anonKey: 'anon' }, fetch);
-    for (const e of await remoteSessions(rustSb.api, 'reader')) assert.ok((await remoteMessages(rustSb.api, e)).events.length > 0);
+    const rustApi = new Api({ address: server.url }, fetch);
+    for (const e of await remoteSessions(rustApi, 'reader')) assert.ok((await remoteMessages(rustApi, e)).events.length > 0);
 
     // The steps in between go up as readable rows, so what a command printed is redacted there too.
     const steps = fake.tables.sf_steps.map((r: any) => plain(r.body)).join('\n');
@@ -511,8 +511,8 @@ test('a Codex rename alone updates the title, and nothing else', { skip }, async
     const index = path.join(home, '.codex', 'session_index.jsonl');
     // The scheduled check starts the work when the title file changes.
     assert.ok(readFileSync(path.join(st, 'schedule'), 'utf8').split('\n').includes(`config\t${index}`));
-    const sb = new Supabase({ url: srv.url, anonKey: 'anon' }, fetch);
-    const codexTitle = async () => (await remoteSessions(sb.api, 'reader')).find((e) => e.agent === 'codex')?.title;
+    const api = new Api({ address: srv.url }, fetch);
+    const codexTitle = async () => (await remoteSessions(api, 'reader')).find((e) => e.agent === 'codex')?.title;
     assert.notEqual(await codexTitle(), 'Renamed in Codex');
     const files = fake.files.size;
 

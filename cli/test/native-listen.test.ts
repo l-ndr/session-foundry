@@ -110,7 +110,7 @@ function state(name: string, url: string) {
   process.env.SF_STATE_DIR = dir;
   mkdirSync(path.join(dir, 'terminals'), { recursive: true, mode: 0o700 });
   mkdirSync(path.join(dir, 'outbox'), { recursive: true });
-  writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: MACHINE }), { mode: 0o600 });
+  writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ address: url, machineId: MACHINE }), { mode: 0o600 });
   writeFileSync(path.join(dir, 'remote.json'), JSON.stringify({ enabled: true, terminals: true }));
   writeFileSync(path.join(dir, 'terminals', 'claude-abc'), JSON.stringify({ state: 'idle' }));
   setSecret('refresh-token', 'rt');

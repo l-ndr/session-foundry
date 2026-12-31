@@ -118,7 +118,7 @@ test('sf new --on a busy machine starts nothing and names the ones with room; -y
   const url = `http://127.0.0.1:${(server.address() as any).port}`;
   try {
     const self = 'aaaaaaaa-0000-4000-8000-000000000001';
-    writeFileSync(path.join(stateDir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: self, machineName: 'here' }), { mode: 0o600 });
+    writeFileSync(path.join(stateDir, 'provider.json'), JSON.stringify({ address: url, machineId: self, machineName: 'here' }), { mode: 0o600 });
     const env = { ...process.env, SF_STATE_DIR: stateDir, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file' };
     const was = process.env.SF_STATE_DIR;
     process.env.SF_STATE_DIR = stateDir;

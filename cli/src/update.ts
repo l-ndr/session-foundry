@@ -4,14 +4,16 @@ import path from 'node:path';
 import { refreshAgents } from './remote/switch.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck, runnerFile } from './sync/daemon.js';
-import { projectBehind } from './sync/supabase.js';
-import { cliFile, oldNode, PACKAGE_ROOT } from './util.js';
+import type { Discovery } from '../../api/types.js';
+import { fetchWithin } from './sync/http.js';
+import { PACKAGE_NAME, setupCommand } from './sync/provider.js';
+import { cliFile, oldNode, PACKAGE_ROOT, stripControl } from './util.js';
 
 /**
  * sf upgrade: updates this machine's sf the way it was installed (a git
  * checkout, for working on sf, or a global npm install), then has the new
  * build finish the job, since the hooks and the daemon must come from the new
- * code. The Supabase project is sf-setup's; this only says when it is behind. It refuses rather than touch a
+ * code. The provider has its own setup program; this only says when it is behind. It refuses rather than touch a
  * checkout with changes or on another branch.
  */
 
@@ -155,7 +157,7 @@ function moveRunning(dir: string, npmDir: string): () => void {
  * for people (commands.ts), who have sf upgrade.
  *
  * The build that is there now, new or not, puts the hooks and the skill right and
- * looks whether the Supabase project is behind. With capture, what it printed
+ * looks whether the provider is behind. With capture, what it printed
  * comes back too, to report to the machine that asked.
  */
 export function finishUpgrade(o: { capture?: boolean } = {}): { code: number; output: string } {
@@ -181,10 +183,35 @@ export async function finish(): Promise<void> {
   const conn = connect();
   if (!conn) return;
   try {
-    if (await projectBehind(conn.sb)) out('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine.');
+    const old = await providerUpdate(await conn.api.about());
+    if (old) out(`${old.label}. ${old.fix}`);
   } catch (err) {
-    out(`Could not check the Supabase project: ${(err as Error).message}`);
+    out(`Could not check the provider: ${(err as Error).message}`);
   }
+}
+
+const REGISTRY = 'https://registry.npmjs.org';
+
+/**
+ * Whether the package that set the provider up has a newer version, or takes back the one it runs: that is how
+ * its makers announce a security fix (npm deprecate). sf keeps no list of providers or versions; npm is asked about the
+ * package the provider itself names, and told nothing else. One that names none is not for its people to update.
+ * Without an answer nothing is said.
+ */
+export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl: typeof fetch = fetchWithin(5000, 5000, 0)): Promise<{ label: string; fix: string } | undefined> {
+  if (!pkg || !PACKAGE_NAME.test(pkg) || !/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) return undefined;
+  const about = async (v: string): Promise<{ version?: unknown; deprecated?: unknown } | undefined> => {
+    try {
+      const res = await fetchImpl(`${REGISTRY}/${pkg.replace('/', '%2f')}/${v}`);
+      return res.ok ? ((await res.json()) as object) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [latest, now] = await Promise.all([about('latest'), about(version)]);
+  const fix = `Run ${setupCommand(pkg)} in a terminal, on one machine`;
+  if (typeof now?.deprecated === 'string' && now.deprecated) return { label: `Your provider runs ${pkg} ${version}, which must not be used any more: ${stripControl(now.deprecated).slice(0, 300)}`, fix };
+  if (typeof latest?.version === 'string' && newer(latest.version, version)) return { label: `Your provider runs ${pkg} ${version}, and ${stripControl(latest.version)} is out`, fix };
 }
 
 const daemonInstalled = () => existsSync(runnerFile());

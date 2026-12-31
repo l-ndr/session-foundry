@@ -1,5 +1,6 @@
 import type { LiveIn } from '../../../api/types.js';
-import { siteOf, type Api } from '../sync/api.js';
+import type { Api } from '../sync/api.js';
+import { siteOf } from '../sync/provider.js';
 import { oldNode } from '../util.js';
 
 /**

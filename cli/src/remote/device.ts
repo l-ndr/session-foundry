@@ -8,8 +8,8 @@ import type { Api } from '../sync/api.js';
 /**
  * Each machine signs what it sends with its own Ed25519 key. The private key
  * never leaves the machine (OS credential store, or a 0600 file). The public
- * key is published in sf_machines with a tag made from the content key, so a
- * stolen Supabase login can read the list but can't add a key of its own.
+ * key is published on its row with a tag made from the content key, so a
+ * stolen sign-in can read the list but can't add a key of its own.
  */
 
 /** A key pair whose private half is kept on this machine: the device key (Ed25519) or the seal key (X25519). */
@@ -53,8 +53,8 @@ export function keyTag(keys: Keys, machineId: string, publicKey: string): string
 
 /**
  * A machine's name is printed in terminals, written into agents' prompts and typed after --on,
- * and it is kept in Supabase, where a sign-in alone can change it. So it is only these characters
- * (the database has the same rule), and each machine signs its own with the content key, as it
+ * and it is kept at the provider, where a sign-in alone can change it. So it is only these characters
+ * (providers have the same rule), and each machine signs its own with the content key, as it
  * does its key: name_tag, over the id and the name. A name that isn't signed is not used.
  */
 export const MACHINE_NAME = /^[A-Za-z0-9_.-]{1,63}$/;
@@ -80,7 +80,7 @@ const idName = (id: string) => id.slice(0, 8);
 /**
  * The name of one of your machines, to show and to take after --on: the one on its row while
  * the machine's own tag fits it, and otherwise the start of its id. So someone with only your
- * Supabase login can't rename a machine, give it another one's name, or put words of their own
+ * sign-in can't rename a machine, give it another one's name, or put words of their own
  * where a name is printed.
  */
 export function ownName(keys: Keys, r: NamedRow): string {

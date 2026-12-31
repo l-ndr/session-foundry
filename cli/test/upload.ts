@@ -59,12 +59,12 @@ export interface UploadOptions {
   loginAt?: string;
 }
 
-/** Writes this test's settings where the native program reads them (supabase.json). */
+/** Writes this test's settings where the native program reads them (provider.json). */
 async function settings(fake: Fake, o: UploadOptions) {
   const { url } = await serve(fake);
   const dir = process.env.SF_STATE_DIR!;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, 'supabase.json');
+  const file = path.join(dir, 'provider.json');
   let cfg: any = {};
   try {
     cfg = JSON.parse(readFileSync(file, 'utf8'));

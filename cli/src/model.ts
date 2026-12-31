@@ -61,7 +61,7 @@ export interface SessionInfo extends SessionMetadata {
   /** Last message text, shortened. */
   lastMessage?: string;
   sizeBytes: number;
-  /** Set for sessions that live on another machine and are known from Supabase. */
+  /** Set for sessions that live on another machine and are known from the cloud. */
   machine?: string;
   remoteId?: string;
   /** Last successful cloud upload of this session. */

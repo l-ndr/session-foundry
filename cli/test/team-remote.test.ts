@@ -23,7 +23,7 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 process.env.FAKE_AGENT_LOG = path.join(tmp, 'agent.log');
 
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { cloudId } = await import('../src/util.js');
 const { newSealKey, openSealed, sealTo } = await import('../src/remote/device.js');
@@ -104,9 +104,9 @@ test('a teammate\'s command, answer and events: signed, sealed, and refused when
 test('new --on never routes an ambiguous name to a teammate', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push({ id: CAROL, name: 'mini', owner_id: 'user-carol', device_key: deviceKey().publicKey });
-  const client = new RemoteClient({ api: sb.api, sb, keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } });
+  const client = new RemoteClient({ api, keys: deriveKeys(newContentKey()), cfg: { address: '', machineId: BEN } });
   client.trusted = new Map();
   assert.equal((await client.anyMachine('Mini')).id, CAROL);
   client.trusted.set(BEN, { id: BEN, name: 'mini', publicKey: deviceKey().publicKey });
@@ -118,7 +118,7 @@ test('new --on never routes an ambiguous name to a teammate', async () => {
 test('a copy of a session\'s events counts only from its own machine, and never for a session of yours', async () => {
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const [dkBen, dkCarol, dkFay] = [deviceKey(), deviceKey(), deviceKey()];
   const now = new Date().toISOString();
   fake.tables.sf_machines.push(
@@ -128,7 +128,7 @@ test('a copy of a session\'s events counts only from its own machine, and never 
     { id: FAY, owner_id: 'user-fay', name: 'fay-laptop', platform: 'test', last_seen: now, device_key: dkFay.publicKey, seal_key: newSealKey(false).publicKey },
   );
   const keys = deriveKeys(newContentKey());
-  const ben = await new RemoteClient({ api: sb.api, sb, keys, cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: newSealKey(false) }).init();
+  const ben = await new RemoteClient({ api, keys, cfg: { address: '', machineId: BEN } }, { seal: newSealKey(false) }).init();
   ben.trusted.set(BEN, { id: BEN, name: 'ben-laptop', publicKey: dkBen.publicKey });
   const reader = { id: BEN, publicKey: dkBen.publicKey, sealKey: fake.tables.sf_machines.find((m) => m.id === BEN).seal_key, owner: 'user-1' };
   let seq = 0;
@@ -177,7 +177,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   setSecret('refresh-token', 'rt');
 
   const fake = fakeSupabase();
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, fake.impl);
   const dkCarol = deviceKey();
   const sealBen = newSealKey(false);
   const sealCarol = newSealKey(false);
@@ -187,14 +187,14 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   );
   const session = cloudId(CAROL, 'claude', 'default', NATIVE);
   // Ben's client knows Carol's keys only from the database; his own content key is his.
-  const ben = await new RemoteClient({ api: sb().api, sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
+  const ben = await new RemoteClient({ api: api(), keys: deriveKeys(newContentKey()), cfg: { address: '', machineId: BEN } }, { seal: sealBen }).init();
   assert.equal(fake.tables.sf_machines.find((m) => m.id === BEN).seal_key, sealBen.publicKey, 'Ben published his seal key');
   fake.team.sender = 'user-1';
 
   // Carol ran sf team put machine --commands on: her machine agreed to the offer its row holds.
   savePolicy({ enabled: true, team: agreed() });
   const logs: string[] = [];
-  const svc = new RemoteService(sb(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
+  const svc = new RemoteService(api(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
   const entry = { ...listSessions()[0], path: `remote:${session}`, remoteId: session, machineId: CAROL, machine: 'carol-laptop', owner: 'carol@example.test', team: 'acme' };
   const until = async (pred: () => boolean | Promise<boolean>, what: string) => {
     for (let i = 0; i < 200 && !(await pred()); i++) {
@@ -222,7 +222,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   assert.ok(logs.some((l) => /send from teammate ben@example\.test \(ben-laptop\)/.test(l)));
   // sf replies reads the same copies, from the machine the message went to.
   remember(record(sent, 'send', entry));
-  const [reply] = await replies(ben, { api: sb().api }, { only: [sent.row.id] });
+  const [reply] = await replies(ben, { api: api() }, { only: [sent.row.id] });
   assert.equal(reply.state, 'done');
   assert.match(reply.text, /thanks/);
   // By its id alone it is read as a session of Ben's own, which it is not: nothing.
@@ -337,7 +337,7 @@ test("a teammate's command is taken only where the machine itself agreed, whatev
   setSecret('refresh-token', 'rt');
 
   const fake = fakeSupabase();
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, fake.impl);
   const dkCarol = deviceKey();
   const sealBen = newSealKey(false);
   const sealCarol = newSealKey(false);
@@ -346,9 +346,9 @@ test("a teammate's command is taken only where the machine itself agreed, whatev
   fake.tables.sf_machines.push(row, { id: BEN, name: 'ben-laptop', platform: 'test', last_seen: new Date().toISOString() });
   fake.team.sender = 'user-1';
   const session = cloudId(CAROL, 'claude', 'default', NATIVE);
-  const ben = await new RemoteClient({ api: sb().api, sb: sb(), keys: deriveKeys(newContentKey()), cfg: { url: '', anonKey: '', machineId: BEN } }, { seal: sealBen }).init();
+  const ben = await new RemoteClient({ api: api(), keys: deriveKeys(newContentKey()), cfg: { address: '', machineId: BEN } }, { seal: sealBen }).init();
   const logs: string[] = [];
-  const svc = new RemoteService(sb(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
+  const svc = new RemoteService(api(), deriveKeys(newContentKey()), dkCarol, CAROL, { log: (s) => logs.push(s), binaries: { claude: FAKE_CLAUDE }, sessions: () => listSessions(), seal: sealCarol });
   const entry = { ...listSessions()[0], path: `remote:${session}`, remoteId: session, machineId: CAROL, machine: 'carol-laptop', owner: 'carol@example.test', team: 'acme' };
   const answer = async (sent: { row: { id: string } }) => {
     await svc.tick();
@@ -411,11 +411,11 @@ test('a machine drops its yes once its row no longer holds the offer it was for'
   const fake = fakeSupabase();
   let down = false;
   const impl = (async (url: any, init: any) => (down && String(url).endsWith('/machines') ? new Response('{}', { status: 503 }) : fake.impl(url, init))) as typeof fetch;
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, impl);
   const row = { id: CAROL, name: 'carol-laptop', platform: 'test', last_seen: new Date().toISOString(), team_offer: OFFER as string | null };
   fake.tables.sf_machines.push(row);
   const logs: string[] = [];
-  const run = () => new RemoteService(sb(), deriveKeys(newContentKey()), deviceKey(), CAROL, { log: (s) => logs.push(s), sessions: () => [] });
+  const run = () => new RemoteService(api(), deriveKeys(newContentKey()), deviceKey(), CAROL, { log: (s) => logs.push(s), sessions: () => [] });
   const asked = () => fake.requests.filter((r) => r.url.endsWith('/machines') && r.body.fields?.includes('team_offer')).length;
 
   // No yes, nothing to ask.

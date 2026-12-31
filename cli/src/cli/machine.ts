@@ -15,7 +15,7 @@ import { bold, dim, green, shortPath, table, yellow } from '../render.js';
 import { cliFile, oneLine as oneLineCut, relativeTime, stripControl as safe } from '../util.js';
 import { connect } from '../sync/connect.js';
 import { machineNames } from '../remote/device.js';
-import { loadProject, saveProject, type UploadSettings } from '../sync/supabase.js';
+import { loadProvider, saveProvider, type UploadSettings } from '../sync/provider.js';
 import { isOnline } from '../sync/check.js';
 import { record, remember, replies } from '../remote/replies.js';
 import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, readStdin, onScreen } from './common.js';
@@ -30,7 +30,7 @@ import { parseSkill } from '../../../setup/supabase/functions/sf-api/tools.js';
  */
 export async function allowTranscripts(ids: string[], remove?: boolean) {
   if (!ids.length || ids.some((id) => !id.trim())) die('usage: sf sync allow <id>... [--remove]');
-  const cfg = loadProject() ?? die(NOT_SIGNED_IN);
+  const cfg = loadProvider() ?? die(NOT_SIGNED_IN);
   const entries = listSessions();
   const selected: Entry[] = [];
   for (const id of ids) {
@@ -50,7 +50,7 @@ export async function allowTranscripts(ids: string[], remove?: boolean) {
     if (remove) allow.delete(e.path);
     else allow.add(e.path);
   }
-  saveProject({ ...cfg, upload: { ...cfg.upload, allow: [...allow] } });
+  saveProvider({ ...cfg, upload: { ...cfg.upload, allow: [...allow] } });
   for (const e of selected) {
     process.stdout.write(`${e.id} "${oneLineCut(safe(e.title ?? ''), 50)}": ${remove ? 'follows sf sync set again' : 'its whole transcript goes up with the next sync'}.\n`);
   }
@@ -64,13 +64,13 @@ const UPLOAD_SETTINGS: Record<string, { read(u: UploadSettings): string; write(u
 
 /** sf sync set: what uploads from this machine include, for sf sync and the daemon alike. */
 export function syncSettings(name: string | undefined, value: string | undefined, json?: boolean) {
-  const cfg = loadProject() ?? die(NOT_SIGNED_IN);
+  const cfg = loadProvider() ?? die(NOT_SIGNED_IN);
   const upload: UploadSettings = { ...cfg.upload };
   if (name !== undefined) {
     const s = Object.hasOwn(UPLOAD_SETTINGS, name) ? UPLOAD_SETTINGS[name] : die(`No setting "${name}". They are: ${Object.keys(UPLOAD_SETTINGS).join(', ')}.`);
     if (value !== 'on' && value !== 'off') die(`usage: sf sync set ${name} on|off`);
     s.write(upload, value);
-    saveProject({ ...cfg, upload });
+    saveProvider({ ...cfg, upload });
   }
   const now = Object.fromEntries(Object.entries(UPLOAD_SETTINGS).map(([k, s]) => [k, s.read(upload)]));
   if (json) return printJson(now);
@@ -79,7 +79,7 @@ export function syncSettings(name: string | undefined, value: string | undefined
 }
 
 /**
- * sf skills: the skills the manager session saved in Supabase (sync/skills.ts),
+ * sf skills: the skills the manager session saved in the cloud (sync/skills.ts),
  * for the manager on any machine. Reads and writes go to the cloud only.
  */
 export async function skillsCommand(rest: string[], v: Flags) {
@@ -90,13 +90,13 @@ export async function skillsCommand(rest: string[], v: Flags) {
   const one = () => args[0] ?? die(`usage: sf skills ${sub} <name>`);
   /** The saved ones, or (sf skills restore alone) the removed ones. */
   const list = async (removed?: boolean) => {
-    const [found, machines] = await Promise.all([sk.listSkills(conn.sb, { deleted: removed }), names()]);
+    const [found, machines] = await Promise.all([sk.listSkills(conn.api, { deleted: removed }), names()]);
     const rows = found.map((s) => ({ ...s, machine: s.machine_id ? (machines.get(s.machine_id) ?? null) : null }));
     if (v.json) return printJson(rows);
     if (!rows.length) {
       return void process.stdout.write(removed ? 'No removed skills.\n' : 'No skills yet. sf skills save <SKILL.md> saves one; the manager session (sf mcp --manager) saves its own.\n');
     }
-    process.stdout.write(table(rows.map((s) => [s.name, `v${s.version}`, relativeTime(s.updated_at), s.machine ?? '', dim(oneLineCut(safe(s.description), 70))])) + '\n');
+    process.stdout.write(table(rows.map((s) => [s.name, `v${s.version}`, relativeTime(s.updated_at!), s.machine ?? '', dim(oneLineCut(safe(s.description ?? ''), 70))])) + '\n');
     if (!removed) process.stdout.write(dim('sf skills show <name> prints one. The manager session (sf mcp --manager) gets this list when it starts.\n'));
   };
   switch (sub) {
@@ -105,20 +105,19 @@ export async function skillsCommand(rest: string[], v: Flags) {
     case 'show': {
       const version = args[1] === undefined ? undefined : Number(args[1].replace(/^v/, ''));
       if (version !== undefined && !(Number.isInteger(version) && version > 0)) die('usage: sf skills show <name> [<version number>]');
-      const s = await sk.getSkill(conn.sb, one(), version);
-      const kept = await sk.skillVersions(conn.sb, s.name).catch(() => []);
-      if (v.json) return printJson({ ...s, versions: kept.map((k) => k.version) });
+      const { skill: s, versions } = await sk.getSkill(conn.api, one(), version);
+      if (v.json) return printJson({ ...s, versions });
       const body = onScreen(s.body ?? '');
       process.stdout.write(body.endsWith('\n') ? body : `${body}\n`);
-      const older = kept.filter((k) => k.version !== s.version).map((k) => k.version);
-      process.stderr.write(dim(`${s.name} v${s.version}, saved ${relativeTime(s.updated_at)}${older.length ? `; also kept: ${older.join(', ')} (sf skills show ${s.name} <version>)` : ''}\n`));
+      const older = versions.filter((n) => n !== s.version);
+      process.stderr.write(dim(`${s.name} v${s.version}, saved ${relativeTime(s.updated_at!)}${older.length ? `; also kept: ${older.join(', ')} (sf skills show ${s.name} <version>)` : ''}\n`));
       return;
     }
     case 'save': {
       const given = args[0] ?? die('usage: sf skills save <SKILL.md, its folder, or - for stdin> [--base <version>]');
       const base = v.base === undefined ? undefined : /^\d+$/.test(v.base) ? Number(v.base) : die('--base takes a version number (0: a new skill)');
       if (given === '-') {
-        const saved = await sk.saveSkill(conn.sb, conn.cfg.machineId, await readStdin(), { base });
+        const saved = await sk.saveSkill(conn.api, conn.cfg.machineId, await readStdin(), { base });
         if (v.json) return printJson(saved);
         return void process.stdout.write(`Saved ${saved.name} (v${saved.version}).\n`);
       }
@@ -130,7 +129,7 @@ export async function skillsCommand(rest: string[], v: Flags) {
       // A folder's name is the skill's name when the frontmatter has none, as Claude Code reads it.
       const inFolder = path.basename(file) === 'SKILL.md';
       const name = fm.name || !inFolder ? undefined : path.basename(path.dirname(path.resolve(file)));
-      const saved = await sk.saveSkill(conn.sb, conn.cfg.machineId, text, { name, base });
+      const saved = await sk.saveSkill(conn.api, conn.cfg.machineId, text, { name, base });
       if (v.json) return printJson(saved);
       const others = readdirSync(path.dirname(file)).filter((f) => f !== 'SKILL.md' && !f.startsWith('.'));
       process.stdout.write(`Saved ${saved.name} (v${saved.version}).\n`);
@@ -139,13 +138,13 @@ export async function skillsCommand(rest: string[], v: Flags) {
       return;
     }
     case 'rm': {
-      await sk.removeSkill(conn.sb, conn.cfg.machineId, one());
+      await sk.removeSkill(conn.api, conn.cfg.machineId, one());
       if (v.json) return printJson({ name: one(), removed: true });
       return void process.stdout.write(`Removed ${one()}. sf skills restore ${one()} brings it back.\n`);
     }
     case 'restore': {
       if (args[0] === undefined) return list(true);
-      await sk.restoreSkill(conn.sb, conn.cfg.machineId, one());
+      await sk.restoreSkill(conn.api, conn.cfg.machineId, one());
       if (v.json) return printJson({ name: one(), restored: true });
       return void process.stdout.write(`Restored ${one()}.\n`);
     }

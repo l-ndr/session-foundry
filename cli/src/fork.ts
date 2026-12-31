@@ -29,7 +29,7 @@ export interface ForkOptions {
   prompt?: string;
   /** Skip rewriting the transcript; start fresh with a summary prompt. */
   handoff?: boolean;
-  /** What Supabase has saved of a session whose whole transcript isn't there (engine.ts savedConversation). */
+  /** What the cloud has saved of a session whose whole transcript isn't there (engine.ts savedConversation). */
   saved?: SfSession;
 }
 
@@ -67,7 +67,7 @@ export function planFork(from: Entry, opts: ForkOptions = {}): ForkPlan {
   // Said to the agent at the end of the history: what it is missing.
   const partial =
     opts.saved &&
-    `It was written from the conversation saved in Supabase, as of ${from.updatedAt}: long command output and edits are shortened, ` +
+    `It was written from the conversation saved in the cloud, as of ${from.updatedAt}: long command output and edits are shortened, ` +
       'and what was read is not included. Read files again before relying on them.';
 
   if (!crossProvider) {

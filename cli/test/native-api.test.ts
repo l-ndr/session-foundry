@@ -53,7 +53,7 @@ async function machine(name: string, say: (q: Asked, real: () => Promise<any>) =
     writeFileSync(path.join(dir, `${id}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u', parentUuid: null, cwd: home, sessionId: id, timestamp: '2026-12-01T09:00:00.000Z', message: { role: 'user', content: text } }) + '\n');
   };
   add(1, 'hello');
-  writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: 'm-1', upload: { transcripts } }), { mode: 0o600 });
+  writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ url, anonKey: 'anon', machineId: 'm-1', upload: { transcripts } }), { mode: 0o600 });
   process.env.SF_STATE_DIR = state;
   setSecret('refresh-token', 'rt');
   setSecret('content-key', Buffer.alloc(32, 7).toString('base64'));

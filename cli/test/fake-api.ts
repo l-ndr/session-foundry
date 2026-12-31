@@ -1,4 +1,5 @@
-import { API, MAX_REQUEST, REQUIRED, STATUS } from '../../api/groups.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { API, MAX_REQUEST, OPTIONAL, REQUIRED, STATUS } from '../../api/groups.js';
 import type { ApiError, Operation, Operations } from '../../api/types.js';
 import { misfits, shapes } from '../../api/test/schema.js';
 
@@ -12,7 +13,7 @@ type Tables = Record<string, any[]>;
 type Answers = { [K in Operation]?: (body: Operations[K][0]) => Operations[K][1] };
 
 /** The operations among these requests, in order. */
-export const asked = (requests: { url: string }[]) => requests.map((r) => /\/sf-api\/v1\/(\w+)$/.exec(r.url)?.[1]).filter((op) => op !== undefined);
+export const asked = (requests: { url: string }[]) => requests.map((r) => /^(?:\/functions\/v1\/sf-api)?\/v1\/(\w+)$/.exec(r.url)?.[1]).filter((op) => op !== undefined);
 
 export class Refused extends Error {
   constructor(public code: ApiError['code'], message: string) {
@@ -25,7 +26,7 @@ const mine = (r: any) => (r.owner_id ?? ME) === ME;
 const now = () => new Date().toISOString();
 
 /** What a test sets beside the rows: whom the person's teams show them, and whether the files are open to anyone. */
-interface Around { team: { directory: { people: Record<string, string>; teams: Record<string, string> }; reads: Map<string, string | null>; sender: string; refuse: Map<string, string>; gone: Set<string>; allowed: boolean; through: string | null; answers: boolean }; storage: { public: boolean } }
+interface Around { team: { directory: { people: Record<string, string>; teams: Record<string, string> }; reads: Map<string, string | null>; sender: string; refuse: Map<string, string>; gone: Set<string>; allowed: boolean; through: string | null; answers: boolean; says: (op: string, body: any) => any }; storage: { public: boolean } }
 
 export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Around, maxRows = 1000) {
   const answers = (origin: string): Answers => {
@@ -69,8 +70,94 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
       return { rows: rows.slice(from, to), more: to < end ? { next: String(to) } : {} };
     };
     const pick = (r: any, fields?: string[]) => (fields ? Object.fromEntries(Object.entries(r).filter(([k]) => k === 'id' || fields.includes(k))) : r);
+    const signIn = (access_token = 'at', renew_token = 'rt2') => ({ access_token, renew_token, expires: new Date(Date.now() + 3600_000).toISOString(), person: { id: ME, email: 'me@example.test' } });
+    const hash = (v: unknown) => createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex');
+    /** A code's row, for a new machine, a browser or an app. */
+    const pair = (q: Record<string, any>) => {
+      tables.sf_pairings.push({ ...q });
+      return { expires: new Date(Date.now() + 600_000).toISOString() };
+    };
+    const ring = () => tables.sf_keyring.find(mine);
+    const skill = (name: string, gone: boolean) => {
+      const s = tables.sf_skills.find((x) => x.name === name);
+      if (!s) throw new Refused('not_found', gone ? `No skill "${name}". sf skills lists them.` : `No removed skill "${name}".`);
+      if (Boolean(s.deleted_at) !== gone) s.deleted_at = gone ? now() : null;
+      return { revision: String(s.version) };
+    };
     return {
-      login_renew: () => ({ access_token: 'at', renew_token: 'rt2', expires: new Date(Date.now() + 3600_000).toISOString(), person: { id: ME, email: 'me@example.test' } }),
+      login_start: () => ({}),
+      login_finish: ({ code, ticket }) => {
+        if (!code && !ticket) throw new Refused('invalid', 'Signing in takes an email and its code, or a ticket.');
+        return signIn('at-new', 'rt-new');
+      },
+      login_renew: () => signIn(),
+      logout: () => ({}),
+      keyring_show: () => {
+        const k = ring();
+        return { keyring: k ? { by_recovery: k.by_recovery, created_at: k.created_at ?? now(), rotated_at: k.rotated_at ?? null, revision: hash(k.by_recovery) } : null };
+      },
+      keyring_save({ by_recovery, revision }) {
+        const k = ring();
+        if (!k && !revision) tables.sf_keyring.push({ owner_id: ME, by_recovery, created_at: now() });
+        else if (!k || (hash(k.by_recovery) !== hash(by_recovery) && hash(k.by_recovery) !== revision)) throw new Refused('conflict', 'There is a key already, or a newer one. Read it again.');
+        else Object.assign(k, { by_recovery, by_passphrase: null, rotated_at: now() });
+        return { revision: hash(by_recovery) };
+      },
+      pair_create: pair,
+      pair_claim({ id, auth }) {
+        const i = tables.sf_pairings.findIndex((p) => p.id === id && p.auth_hash === hash(auth) && !p.browser);
+        if (i < 0) throw new Refused('denied', 'That code is wrong, used or more than 10 minutes old.');
+        const [p] = tables.sf_pairings.splice(i, 1);
+        return { ticket: `magiclink.${id.slice(0, 8)}`, email: 'me@example.test', wrapped_key: p.wrapped_key ?? null, machine_id: p.machine ?? null };
+      },
+      trust: ({ browser }) => ({
+        browsers: tables.sf_browsers.filter((b) => mine(b) && !b.removed_at && (!browser || b.id === browser)).map(({ removed_at: _, ...b }) => ({ created_at: now(), ...b })),
+        tokens: browser ? [] : tables.sf_tokens.filter(mine).map(({ id, name, created_at, last_used_at, scope, app }) => ({ id, name, created_at: created_at ?? now(), last_used_at, scope, app })),
+      }),
+      trust_browser: pair,
+      trust_app: pair,
+      trust_token({ name, scope }) {
+        const id = randomUUID();
+        tables.sf_tokens.push({ id, name, scope: scope ?? null, app: null, created_at: now(), last_used_at: null });
+        return { id, name, token: `sft_${id}`, ...(scope && { scope }) };
+      },
+      trust_rm({ kind, id }) {
+        if (kind !== 'browser') tables.sf_tokens = tables.sf_tokens.filter((t) => (kind === 'app' ? t.app : t.id) !== id);
+        if (kind !== 'token') Object.assign(tables.sf_browsers.find((b) => b.id === id) ?? {}, { removed_at: now() });
+        return {};
+      },
+      machines_rm({ id }) {
+        const m = tables.sf_machines.find((r) => r.id === id && mine(r));
+        if (!m) throw new Refused('not_found', 'There is no such machine.');
+        m.revoked_at ??= now();
+        return {};
+      },
+      skills(q) {
+        const p = page(tables.sf_skills.filter((s) => Boolean(s.deleted_at) === Boolean(q.deleted)).sort((a, b) => (a.name < b.name ? -1 : 1)), q);
+        return { skills: p.rows.map(({ body: _, session_id: __, ...s }) => s), ...p.more };
+      },
+      skills_show({ name, version }) {
+        const cur = tables.sf_skills.find((s) => s.name === name);
+        if (!cur || (cur.deleted_at && version === undefined)) throw new Refused('not_found', `No skill "${name}". sf skills lists them.`);
+        const older = tables.sf_skill_versions.filter((v) => v.name === name).sort((a, b) => b.version - a.version);
+        const s = version === undefined || version === cur.version ? cur : older.find((v) => v.version === version);
+        if (!s) throw new Refused('not_found', `${name} has no version ${version}.`);
+        const { session_id: _, ...skill } = s;
+        return { skill: { ...skill, revision: String(cur.version) }, versions: older.map((v) => ({ version: v.version, updated_at: v.updated_at })) };
+      },
+      skills_save({ name, description, body, machine, revision, replace }) {
+        const cur = tables.sf_skills.find((s) => s.name === name);
+        const row = { name, description, body, machine_id: machine ?? null, updated_at: now(), deleted_at: null };
+        const is = (version: number) => ({ version, revision: String(version) });
+        if (cur && !cur.deleted_at && cur.body === body && cur.description === description) return is(cur.version);
+        if (!replace && (cur?.version ?? 0) !== Number(revision ?? 0)) throw new Refused('conflict', `${name} is at version ${cur?.version ?? 0}, not ${revision ?? 0}`);
+        if (!cur) return tables.sf_skills.push({ ...row, version: 1, created_at: now() }), is(1);
+        tables.sf_skill_versions.push({ ...cur });
+        return is(Object.assign(cur, row, { version: cur.version + 1 }).version);
+      },
+      ...Object.fromEntries(OPTIONAL.teams.map((op) => [op, (body: unknown) => around.team.says(op, body)])),
+      skills_rm: ({ name }) => skill(name, true),
+      skills_restore: ({ name }) => skill(name, false),
       beat({ machine: id, load, progress }) {
         const m = machine(id);
         const at = now();
@@ -227,7 +314,8 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
   /** The answer to a request that is for the API, or undefined. */
   return (method: string, url: URL, raw: unknown): Response | undefined => {
     const say = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-    const at = '/functions/v1/sf-api';
+    // At the root of its address, and where a Supabase project has it: machines that signed in before addresses go there.
+    const at = url.pathname.startsWith('/functions/v1/sf-api/') ? '/functions/v1/sf-api' : '';
     if (url.pathname.startsWith('/put/') && method === 'PUT') {
       files.set(url.pathname.slice('/put/'.length), Buffer.from(raw as Uint8Array));
       return say(200, {});

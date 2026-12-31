@@ -20,7 +20,7 @@ delete process.env.CLAUDE_CONFIG_DIR;
 delete process.env.CODEX_HOME;
 
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { cloudId, oldNode } = await import('../src/util.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
@@ -84,7 +84,7 @@ const until = async (what: string, ok: () => boolean, ms = 10_000) => {
 };
 /** A provider's live updates: the topic is the thing asked for. */
 const api = { once: async (_: string, what: any) => ({ url: 'wss://live.example.test/', ticket: 'ticket', expires: new Date(Date.now() + 3600_000).toISOString(), topics: { it: JSON.stringify(what) } }) } as any;
-const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon' };
+const cfg = { address: 'https://sf.example.test' };
 
 async function pair(h: ReturnType<typeof hub>) {
   const { key } = newScreen();
@@ -301,7 +301,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
   let down = false;
-  const sb = () => new Supabase(cfg, (async (url: any, init: any) => {
+  const sb = () => new Api(cfg, (async (url: any, init: any) => {
     if (down) throw new TypeError('fetch failed');
     return fake.impl(url, init);
   }) as typeof fetch);
@@ -314,7 +314,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     { id: B, name: 'mini', name_tag: nameTag(keys, B, 'mini'), platform: 'test', last_seen: new Date().toISOString(), device_key: dkB.publicKey, device_key_tag: keyTag(keys, B, dkB.publicKey), revoked_at: null },
     { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() },
   );
-  const client = await new RemoteClient({ api: sb().api, sb: sb(), keys, cfg: { ...cfg, machineId: A } }).init();
+  const client = await new RemoteClient({ api: sb(), keys, cfg: { ...cfg, machineId: A } }).init();
   const h = hub();
   const bgId = '7a1b2c3d-0000-4000-8000-00000000abcd';
   const known = [
@@ -334,7 +334,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     sessions: () => known,
     native: NATIVE!,
     screenCheckMs: 100,
-    channel: (name) => Nudges.insist(sb().api, { screen: name }, h.WS as any),
+    channel: (name) => Nudges.insist(sb(), { screen: name }, h.WS as any),
   });
   const pump = setInterval(() => void svc.tick().catch(() => undefined), 20);
   const entry = (k: any) => ({ ...k, id: k.nativeId.slice(0, 4), remoteId: cloudId(B, 'claude', 'default', k.nativeId), machineId: B, machine: 'mini' });
@@ -344,7 +344,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     let screen = '';
     output.on('data', (d: Buffer) => (screen += d));
     const said: string[] = [];
-    const conn = { api: sb().api };
+    const conn = { api: sb() };
     const r = attachScreen(client, conn, entry(known[0]), { input, output, say: (s) => said.push(s), WebSocket: h.WS as any });
     await until('the agent in its terminal', () => screen.includes(`ATTACHED ${bgId.slice(0, 8)} 100x30`));
     assert.ok(svc.busy, 'the service stays while a screen is open');

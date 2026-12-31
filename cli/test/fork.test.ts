@@ -114,7 +114,7 @@ for (const [agent, to] of [['claude', 'claude'], ['codex', 'codex'], ['claude', 
     const made = planFork(from, { saved, agent: to }).prepare!();
     const got = ADAPTERS[to].read(made.file!).events.map((e: any) => e.text ?? e.output ?? e.input.command);
     assert.deepEqual(got.slice(0, 4), ['run the tests', 'npm test', 'ok', 'All pass.']);
-    assert.match(got[4], /saved in Supabase, as of .*Read files again/s);
+    assert.match(got[4], /saved in the cloud, as of .*Read files again/s);
     assert.match(listSessions().find((e) => e.nativeId === made.sessionId)!.title!, /^Fork: /);
   });
 }

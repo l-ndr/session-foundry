@@ -20,11 +20,13 @@ export async function GET(req: NextRequest) {
     const { error } = await db.auth.exchangeCodeForSession(code);
     if (!error) redirect(to);
   }
-  const token_hash = url.searchParams.get('token_hash');
+  // sf's link carries a ticket, <type>.<hash>, as the API gives them; an older sf's has the two apart.
+  const ticket = /^(\w+)\.(.+)$/.exec(url.searchParams.get('ticket') ?? '');
+  const token_hash = ticket?.[2] ?? url.searchParams.get('token_hash');
   // Not on a public site, where anyone could send someone a link into another account.
   if (OWN_PROJECT && token_hash) {
     const db = await supabase();
-    const { error } = await db.auth.verifyOtp({ token_hash, type: url.searchParams.get('type') as EmailOtpType });
+    const { error } = await db.auth.verifyOtp({ token_hash, type: (ticket?.[1] ?? url.searchParams.get('type')) as EmailOtpType });
     if (!error) redirect(to);
   }
   // What Supabase says when the database refuses a new account: this one was not invited.

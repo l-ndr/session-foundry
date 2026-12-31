@@ -16,7 +16,7 @@ native=$(sed -n 's/^version = "\(.*\)"/\1/p' cli/native/Cargo.toml)
 npm install --prefix "$work" --offline --ignore-scripts --no-fund --no-audit "$(realpath "$1")"
 cd "$work"
 export SF_HOME_OVERRIDE="$work/home" SF_STATE_DIR="$work/state" SF_CREDSTORE=file
-unset SF_SUPABASE_URL SF_SUPABASE_ANON_KEY
+unset SF_PROVIDER
 mkdir -p "$SF_HOME_OVERRIDE"
 test "$(node_modules/.bin/sf --version)" = "$want"
 node_modules/.bin/sf ls --all --json

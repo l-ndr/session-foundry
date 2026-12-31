@@ -17,7 +17,7 @@ delete process.env.SUPABASE_ACCESS_TOKEN;
 const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, printedSql, provision, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
 const { projectUrl, setUp } = await import('../src/setup.js');
 const { getSecret, setSecret } = await import('../../cli/src/sync/credstore.js');
-const { NEEDS_SETUP, saveProject } = await import('../../cli/src/sync/supabase.js');
+const { saveProvider } = await import('../../cli/src/sync/provider.js');
 const { pairingSecrets } = await import('../../cli/src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../../cli/src/util.js');
 
@@ -171,7 +171,7 @@ test('a project with users of something else: asks for the email that may sign i
 });
 
 test('a project in use: everything again, but its emails and who may sign up stay the owner\'s', async () => {
-  saveProject({ url: 'https://myref.supabase.co', anonKey: 'sb_publishable_fake' });
+  saveProvider({ address: 'https://myref.supabase.co/functions/v1/sf-api' });
   // Undefined: a setup that stopped before it recorded its version.
   for (const version of [undefined, String(SETUP_VERSION)]) {
     const { calls, impl } = management({ users: 2, version, installed: true });
@@ -264,7 +264,7 @@ test('an explicitly empty project never selects the saved project', async () => 
 
 test('without a terminal nothing is asked: it says which project, email or token it needs', async () => {
   const { impl } = management();
-  const saved = path.join(process.env.SF_STATE_DIR!, 'supabase.json');
+  const saved = path.join(process.env.SF_STATE_DIR!, 'provider.json');
   writeFileSync(saved, '{}');
   await assert.rejects(setUp({}, impl), /needs a Supabase access token/);
   await withToken(() => assert.rejects(setUp({}, impl), /--project <ref>: abcref \(one\), defref \(two\)/));
@@ -286,9 +286,9 @@ test("the access token comes from the environment, sf's credential store, or the
   assert.equal(await accessToken(false), kept);
 });
 
-test('the parts meet only in Supabase: sf uses nothing of sf-setup but the list of its own tools, and both it and the web app work with the setup in this repository', () => {
+test('the parts meet only in Supabase: sf uses nothing of sf-setup but the list of its own tools, and the web app works with the setup in this repository', () => {
   const web = /NEEDS_SETUP = (\d+)/.exec(readFileSync(path.join(PACKAGE_ROOT, 'web', 'lib', 'setup.ts'), 'utf8'))!;
-  assert.ok(NEEDS_SETUP <= SETUP_VERSION && Number(web[1]) <= SETUP_VERSION);
+  assert.ok(Number(web[1]) <= SETUP_VERSION);
   const src = path.join(PACKAGE_ROOT, 'cli', 'src');
   for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.ts'))) {
     assert.doesNotMatch(readFileSync(path.join(src, f), 'utf8'), /(from|import\()\s*'[^']*\/setup\/(src|supabase)\/(?!functions\/sf-api\/tools\.js')/, f);

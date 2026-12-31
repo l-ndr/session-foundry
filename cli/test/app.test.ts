@@ -24,32 +24,28 @@ const { savePolicy } = await import('../src/remote/policy.js');
 const { RemoteService } = await import('../src/remote/service.js');
 const { deriveKeys, newContentKey, seal } = await import('../src/sync/crypto.js');
 const { setSecret } = await import('../src/sync/credstore.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const lib = ['../../../web/lib', '../../web/lib'].map((p) => path.resolve(import.meta.dirname, p)).find(existsSync)!;
 const wire = await import(pathToFileURL(path.join(lib, 'wire.ts')).href);
 
 const MACHINE = 'bbbbbbbb-0000-4000-8000-000000000002';
 const OTHER = 'aaaaaaaa-0000-4000-8000-000000000001';
-const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: MACHINE };
+const cfg = { address: 'https://sf.example.test', machineId: MACHINE };
 const keys = deriveKeys(newContentKey());
 const SCOPE = { actions: ['sf:ListSessions', 'sf:ListMachines'] };
 
 const fake = fakeSupabase();
 for (const [id, name] of [[MACHINE, 'mini'], [OTHER, 'laptop']]) fake.tables.sf_machines.push({ id, name, platform: 'test', last_seen: new Date().toISOString(), revoked_at: null });
+/** What sf left for the last code. */
 let offer: any;
-const impl = (async (url: any, init: any) => {
-  if (!String(url).endsWith('/rpc/sf_pair_create')) return fake.impl(url, init);
-  offer = JSON.parse(init.body);
-  return Response.json('later');
-}) as typeof fetch;
-globalThis.fetch = impl;
+globalThis.fetch = fake.impl;
 setSecret('refresh-token', 'rt');
-const sb = new Supabase(cfg, impl);
-await ensureDeviceKey(sb.api, keys, cfg);
+const api = new Api(cfg, fake.impl);
+await ensureDeviceKey(api, keys, cfg);
 savePolicy({ enabled: true });
 
-const env = { url: cfg.url, anonKey: 'anon', serviceKey: 'service', waitMs: 4000 };
+const env = { url: 'http://sb.test', anonKey: 'anon', serviceKey: 'service', waitMs: 4000 };
 const post = async (route: string, auth: string, body: unknown, e = env) => {
   const res = await handle(new Request(`http://fn.test/sf-api${route}`, { method: 'POST', headers: { authorization: `Bearer ${auth}` }, body: JSON.stringify(body) }), e);
   return { status: res.status, body: (await res.json()) as any };
@@ -62,17 +58,18 @@ const call = async (token: string, name: string, input: object = {}, e = env) =>
 
 /** What the page that connects an app does with the code: the row is the one app_browser_claim makes. */
 async function letIn(name = 'Claude') {
-  const { code } = await createBrowserPairing({ keys, cfg, sb }, true);
+  const { code } = await createBrowserPairing({ keys, cfg, api }, true);
+  offer = fake.tables.sf_pairings.at(-1);
   const s = await wire.codeSecrets(wire.cleanCode(code), true);
-  assert.equal(s.id, offer.p_id);
-  assert.notEqual((await wire.codeSecrets(wire.cleanCode(code))).id, offer.p_id, "a browser's page finds nothing with an app's code");
-  fake.tables.sf_browsers.push({ id: offer.p_browser, name, machine_id: offer.p_machine, sig: offer.p_browser_sig, removed_at: null });
-  return { id: offer.p_browser as string, key: (await wire.appKey(s.wrap, offer.p_wrapped_key, offer.p_browser)) as string };
+  assert.equal(s.id, offer.id);
+  assert.notEqual((await wire.codeSecrets(wire.cleanCode(code))).id, offer.id, "a browser's page finds nothing with an app's code");
+  fake.tables.sf_browsers.push({ id: offer.browser, name, machine_id: offer.machine, sig: offer.browser_sig, removed_at: null });
+  return { id: offer.browser as string, key: (await wire.appKey(s.wrap, offer.wrapped_key, offer.browser)) as string };
 }
 
 const ran: { argv: string[]; chat?: string }[] = [];
 const service = (o: object = {}) =>
-  new RemoteService(sb, keys, loadDeviceKey()!, MACHINE, {
+  new RemoteService(api, keys, loadDeviceKey()!, MACHINE, {
     sessions: () => [],
     tool: async (argv, _stdin, e) => {
       ran.push({ argv, chat: e?.SF_CHAT });
@@ -165,19 +162,21 @@ test("the machine holds an app to its tools, its own key and its own machine, wh
   for (const kind of ['screen', 'send', 'start', 'login', 'team', 'upgrade']) assert.equal(await ask({ kind }), `rejected: an app can't send ${kind}`);
   assert.match(await ask({ kind: 'tool', name: 'restore', input: {} }, { key: browserKey(keys, app.id) }), /bad signature/);
   // Only the machine that made its code acts for it. (This folder's device key stands for the laptop's.)
-  const { code } = await createBrowserPairing({ keys, cfg: { ...cfg, machineId: OTHER }, sb }, true);
+  const { code } = await createBrowserPairing({ keys, cfg: { ...cfg, machineId: OTHER }, api }, true);
+  offer = fake.tables.sf_pairings.at(-1);
   assert.ok(code);
-  fake.tables.sf_browsers.push({ id: offer.p_browser, name: 'Claude', machine_id: OTHER, sig: offer.p_browser_sig, removed_at: null });
-  assert.equal(await ask({ kind: 'tool', name: 'restore', input: {} }, { from: offer.p_browser }), 'rejected: another machine let that app in');
+  fake.tables.sf_browsers.push({ id: offer.browser, name: 'Claude', machine_id: OTHER, sig: offer.browser_sig, removed_at: null });
+  assert.equal(await ask({ kind: 'tool', name: 'restore', input: {} }, { from: offer.browser }), 'rejected: another machine let that app in');
   savePolicy({ enabled: false });
   assert.match(await ask({ kind: 'tool', name: 'restore', input: {} }), /turned off on this machine/);
   savePolicy({ enabled: true });
   assert.equal(ran.length, n, 'nothing ran');
   assert.equal(await ask({ kind: 'tool', name: 'restore', input: {} }), 'done: [{"id":"x1","title":"use [REDACTED:github_token]"}]');
   // A browser asks for no tool.
-  await createBrowserPairing({ keys, cfg, sb });
-  Object.assign(browser, { id: offer.p_browser });
-  fake.tables.sf_browsers.push({ id: browser.id, name: 'Safari on Mac', machine_id: MACHINE, sig: offer.p_browser_sig, removed_at: null });
+  await createBrowserPairing({ keys, cfg, api });
+  offer = fake.tables.sf_pairings.at(-1);
+  Object.assign(browser, { id: offer.browser });
+  fake.tables.sf_browsers.push({ id: browser.id, name: 'Safari on Mac', machine_id: MACHINE, sig: offer.browser_sig, removed_at: null });
   await ask({ kind: 'tool', name: 'restore', input: {} }, { from: browser.id, key: browserKey(keys, browser.id) });
   assert.equal(ran.length, n + 1);
   fake.tables.sf_browsers.find((b) => b.id === app.id).removed_at = new Date().toISOString();

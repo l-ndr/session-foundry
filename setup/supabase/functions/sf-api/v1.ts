@@ -274,7 +274,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     if (!email) throw new No('invalid', 'Give the email to send a code to.');
     // The database lets only some emails make an account (sf_guard_signup), and Auth calls that a failure of its own.
     const sent = await auth(env, 'otp', { body: { email, create_user: true }, refused: (said) => /Database error saving new user/i.test(said) });
-    if (!sent) throw new No('denied', `${email} has no account here and may not make one. Check the address, or ask the project's owner to let it in.`);
+    if (!sent) throw new No('denied', `${email} has no account here and may not make one. Check the address, or ask whoever runs this to let it in: sf-setup --email, or an invitation to a team.`);
     return Response.json({});
   }
   if (op === 'login_finish') return Response.json(await finish(env, given));

@@ -324,8 +324,8 @@ async function main(argv: string[]) {
         if (v.json && (v['dry-run'] || !found.sessions)) return printJson({ ...found, removed: false });
         if (!found.sessions) return void process.stdout.write('No transcripts to remove: the cloud has none of the sessions that keep theirs on their machine.\n');
         const what = `${found.files} transcript files of ${found.sessions} sessions`;
-        if (v['dry-run']) return void process.stdout.write(`Would remove ${what} from Supabase Storage. What their consoles showed stays, and so do the transcripts on their machines.\n`);
-        if (!v.yes && !(await confirm(`Remove ${what} from Supabase Storage? What their consoles showed stays, and each machine keeps its transcripts.`))) die('cancelled (use -y to skip the question)');
+        if (v['dry-run']) return void process.stdout.write(`Would remove ${what} from the cloud. What their consoles showed stays, and so do the transcripts on their machines.\n`);
+        if (!v.yes && !(await confirm(`Remove ${what} from the cloud? What their consoles showed stays, and each machine keeps its transcripts.`))) die('cancelled (use -y to skip the question)');
         const done = await prune(conn.api);
         if (v.json) return printJson({ ...done, removed: true });
         return void process.stdout.write(`Removed ${done.files} transcript files of ${done.sessions} sessions.\n`);
@@ -336,7 +336,7 @@ async function main(argv: string[]) {
       if (rest[0] === 'off') return void process.stdout.write(`${uninstallService()}\nThis machine no longer syncs in the background, and takes no commands from your others (sf sync on starts it again).\n`);
       if (rest[0]) die('usage: sf sync [on | off | set | allow <id>... | prune]');
       const conn = requireConnection();
-      // A sign-in that has ended is said here, once: the uploader would say it of every session, in Supabase's words.
+      // A sign-in that has ended is said here, once: the uploader would say it of every session, in the provider's words.
       if (!v['dry-run']) await conn.api.accessToken().catch((err) => signInEnded(err) && die((err as Error).message));
       // The upload is the native program's (the same one that runs in the background), with the settings of sf sync set.
       const r = await nativePush({
@@ -368,7 +368,7 @@ async function main(argv: string[]) {
     }
 
     case 'mcp': {
-      if (v.local && v.manager) die('--manager looks after the sessions of all your machines, in your Supabase project; --local is this computer alone.');
+      if (v.local && v.manager) die('--manager looks after the sessions of all your machines; --local is this computer alone.');
       const here = v.local ? await import('../../local/src/reach.js') : undefined;
       here?.enter();
       const signedIn = here ? undefined : requireConnection();
@@ -376,8 +376,7 @@ async function main(argv: string[]) {
       const { mcpBridge, runCommand } = await import('./mcp.js');
       // This server's chat, for what it sends (sf replies): the agent's session, or this process where the agent doesn't say.
       process.env.SF_CHAT = chatId() ?? `mcp-${randomUUID()}`;
-      const invoke = async (fn: string, body: unknown) => (await reach()).sb.invoke(fn, body);
-      return mcpBridge({ invoke }, async (argv, stdin) => (await reach(), runCommand(argv, stdin)), {
+      return mcpBridge({ call: async (op, body) => (await reach()).api.call(op, body) }, async (argv, stdin) => (await reach(), runCommand(argv, stdin)), {
         manager: v.manager,
         local: v.local ? machineName() : undefined,
         cloudIdOf: shownCloudId,

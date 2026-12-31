@@ -12,7 +12,8 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
 const { deriveKeys, decryptText, newContentKey, newRecoveryCode } = await import('../src/sync/crypto.js');
 const { redact } = await import('../src/sync/redact.js');
-const { Supabase, secureUrl } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
+const { siteOf } = await import('../src/sync/provider.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { makeStateDir, writeJson } = await import('../src/util.js');
 
@@ -91,13 +92,13 @@ test('remote control refuses plain records, which anyone with the login could wr
   assert.throws(() => decryptText(null, 'p1.{"title":"forged"}', 'x'), /unencrypted record/);
 });
 
-test('Supabase is only reached over https, or http on this machine', () => {
-  assert.doesNotThrow(() => secureUrl('https://abc.supabase.co'));
-  assert.doesNotThrow(() => secureUrl('http://127.0.0.1:54321'));
-  assert.doesNotThrow(() => secureUrl('http://localhost:54321'));
-  assert.throws(() => secureUrl('http://abc.supabase.co'), /https/);
-  assert.throws(() => secureUrl('https://user:pw@abc.supabase.co'), /user name/);
-  assert.throws(() => new Supabase({ url: 'http://evil.example.com', anonKey: 'anon' }), /https/);
+test('a provider is only reached over https, or http on this machine', () => {
+  assert.doesNotThrow(() => siteOf('https://sf.example.test'));
+  assert.doesNotThrow(() => siteOf('http://127.0.0.1:54321'));
+  assert.doesNotThrow(() => siteOf('http://localhost:54321'));
+  assert.throws(() => siteOf('http://sf.example.test'), /https/);
+  assert.throws(() => siteOf('https://user:pw@sf.example.test'), /user name/);
+  assert.throws(() => new Api({ address: 'http://evil.example.com' }), /https/);
 });
 
 test('the state folder is private, also when it was made readable', { skip: process.platform === 'win32' }, () => {

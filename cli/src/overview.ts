@@ -85,7 +85,7 @@ export async function nextNeed(client: RemoteClient, conn: Connection, waitMs: n
   }
 }
 
-/** Turns what Supabase knows into what is shown, with this machine's ids and titles. */
+/** Turns what the provider knows into what is shown, with this machine's ids and titles. */
 export class Shown {
   constructor(
     private client: RemoteClient,
