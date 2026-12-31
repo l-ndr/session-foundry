@@ -1,0 +1,54 @@
+/**
+ * Which operations a provider has to answer, and the groups it may leave out, each whole. sf reads a provider's
+ * list (Discovery.operations) with these and says in words what is missing ("This provider has no teams").
+ */
+import type { ApiError, Operation } from './types.js';
+
+export const API = 1;
+/** The 24 operations every provider has. */
+export const REQUIRED = [
+  'login_start', 'login_finish', 'login_renew', 'logout', 'keyring_show', 'keyring_save',
+  'machines', 'machines_save', 'machines_rm', 'beat',
+  'ls', 'sessions_save', 'rm', 'restore', 'sync_prune', 'access',
+  'store_write', 'store_read', 'store_search',
+  'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies',
+] as const satisfies Operation[];
+
+/** By the words sf uses for the group: "This provider has no …". */
+export const OPTIONAL = {
+  'one-time codes': ['pair_create', 'pair_claim'],
+  files: ['files', 'files_put', 'files_get', 'files_rm'],
+  'live updates': ['live'],
+  'access for browsers, apps and tokens': ['trust', 'trust_token', 'trust_browser', 'trust_app', 'trust_rm'],
+  teams: [
+    'team', 'team_invite', 'team_join', 'team_put_team', 'team_put_project', 'team_put_session', 'team_put_group', 'team_put_role',
+    'team_put_policy', 'team_put_machine', 'team_grant', 'team_rm_team', 'team_rm_member', 'team_rm_group', 'team_rm_role',
+    'team_rm_project', 'team_rm_policy', 'team_check', 'team_log',
+  ],
+  skills: ['skills', 'skills_show', 'skills_save', 'skills_rm', 'skills_restore'],
+  'pages for the web app': ['app_now', 'app_session', 'app_activity'],
+  'tools for agents': ['mcp', 'save', 'telemetry'],
+} as const satisfies Record<string, Operation[]>;
+
+/** What a caller who is not signed in may ask. */
+export const OPEN: readonly Operation[] = ['login_start', 'login_finish', 'login_renew', 'pair_claim'];
+
+/** The status that goes with each code. busy may be 503 too. Any other answer counts as none. */
+export const STATUS: Record<ApiError['code'], number> = {
+  invalid: 400, signed_out: 401, denied: 403, not_found: 404, conflict: 409, too_large: 413, moved: 421, busy: 429, unsupported: 501,
+};
+
+export const MAX_REQUEST = 2_000_000;
+export const MAX_ANSWER = 1_000_000;
+export const MAX_ROWS = 1000;
+export const MAX_SESSIONS = 50;
+export const MAX_SEARCH = 1000;
+
+/** The groups a provider answers only part of, or none of: by name, whether it is none. */
+export function missing(operations: readonly string[]): { group: string; none: boolean }[] {
+  const has = new Set(operations);
+  return Object.entries(OPTIONAL).flatMap(([group, ops]) => {
+    const n = ops.filter((o) => has.has(o)).length;
+    return n === ops.length ? [] : [{ group, none: n === 0 }];
+  });
+}

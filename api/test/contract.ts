@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, test } from 'node:test';
+import { API, MAX_REQUEST, missing, OPEN, OPTIONAL, REQUIRED, STATUS } from '../groups.js';
+import type { ApiError, Discovery, Message, Operation, Operations, SignIn, StoreSession } from '../types.js';
+import { misfits, named, shapes } from './schema.js';
+
+/**
+ * What every provider has to pass: the contract as a test, against an address. It checks each answer against
+ * openapi.json, and what the document can only say in words: that nobody reaches what is another's, that a call
+ * sent again changes nothing, that no reader is shown a session before its content. Rows are made up, with new
+ * ids, so it can run against a provider that has others; it leaves them there, and removes its own machines.
+ */
+export interface Provider {
+  address: string;
+  /** Two people who share nothing. */
+  first: SignIn;
+  second: SignIn;
+  /** Two more sign-ins of the first: this test ends both. */
+  ending: SignIn;
+  other: SignIn;
+  close?(): Promise<void>;
+}
+
+type Failure = ApiError & { status: number };
+const p1 = (o: object) => `p1.${JSON.stringify(o)}`;
+const said = (seq: number, text: string): Message => ({ seq, body: p1({ role: seq % 2 ? 'assistant' : 'user', text }) });
+const MADE = '2026-01-02T03:04:05.000Z';
+
+export function contract(name: string, open: () => Promise<Provider>) {
+  let p: Provider;
+  let found: Discovery;
+  /** The first person's machine, and the second's. */
+  const [here, there] = [randomUUID(), randomUUID()];
+  const run = randomUUID().slice(0, 8);
+  const id = (s: string) => `${here}:claude:work:${run}-${s}`;
+  const it = (what: string, fn: () => Promise<void>) => test(`${name}: ${what}`, fn);
+
+  /** One call as sf makes it, by the way discovery gives for it. */
+  async function raw(op: string, body: string, token?: string, headers: Record<string, string> = {}) {
+    const way = found.routes?.find((r) => r.operations.includes(op));
+    return fetch(`${way?.base ?? found.base}/${op}`, {
+      method: 'POST', redirect: 'manual', body,
+      headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip', ...way?.headers, ...(token && { authorization: `Bearer ${token}` }), ...headers },
+    });
+  }
+  async function refusal(res: Response): Promise<Failure> {
+    const body: any = await res.json();
+    assert.deepEqual(misfits(body, named('ApiError')), [], `HTTP ${res.status} ${JSON.stringify(body).slice(0, 300)}`);
+    assert.ok(res.status === STATUS[body.code as ApiError['code']] || (body.code === 'busy' && res.status === 503), `${body.code} came with ${res.status}`);
+    return { ...body, status: res.status };
+  }
+  async function ask<K extends Operation>(op: K, body: Operations[K][0], who: SignIn = p.first): Promise<Operations[K][1]> {
+    assert.deepEqual(misfits(body, shapes(op).in), [], `this test asks ${op} wrongly`);
+    const res = await raw(op, JSON.stringify(body), who.access_token);
+    if (res.status !== 200) assert.fail(`${op}: ${JSON.stringify(await refusal(res))}`);
+    const out: any = await res.json();
+    assert.deepEqual(misfits(out, shapes(op).out), [], op);
+    return out;
+  }
+  async function refused<K extends Operation>(op: K, body: Operations[K][0], who: SignIn = p.first): Promise<ApiError['code']> {
+    const res = await raw(op, JSON.stringify(body), who.access_token);
+    assert.notEqual(res.status, 200, `${op} was not refused`);
+    return (await refusal(res)).code;
+  }
+
+  const session = (key: string, rows: Partial<StoreSession> = {}, record: object = {}): StoreSession => ({
+    record: {
+      id: id(key), machine_id: here, agent: 'claude', account: 'work', native_id: `${run}-${key}`, meta: p1({ title: `Made up ${key}` }),
+      line_count: 4, size_bytes: 100, created_at: MADE, updated_at: MADE, ...record,
+    },
+    ...rows,
+  });
+  const write = async (...sessions: StoreSession[]) => {
+    const out = await ask('store_write', { sessions });
+    assert.deepEqual(out.failed, []);
+    assert.deepEqual([...out.saved].sort(), sessions.map((s) => s.record.id).sort());
+  };
+  const seqs = async (key: string, what: 'messages' | 'steps' = 'messages') => {
+    const out: number[] = [];
+    let next: string | undefined;
+    do {
+      const got: Operations['store_read'][1] = await ask('store_read', { id: id(key), what, ...(next && { next }) });
+      out.push(...got.rows.map((r) => r.seq));
+      next = got.next;
+    } while (next);
+    return out;
+  };
+  const record = async (key: string, who?: SignIn) => (await ask('ls', { ids: [id(key)] }, who)).sessions[0];
+
+  before(async () => {
+    p = await open();
+    const res = await fetch(`${p.address}/.well-known/session-foundry.json`, { redirect: 'manual' });
+    assert.equal(res.status, 200, 'the address says what is there, to anyone');
+    found = (await res.json()) as Discovery;
+    await ask('machines_save', { id: here, name: `here-${run}`, platform: 'linux-x64' });
+    await ask('machines_save', { id: there, name: `there-${run}`, platform: 'linux-x64' }, p.second);
+  });
+  after(() => p?.close?.());
+
+  it('says what it is, with every required operation and only whole groups', async () => {
+    assert.deepEqual(misfits(found, named('Discovery')), []);
+    assert.equal(found.api, API);
+    assert.deepEqual(REQUIRED.filter((op) => !found.operations.includes(op)), []);
+    assert.deepEqual(missing(found.operations).filter((g) => !g.none), []);
+    const known: string[] = [...REQUIRED, ...Object.values(OPTIONAL).flat()];
+    assert.deepEqual(found.operations.filter((op) => !known.includes(op)), []);
+    for (const way of [found, ...(found.routes ?? [])]) {
+      assert.equal(new URL(way.base).origin, new URL(p.address).origin, 'sf sends its token to no other site');
+      assert.deepEqual(way.operations.filter((op) => !found.operations.includes(op)), []);
+    }
+  });
+
+  it('answers nobody who is not signed in', async () => {
+    for (const op of found.operations.filter((o) => !OPEN.includes(o as Operation) && !Object.values(OPTIONAL['tools for agents']).includes(o as any))) {
+      for (const token of [undefined, 'made-up']) assert.equal((await refusal(await raw(op, '{}', token))).code, 'signed_out', op);
+    }
+  });
+
+  it('refuses what it cannot read, what is too large and what it does not have', async () => {
+    const at = p.first.access_token;
+    assert.equal((await refusal(await raw('ls', '{', at))).code, 'invalid');
+    assert.equal((await refusal(await raw('beat', '{}', at))).code, 'invalid');
+    assert.equal((await refusal(await raw('beat', JSON.stringify({ machine: here, pad: 'x'.repeat(MAX_REQUEST) }), at))).code, 'too_large');
+    assert.equal((await refusal(await fetch(`${found.base}/no_such_operation`, { method: 'POST', body: '{}', headers: { authorization: `Bearer ${at}` } }))).code, 'unsupported');
+    assert.equal(await refused('store_write', { sessions: Array.from({ length: 51 }, (_, i) => session(`many-${i}`)) }), 'invalid');
+  });
+
+  it('leaves out of account what it does not know, and gives a trace back', async () => {
+    const traceparent = `00-${randomUUID().replaceAll('-', '')}-${randomUUID().replaceAll('-', '').slice(0, 16)}-01`;
+    const res = await raw('beat', JSON.stringify({ machine: here, from_a_later_sf: { a: 1 } }), p.first.access_token, { traceparent });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('traceparent'), traceparent);
+  });
+
+  it('keeps machines: fields, revisions, and only a person\'s own', async () => {
+    const [m] = (await ask('machines', { ids: [here] })).machines;
+    assert.equal(m.name, `here-${run}`);
+    const { revision } = await ask('machines_save', { id: here, name_tag: 'tag', revision: m.revision });
+    assert.equal(await refused('machines_save', { id: here, name_tag: 'late', revision: m.revision }), 'conflict');
+    const [again] = (await ask('machines', { ids: [here], fields: ['name_tag', 'revision'] })).machines;
+    assert.deepEqual(again, { id: here, name_tag: 'tag', revision }, 'only what was asked for');
+    assert.deepEqual((await ask('machines', { ids: [here], whose: 'all' }, p.second)).machines, []);
+    assert.equal(await refused('machines_save', { id: here, name: 'taken' }, p.second), 'not_found');
+    assert.equal(await refused('beat', { machine: here }, p.second), 'not_found');
+  });
+
+  it('takes the heartbeat by its own clock', async () => {
+    const had = (await ask('machines', { ids: [here] })).machines[0];
+    assert.ok(Math.abs(Date.parse((await ask('beat', { machine: here })).now) - Date.now()) < 300_000);
+    assert.equal((await ask('machines', { ids: [here] })).machines[0].last_seen, had.last_seen, 'without load it is no heartbeat');
+    await ask('beat', { machine: here, load: { cpus: 8, load1: 1.5, mem_free_pct: 40 } });
+    const got = (await ask('machines', { ids: [here] })).machines[0];
+    assert.deepEqual([got.cpus, got.load1, got.mem_free_pct], [8, 1.5, 40]);
+    assert.ok(Date.parse(got.last_seen!) > Date.parse(had.last_seen!));
+    assert.equal(got.revision, had.revision, 'a heartbeat makes nobody\'s change stale');
+  });
+
+  it('saves sessions with what was said, and the same call again changes nothing', async () => {
+    const one = session('one', { messages: [said(2, 'the blue teapot'), said(3, 'found it')], steps: [{ seq: 5, turn: 1, body: p1([{ kind: 'tool' }]) }] });
+    await write(one, session('two', { messages: [said(2, 'something else')] }));
+    const had = await record('one');
+    assert.deepEqual([had.line_count, had.native_id, had.meta], [4, `${run}-one`, one.record.meta]);
+    assert.ok(had.synced_at);
+    await write(one);
+    assert.deepEqual({ ...(await record('one')), synced_at: 0 }, { ...had, synced_at: 0 });
+    assert.deepEqual((await ask('store_read', { id: id('one'), what: 'messages' })).rows, one.messages);
+    assert.deepEqual((await ask('store_read', { id: id('one'), what: 'steps' })).rows, one.steps);
+    await write(session('one', { messages: [said(3, 'found it, twice'), said(4, 'thanks')] }));
+    assert.deepEqual(await seqs('one'), [2, 3, 4], 'without `replace`, rows are added and changed');
+    assert.deepEqual((await ask('store_read', { id: id('one'), what: 'messages', order: 'newest', limit: 2 })).rows.map((r) => r.seq), [4, 3]);
+    assert.deepEqual(await seqs('one', 'steps'), [5]);
+  });
+
+  it('replaces exactly the range that is named, a reply dropped in the middle too', async () => {
+    await write(session('edited', { messages: [2, 3, 4, 5, 6, 7].map((n) => said(n, `m${n}`)), steps: [1, 4, 9].map((seq) => ({ seq, turn: 1, body: 'p1.[]' })) }));
+    const edit = session('edited', { messages: [2, 4, 5].map((n) => said(n, `m${n}`)), steps: [{ seq: 4, turn: 2, body: 'p1.[]' }], replace: { messages: { from: 0, to: 6 }, steps: { from: 2 } } });
+    for (let i = 0; i < 2; i++) {
+      await write(edit);
+      assert.deepEqual(await seqs('edited'), [2, 4, 5, 6, 7]);
+      assert.deepEqual(await seqs('edited', 'steps'), [1, 4]);
+    }
+    await write(session('edited', { messages: [], replace: { messages: { from: 5 } } }));
+    assert.deepEqual(await seqs('edited'), [2, 4]);
+  });
+
+  it('takes a session over 2 MB in parts, and says that it is all there only with the last', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => said(i, `${i} `.padEnd(50_000, 'long ')));
+    const parts = [0, 20, 40].map((from) => session('long', {
+      messages: many.slice(from, from + 20), replace: { messages: { from, ...(from < 40 && { to: from + 20 }) }, ...(from === 0 && { steps: { from: 0 } }) }, partial: from < 40,
+    }));
+    assert.ok(Buffer.byteLength(JSON.stringify(parts)) > MAX_REQUEST);
+    for (const part of parts) {
+      await write(part);
+      await write(part);
+      const row = await record('long');
+      assert.equal(Boolean(row.line_count), !part.partial);
+      assert.equal(Boolean(row.synced_at), !part.partial);
+    }
+    assert.deepEqual(await seqs('long'), many.map((m) => m.seq), 'an answer over 1 MB goes on with `next`');
+    // Read again from the start: one that was all there stays as it was for readers until the last part.
+    const had = await record('long');
+    await write({ ...parts[0], record: { ...parts[0].record, line_count: 99 } });
+    assert.deepEqual(await record('long'), had);
+  });
+
+  it('saves the rest of a batch when one session fails, and names that one', async () => {
+    const bad = session('bad', {}, { machine_id: there });
+    const out = await ask('store_write', { sessions: [session('good-1', { messages: [said(2, 'a')] }), bad, session('good-2', { messages: [said(2, 'b')] })] });
+    assert.deepEqual([...out.saved].sort(), [id('good-1'), id('good-2')]);
+    assert.deepEqual(out.failed.map((f) => f.id), [id('bad')]);
+    assert.ok(out.failed[0].message);
+    assert.deepEqual(await seqs('good-2'), [2]);
+    assert.equal(await record('bad'), undefined);
+  });
+
+  it('lists by id, by filter and in parts, with only the fields asked for', async () => {
+    const all = Array.from({ length: 1040 }, (_, i) => session(`n${String(i).padStart(4, '0')}`, {}, { agent: 'codex', account: run }));
+    for (let i = 0; i < all.length; i += 50) await write(...all.slice(i, i + 50));
+    const got: string[] = [];
+    let next: string | undefined;
+    do {
+      const part: Operations['ls'][1] = await ask('ls', { account: run, fields: ['agent'], ...(next && { next }) });
+      assert.ok(part.sessions.length <= 1000);
+      assert.deepEqual(Object.keys(part.sessions[0]).sort(), ['agent', 'id']);
+      got.push(...part.sessions.map((s) => s.id));
+      next = part.next;
+    } while (next);
+    assert.deepEqual([...got].sort(), all.map((s) => s.record.id), 'each once');
+    assert.equal((await ask('ls', { account: run, limit: 3 })).sessions.length, 3);
+    assert.deepEqual((await ask('ls', { account: run, not_machine: here })).sessions, []);
+    assert.deepEqual((await ask('ls', { ids: [id('one')], agent: 'codex' })).sessions, [], 'every filter has to fit');
+  });
+
+  it('changes a record alone, and only one that is there', async () => {
+    const out = await ask('sessions_save', { sessions: [{ id: id('one'), state: 'waiting', state_at: MADE, host_machine: here }, { id: id('none'), state: 'idle' }] });
+    assert.deepEqual(out.saved, [id('one')]);
+    assert.deepEqual(out.failed.map((f) => [f.id, f.code]), [[id('none'), 'not_found']]);
+    const row = await record('one');
+    assert.deepEqual([row.state, row.native_id], ['waiting', `${run}-one`]);
+    assert.deepEqual((await ask('ls', { ids: [id('one'), id('two')], states: ['waiting'] })).sessions.map((s) => s.id), [id('one')]);
+    await ask('beat', { machine: here, progress: [{ id: id('one'), progress: 'p1.{}', progress_at: MADE }] });
+    await ask('beat', { machine: here, progress: [{ id: id('one'), progress_at: null }] });
+    const after = await record('one');
+    assert.deepEqual([after.progress, after.progress_at ?? null], ['p1.{}', null], 'what is left out stays, null empties');
+  });
+
+  it('moves sessions to the trash and back', async () => {
+    assert.deepEqual(await ask('rm', { ids: [id('two'), id('none')] }), { ids: [id('two')] });
+    assert.equal(await record('two'), undefined);
+    assert.equal((await ask('ls', { ids: [id('two')], deleted: true })).sessions.length, 1);
+    assert.deepEqual(await ask('restore', { ids: [id('two')] }), { ids: [id('two')] });
+    assert.ok(await record('two'));
+  });
+
+  it('takes transcript files off a record in two steps', async () => {
+    const files = 'p1.["000000-aa"]';
+    await write(session('stored', {}, { chunks: files, meta: p1({ local: true }) }));
+    const q = { id: id('stored'), expected: files };
+    assert.deepEqual(await ask('sync_prune', { ...q, expected: 'p1.[]', finished: false }), { changed: false });
+    assert.deepEqual(await ask('sync_prune', { ...q, finished: false }), { changed: true });
+    const row = await record('stored');
+    assert.deepEqual([row.chunks ?? null, row.prune_chunks], [null, files]);
+    assert.deepEqual((await ask('ls', { ids: [id('one'), id('stored')], stored: true })).sessions.map((s) => s.id), [id('stored')]);
+    assert.deepEqual(await ask('sync_prune', { ...q, finished: true }), { changed: true });
+    assert.deepEqual((await ask('ls', { ids: [id('stored')], stored: true })).sessions, []);
+  });
+
+  it('finds what was said', async () => {
+    const { hits } = await ask('store_search', { text: 'teapot' });
+    assert.ok(hits.some((h) => h.session_id === id('one') && h.seq === 2), JSON.stringify(hits));
+    assert.ok(!(await ask('store_search', { text: 'teapot' }, p.second)).hits.some((h) => h.session_id === id('one')));
+    assert.equal(await refused('store_search', { text: 'x'.repeat(1001) }), 'invalid');
+  });
+
+  it('shows and gives nobody what is another person\'s', async () => {
+    const ids = [id('one')];
+    assert.equal(await refused('store_read', { id: ids[0], what: 'messages' }, p.second), 'not_found');
+    assert.equal(await refused('sync_prune', { id: ids[0], expected: 'p1.[]', finished: false }, p.second), 'not_found');
+    assert.deepEqual((await ask('ls', { ids }, p.second)).sessions, []);
+    for (const op of ['rm', 'restore'] as const) assert.deepEqual(await ask(op, { ids }, p.second), { ids: [] });
+    assert.deepEqual((await ask('sessions_save', { sessions: [{ id: ids[0], state: 'idle' }] }, p.second)).failed.map((f) => f.code), ['not_found']);
+    const theirs = session('one', { messages: [said(2, 'overwritten')], replace: { messages: { from: 0 } } }, { machine_id: there });
+    assert.deepEqual((await ask('store_write', { sessions: [theirs] }, p.second)).failed.map((f) => [f.id, f.code]), [[ids[0], 'not_found']]);
+    await ask('beat', { machine: there, progress: [{ id: ids[0], progress: 'p1.{"by":"another"}' }] }, p.second);
+    assert.equal((await record('one')).progress, 'p1.{}');
+    assert.deepEqual(await seqs('one'), [2, 3, 4]);
+  });
+
+  it('says what a sign-in reaches', async () => {
+    const mine = await ask('access', { sessions: [id('one'), id('none')] });
+    assert.equal(mine.user.id, p.first.person.id);
+    assert.deepEqual(mine.sessions, [id('one')]);
+    assert.deepEqual((await ask('access', { sessions: [id('one')], write: true })).sessions, [id('one')]);
+    for (const write of [false, true]) assert.deepEqual((await ask('access', { sessions: [id('one')], write }, p.second)).sessions, []);
+    assert.equal('sessions' in (await ask('access', {})), false);
+  });
+
+  it('passes commands on: once, in order, and only between a person\'s own machines', async () => {
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const send = (cid: string) => ask('commands_send', { id: cid, target_machine: here, sender_machine: here, body: `e1.${cid}`, sig: 'sig' });
+    assert.equal((await ask('beat', { machine: here })).waiting, false);
+    for (const cid of [a, b, a, c]) await send(cid);
+    assert.equal((await ask('beat', { machine: here })).waiting, true);
+    const took = (await ask('commands_take', { machine: here })).commands;
+    assert.deepEqual(took.map((x) => [x.id, x.body, x.sender_machine]), [a, b, c].map((x) => [x, `e1.${x}`, here]));
+    assert.deepEqual((await ask('commands_take', { machine: here, ids: [b] })).commands.map((x) => x.id), [b]);
+    assert.equal(await refused('commands_take', { machine: here }, p.second), 'not_found');
+    assert.deepEqual(await ask('commands_done', { id: a, status: 'done' }, p.second), { changed: false });
+    assert.equal(await refused('commands_send', { id: randomUUID(), target_machine: here, sender_machine: there, body: 'x', sig: 'x' }, p.second), 'denied');
+
+    assert.deepEqual(await ask('commands_done', { id: a, status: 'done', result: 'e1.ok', result_sig: 's' }), { changed: true });
+    assert.deepEqual(await ask('commands_done', { id: a, status: 'failed' }), { changed: false }, 'the first answer stands');
+    await send(a);
+    assert.deepEqual((await ask('commands_take', { machine: here })).commands.map((x) => x.id), [b, c], 'sent again after it was answered, it does not run twice');
+    assert.deepEqual(await ask('commands_done', { id: a, status: 'withdrawn' }), { changed: false }, 'too late to take back');
+    assert.deepEqual(await ask('commands_done', { id: b, status: 'withdrawn' }), { changed: true });
+    assert.deepEqual((await ask('commands_take', { machine: here })).commands.map((x) => x.id), [c]);
+    const { commands } = await ask('replies', { commands: [a, b] });
+    assert.deepEqual(commands.map((x) => [x.id, x.status, x.result, x.result_sig]), [[a, 'done', 'e1.ok', 's']]);
+    assert.deepEqual((await ask('replies', { commands: [a] }, p.second)).commands, []);
+    await ask('commands_done', { id: c, status: 'expired' });
+    assert.equal((await ask('beat', { machine: here })).waiting, false);
+  });
+
+  it('keeps what happens in sessions, in order', async () => {
+    const [one, two] = [id('one'), id('two')];
+    const made = Array.from({ length: 6 }, (_, i) => ({ id: randomUUID(), session_id: i % 2 ? two : one, machine_id: here, body: `e1.${i}`, sig: 's' }));
+    await ask('live_send', { events: made });
+    await ask('live_send', { events: made });
+    const { events } = await ask('replies', { sessions: [one, two] });
+    assert.deepEqual(events.map((e) => e.body), made.map((e) => e.body));
+    const ofOne = events.filter((e) => e.session_id === one);
+    const bodies = async (q: Operations['replies'][0]) => (await ask('replies', q)).events.map((e) => e.body);
+    assert.deepEqual(await bodies({ sessions: [one], after: ofOne[0].seq }), ['e1.2', 'e1.4']);
+    assert.deepEqual(await bodies({ sessions: [one], before: ofOne[2].seq, last: 1 }), ['e1.2']);
+    assert.deepEqual(await bodies({ sessions: [one, two], last: 1 }), ['e1.4', 'e1.5'], 'so many of each session');
+    assert.deepEqual(await bodies({ sessions: [one], reader_machine: here }), [], 'a sealed copy is asked for by its reader');
+    assert.deepEqual((await ask('replies', { sessions: [one] }, p.second)).events, []);
+    assert.equal(await refused('live_send', { events: [{ ...made[0], id: randomUUID() }] }, p.second), 'not_found');
+  });
+
+  it('keeps one key, which only someone who read it can replace', async () => {
+    const had = (await ask('keyring_show', {})).keyring;
+    const first = await ask('keyring_save', { by_recovery: { wrapped: run }, ...(had && { revision: had.revision }) });
+    assert.equal(await refused('keyring_save', { by_recovery: { wrapped: 'second' } }), 'conflict');
+    assert.equal(await refused('keyring_save', { by_recovery: { wrapped: 'stale' }, revision: 'made-up' }), 'conflict');
+    const { keyring } = await ask('keyring_show', {});
+    assert.deepEqual([keyring?.by_recovery, keyring?.revision], [{ wrapped: run }, first.revision]);
+    assert.notDeepEqual((await ask('keyring_show', {}, p.second)).keyring?.by_recovery, { wrapped: run });
+  });
+
+  it('refuses a sign-in from the moment it is ended', async () => {
+    const next = await ask('login_renew', { renew_token: p.ending.renew_token });
+    assert.equal(next.person.id, p.first.person.id);
+    await ask('ls', { ids: [id('one')] }, next);
+    await ask('logout', {}, next);
+    const calls: { [K in Operation]?: Operations[K][0] } = {
+      ls: {}, machines: {}, access: {}, keyring_show: {}, beat: { machine: here }, store_read: { id: id('one'), what: 'messages' }, store_write: { sessions: [session('late')] },
+      store_search: { text: 'teapot' }, commands_take: { machine: here }, replies: { sessions: [id('one')] }, login_renew: { renew_token: next.renew_token },
+    };
+    for (const [op, body] of Object.entries(calls)) assert.equal(await refused(op as Operation, body as any, next), 'signed_out', op);
+    assert.equal(await record('late'), undefined);
+    await ask('ls', { ids: [id('one')] });
+  });
+
+  // Last: it ends the first person's other sign-ins.
+  it('removes a machine for good, and every other sign-in with it', async () => {
+    assert.equal(await refused('machines_rm', { id: here }, p.second), 'not_found');
+    await ask('ls', { ids: [] }, p.other);
+    await ask('machines_rm', { id: here });
+    assert.equal(await refused('ls', {}, p.other), 'signed_out');
+    assert.ok((await ask('machines', { ids: [here] })).machines[0].revoked_at);
+    assert.equal(await refused('machines_save', { id: here, name: 'back' }), 'denied');
+    assert.equal((await ask('store_write', { sessions: [session('after')] })).failed.length, 1);
+    assert.deepEqual(await ask('rm', { ids: [id('one')] }), { ids: [id('one')] }, 'its sessions are still the person\'s to remove');
+    await ask('machines_rm', { id: there }, p.second);
+  });
+}

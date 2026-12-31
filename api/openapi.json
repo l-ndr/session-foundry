@@ -1,0 +1,2242 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "The sf API",
+    "version": "1",
+    "description": "What Session Foundry (sf) asks of a provider: a server at an address that keeps people's sessions and passes commands between their machines.\n\nA provider answers the 24 operations of the group \"required\". Each other group (x-group) is answered whole or not at all, and sf says in words when one is missing.\n\nA call is POST <base>/<operation>, JSON in UTF-8 in and out, with a bearer token. Only https, except on this computer. sf follows no redirect and asks for gzip answers.\n\nAn answer that is no success has one of these statuses and an Error: invalid 400, signed_out 401, denied 403, not_found 404, conflict 409, too_large 413, moved 421, busy 429 or 503 with Retry-After, unsupported 501. sf takes anything else for no answer, and carries on without the provider.\n\nWhat belongs to someone else and what does not exist get the same answer, not_found, or are left out of a list alike.\n\nA request is 2 MB at most, or it is too_large. An answer is 1,000 rows or 1 MB at most, whichever comes first, with `next` when there is more: the same call with `next` goes on there.\n\nAn operation answers within 10 seconds, or with busy. sf tries again after waits that grow and have a random part, 5 minutes at most, and does as Retry-After says.\n\nWhoever makes a row chooses its id, so the same call sent again changes nothing.\n\nThe provider's clock says when a machine was seen and a session saved.\n\nEvery call has a W3C traceparent header, and the answer has the same one.\n\nWhat an operation means never changes. New behaviour is a new field or a new operation, and both sides ignore fields they do not know."
+  },
+  "security": [ { "token": [] } ],
+  "paths": {
+    "/.well-known/session-foundry.json": {
+      "get": {
+        "operationId": "discovery",
+        "summary": "What this provider is and where it answers. At the address, not at the base.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The provider",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Discovery" } } }
+          }
+        }
+      }
+    },
+    "/login_start": {
+      "post": {
+        "operationId": "login_start",
+        "x-group": "required",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginStartIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginStartOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/login_finish": {
+      "post": {
+        "operationId": "login_finish",
+        "x-group": "required",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginFinishIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignIn" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/login_renew": {
+      "post": {
+        "operationId": "login_renew",
+        "x-group": "required",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRenewIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignIn" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/logout": {
+      "post": {
+        "operationId": "logout",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogoutIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogoutOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/keyring_show": {
+      "post": {
+        "operationId": "keyring_show",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KeyringShowIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KeyringShowOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/keyring_save": {
+      "post": {
+        "operationId": "keyring_save",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KeyringSaveIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/KeyringSaveOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/machines": {
+      "post": {
+        "operationId": "machines",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/machines_save": {
+      "post": {
+        "operationId": "machines_save",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesSaveIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesSaveOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/machines_rm": {
+      "post": {
+        "operationId": "machines_rm",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/MachinesRmOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/beat": {
+      "post": {
+        "operationId": "beat",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BeatIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BeatOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/ls": {
+      "post": {
+        "operationId": "ls",
+        "x-group": "required",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LsIn" } } } },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LsOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/sessions_save": {
+      "post": {
+        "operationId": "sessions_save",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionsSaveIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Saved" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/rm": {
+      "post": {
+        "operationId": "rm",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdsIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdsOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/restore": {
+      "post": {
+        "operationId": "restore",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdsIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/IdsOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/sync_prune": {
+      "post": {
+        "operationId": "sync_prune",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SyncPruneIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SyncPruneOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/access": {
+      "post": {
+        "operationId": "access",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccessIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccessOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/store_write": {
+      "post": {
+        "operationId": "store_write",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreWriteIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Saved" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/store_read": {
+      "post": {
+        "operationId": "store_read",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreReadIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreReadOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/store_search": {
+      "post": {
+        "operationId": "store_search",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreSearchIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreSearchOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/commands_send": {
+      "post": {
+        "operationId": "commands_send",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsSendIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsSendOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/commands_take": {
+      "post": {
+        "operationId": "commands_take",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsTakeIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsTakeOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/commands_done": {
+      "post": {
+        "operationId": "commands_done",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsDoneIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandsDoneOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/live_send": {
+      "post": {
+        "operationId": "live_send",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveSendIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveSendOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/replies": {
+      "post": {
+        "operationId": "replies",
+        "x-group": "required",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RepliesIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RepliesOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/pair_create": {
+      "post": {
+        "operationId": "pair_create",
+        "x-group": "one-time codes",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairCreateIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/pair_claim": {
+      "post": {
+        "operationId": "pair_claim",
+        "x-group": "one-time codes",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairClaimIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairClaimOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/files": {
+      "post": {
+        "operationId": "files",
+        "x-group": "files",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/files_put": {
+      "post": {
+        "operationId": "files_put",
+        "x-group": "files",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesPutIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FileLinks" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/files_get": {
+      "post": {
+        "operationId": "files_get",
+        "x-group": "files",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesGetIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FileLinks" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/files_rm": {
+      "post": {
+        "operationId": "files_rm",
+        "x-group": "files",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FilesRmOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/live": {
+      "post": {
+        "operationId": "live",
+        "x-group": "live updates",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LiveOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/trust": {
+      "post": {
+        "operationId": "trust",
+        "x-group": "access for browsers, apps and tokens",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/trust_token": {
+      "post": {
+        "operationId": "trust_token",
+        "x-group": "access for browsers, apps and tokens",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustTokenIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustTokenOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/trust_browser": {
+      "post": {
+        "operationId": "trust_browser",
+        "x-group": "access for browsers, apps and tokens",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustCodeIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/trust_app": {
+      "post": {
+        "operationId": "trust_app",
+        "x-group": "access for browsers, apps and tokens",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustCodeIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PairOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/trust_rm": {
+      "post": {
+        "operationId": "trust_rm",
+        "x-group": "access for browsers, apps and tokens",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TrustRmOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team": {
+      "post": {
+        "operationId": "team",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_invite": {
+      "post": {
+        "operationId": "team_invite",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamInviteIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_join": {
+      "post": {
+        "operationId": "team_join",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamJoinIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_team": {
+      "post": {
+        "operationId": "team_put_team",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutTeamIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_project": {
+      "post": {
+        "operationId": "team_put_project",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutProjectIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_session": {
+      "post": {
+        "operationId": "team_put_session",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutSessionIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_group": {
+      "post": {
+        "operationId": "team_put_group",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutGroupIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_role": {
+      "post": {
+        "operationId": "team_put_role",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutRoleIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_policy": {
+      "post": {
+        "operationId": "team_put_policy",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutPolicyIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_put_machine": {
+      "post": {
+        "operationId": "team_put_machine",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamPutMachineIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_grant": {
+      "post": {
+        "operationId": "team_grant",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamGrantIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_team": {
+      "post": {
+        "operationId": "team_rm_team",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_member": {
+      "post": {
+        "operationId": "team_rm_member",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_group": {
+      "post": {
+        "operationId": "team_rm_group",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_role": {
+      "post": {
+        "operationId": "team_rm_role",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_project": {
+      "post": {
+        "operationId": "team_rm_project",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_rm_policy": {
+      "post": {
+        "operationId": "team_rm_policy",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_check": {
+      "post": {
+        "operationId": "team_check",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamCheckIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/team_log": {
+      "post": {
+        "operationId": "team_log",
+        "x-group": "teams",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamLogIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TeamLogOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/skills": {
+      "post": {
+        "operationId": "skills",
+        "x-group": "skills",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/skills_show": {
+      "post": {
+        "operationId": "skills_show",
+        "x-group": "skills",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsShowIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsShowOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/skills_save": {
+      "post": {
+        "operationId": "skills_save",
+        "x-group": "skills",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsSaveIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsSaveOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/skills_rm": {
+      "post": {
+        "operationId": "skills_rm",
+        "x-group": "skills",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsRmOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/skills_restore": {
+      "post": {
+        "operationId": "skills_restore",
+        "x-group": "skills",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsRmIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SkillsRmOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/app_now": {
+      "post": {
+        "operationId": "app_now",
+        "x-group": "pages for the web app",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNowIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppNowOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/app_session": {
+      "post": {
+        "operationId": "app_session",
+        "x-group": "pages for the web app",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppSessionIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/app_activity": {
+      "post": {
+        "operationId": "app_activity",
+        "x-group": "pages for the web app",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppActivityIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "x-group": "tools for agents",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AgentIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/save": {
+      "post": {
+        "operationId": "save",
+        "x-group": "tools for agents",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AgentIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/telemetry": {
+      "post": {
+        "operationId": "telemetry",
+        "x-group": "tools for agents",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AgentIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Doc" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": { "token": { "type": "http", "scheme": "bearer" } },
+    "responses": {
+      "Error": {
+        "description": "Not done, and why",
+        "headers": {
+          "Retry-After": { "description": "With busy: seconds until it is worth asking again.", "schema": { "type": "integer" } }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } } }
+      }
+    },
+    "schemas": {
+      "Id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "description": "Chosen by whoever makes the row, so that a call sent again changes nothing."
+      },
+      "Time": { "type": "string", "format": "date-time", "description": "RFC 3339, in UTC." },
+      "Revision": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "Which state of a row someone read. Sent back with a change: if the row has another by then, the answer is conflict."
+      },
+      "Next": {
+        "type": "string",
+        "description": "Where the next part of a long answer starts. Only the provider knows what is in it."
+      },
+      "Doc": { "type": "object", "description": "A JSON object that sf keeps or shows as it is." },
+      "Discovery": {
+        "type": "object",
+        "description": "GET <address>/.well-known/session-foundry.json, which needs no sign-in.",
+        "required": [ "api", "provider", "package", "version", "base", "operations" ],
+        "properties": {
+          "api": { "type": "integer", "description": "The version of this API: 1." },
+          "provider": {
+            "type": "string",
+            "description": "The provider's short name, for sf doctor to show. sf decides nothing by it."
+          },
+          "package": {
+            "type": "string",
+            "description": "The package that sets this provider up, for messages about updating it."
+          },
+          "version": { "type": "string", "description": "That package's version." },
+          "base": { "type": "string", "description": "Answers every operation in `operations`. On the site of the address." },
+          "operations": { "type": "array", "items": { "type": "string" } },
+          "routes": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Route" },
+            "description": "Shorter ways to some of the operations."
+          }
+        }
+      },
+      "Route": {
+        "type": "object",
+        "required": [ "base", "operations" ],
+        "properties": {
+          "base": { "type": "string", "description": "On the site of the address too: sf sends its token nowhere else." },
+          "headers": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Sent with each call that goes this way, such as a public key."
+          },
+          "operations": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "description": "The body of every answer that is no success.",
+        "required": [ "code", "message" ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid",
+              "signed_out",
+              "denied",
+              "not_found",
+              "conflict",
+              "too_large",
+              "moved",
+              "busy",
+              "unsupported"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened and what to do next, in plain words: people read it as it is."
+          }
+        }
+      },
+      "LoginStartIn": {
+        "type": "object",
+        "description": "Sends the person a one-time code. An address that may not sign in is denied.",
+        "required": [ "email" ],
+        "properties": { "email": { "type": "string" } }
+      },
+      "LoginStartOut": { "type": "object", "properties": {} },
+      "LoginFinishIn": {
+        "type": "object",
+        "description": "With `email`, `code` is what the person typed: the code, or the link the email had in its place. With `ticket`, what pair_claim gave.",
+        "properties": { "email": { "type": "string" }, "code": { "type": "string" }, "ticket": { "type": "string" } }
+      },
+      "SignIn": {
+        "type": "object",
+        "required": [ "access_token", "renew_token", "expires", "person" ],
+        "properties": {
+          "access_token": { "type": "string" },
+          "renew_token": { "type": "string", "description": "Works once: login_renew gives the next one." },
+          "expires": { "$ref": "#/components/schemas/Time", "description": "When the access token runs out." },
+          "person": { "$ref": "#/components/schemas/Person" }
+        }
+      },
+      "Person": {
+        "type": "object",
+        "required": [ "id" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "email": { "type": "string" } }
+      },
+      "LoginRenewIn": { "type": "object", "required": [ "renew_token" ], "properties": { "renew_token": { "type": "string" } } },
+      "LogoutIn": {
+        "type": "object",
+        "description": "`others`: every other sign-in of this person, and not this one. Without it, this one.",
+        "properties": { "others": { "type": "boolean" } }
+      },
+      "LogoutOut": { "type": "object", "properties": {} },
+      "Keyring": {
+        "type": "object",
+        "description": "The key for remote control, locked with the recovery code. The provider never has what opens it.",
+        "required": [ "by_recovery", "created_at", "revision" ],
+        "properties": {
+          "by_recovery": { "$ref": "#/components/schemas/Doc" },
+          "created_at": { "$ref": "#/components/schemas/Time" },
+          "rotated_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "KeyringShowIn": { "type": "object", "properties": {} },
+      "KeyringShowOut": {
+        "type": "object",
+        "required": [ "keyring" ],
+        "properties": { "keyring": { "anyOf": [ { "$ref": "#/components/schemas/Keyring" }, { "type": "null" } ] } }
+      },
+      "KeyringSaveIn": {
+        "type": "object",
+        "description": "Without `revision` it is the first: conflict if there is one already. Nothing removes a keyring.",
+        "required": [ "by_recovery" ],
+        "properties": {
+          "by_recovery": { "$ref": "#/components/schemas/Doc" },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "KeyringSaveOut": {
+        "type": "object",
+        "required": [ "revision" ],
+        "properties": { "revision": { "$ref": "#/components/schemas/Revision" } }
+      },
+      "Machine": {
+        "type": "object",
+        "required": [ "id" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "owner_id": { "$ref": "#/components/schemas/Id" },
+          "name": { "type": "string" },
+          "name_tag": {
+            "type": [ "string", "null" ],
+            "description": "The machine's own mark on its name, which the others check before they use it."
+          },
+          "platform": { "type": "string" },
+          "last_seen": { "$ref": "#/components/schemas/Time", "description": "By the provider's clock." },
+          "revoked_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "device_key": { "type": [ "string", "null" ] },
+          "device_key_tag": { "type": [ "string", "null" ] },
+          "seal_key": { "type": [ "string", "null" ] },
+          "cpus": { "type": [ "integer", "null" ] },
+          "load1": { "type": [ "number", "null" ] },
+          "mem_free_pct": { "type": [ "integer", "null" ] },
+          "load_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "accounts": { "type": [ "string", "null" ], "description": "Encrypted by the machine." },
+          "accounts_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "team_id": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "team_commands": { "type": "boolean" },
+          "team_start": { "type": "boolean" },
+          "team_offer": {
+            "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ],
+            "description": "New with every change to the three before it."
+          },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "MachinesIn": {
+        "type": "object",
+        "properties": {
+          "ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "whose": {
+            "type": "string",
+            "enum": [ "mine", "others", "all" ],
+            "description": "'mine' unless said. 'others': those that teams show the caller."
+          },
+          "fields": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Only these fields of each, besides its id: a list is asked for often."
+          },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "MachinesOut": {
+        "type": "object",
+        "required": [ "machines" ],
+        "properties": {
+          "machines": { "type": "array", "items": { "$ref": "#/components/schemas/Machine" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "MachinesSaveIn": {
+        "type": "object",
+        "description": "Adds a machine or changes the fields given. A machine that was removed stays so: denied. With `revision`, a stale change is a conflict.",
+        "required": [ "id" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "name": { "type": "string" },
+          "name_tag": { "type": [ "string", "null" ] },
+          "platform": { "type": "string" },
+          "device_key": { "type": [ "string", "null" ] },
+          "device_key_tag": { "type": [ "string", "null" ] },
+          "seal_key": { "type": [ "string", "null" ] },
+          "accounts": { "type": [ "string", "null" ] },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "MachinesSaveOut": {
+        "type": "object",
+        "required": [ "revision" ],
+        "properties": { "revision": { "$ref": "#/components/schemas/Revision" } }
+      },
+      "MachinesRmIn": {
+        "type": "object",
+        "description": "Removes a machine for good and ends every other sign-in of the person, since none says which machine it is on.",
+        "required": [ "id" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" } }
+      },
+      "MachinesRmOut": { "type": "object", "properties": {} },
+      "BeatIn": {
+        "type": "object",
+        "description": "The one call of a machine where nothing happens.",
+        "required": [ "machine" ],
+        "properties": {
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "load": {
+            "$ref": "#/components/schemas/Load",
+            "description": "When the heartbeat is due (every 5 minutes): the machine was seen now, and is this busy."
+          },
+          "progress": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Progress" },
+            "description": "How far running sessions are, for those where it changed."
+          }
+        }
+      },
+      "Load": {
+        "type": "object",
+        "properties": {
+          "cpus": { "type": [ "integer", "null" ] },
+          "load1": { "type": [ "number", "null" ] },
+          "mem_free_pct": { "type": [ "integer", "null" ] }
+        }
+      },
+      "Progress": {
+        "type": "object",
+        "description": "A field that is left out stays as it was; null empties it.",
+        "required": [ "id" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "progress": { "type": [ "string", "null" ] },
+          "progress_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] }
+        }
+      },
+      "BeatOut": {
+        "type": "object",
+        "description": "`waiting`: a command is there to take.",
+        "required": [ "now", "waiting" ],
+        "properties": { "now": { "$ref": "#/components/schemas/Time" }, "waiting": { "type": "boolean" } }
+      },
+      "Session": {
+        "type": "object",
+        "description": "A session's record, without what was said in it.",
+        "required": [ "id" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "owner_id": { "$ref": "#/components/schemas/Id" },
+          "machine_id": { "$ref": "#/components/schemas/Id" },
+          "agent": { "type": "string" },
+          "account": { "type": "string" },
+          "native_id": { "type": "string" },
+          "meta": { "type": "string", "description": "What sf wrote of it (title, folder, branch), redacted." },
+          "line_count": {
+            "type": "integer",
+            "description": "How much of it is up. Left out by a writer whose content is not all there yet."
+          },
+          "size_bytes": { "type": "integer" },
+          "imported": { "type": "boolean" },
+          "created_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "updated_at": { "$ref": "#/components/schemas/Time" },
+          "synced_at": {
+            "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ],
+            "description": "By the provider's clock: when it was last saved."
+          },
+          "deleted_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "chunks": { "type": [ "string", "null" ], "description": "Its transcript files, in order, as sf wrote the list." },
+          "prune_chunks": { "type": [ "string", "null" ], "description": "The files that sync_prune is taking away." },
+          "state": { "type": [ "string", "null" ], "description": "running, waiting, idle or error." },
+          "state_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "host_machine": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "progress": { "type": [ "string", "null" ] },
+          "progress_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "team_id": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "project": { "type": [ "string", "null" ] }
+        }
+      },
+      "LsIn": {
+        "type": "object",
+        "description": "Every filter given has to fit.",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Id" },
+            "maxItems": 1000,
+            "description": "So that a command about one session never takes the list."
+          },
+          "whose": {
+            "type": "string",
+            "enum": [ "mine", "others", "all" ],
+            "description": "'all' unless said: the caller's own, and those that teams show them."
+          },
+          "machines": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "not_machine": { "$ref": "#/components/schemas/Id", "description": "All but this machine's, which knows its own." },
+          "agent": { "type": "string" },
+          "account": { "type": "string" },
+          "states": { "type": "array", "items": { "type": "string" } },
+          "updated_since": { "$ref": "#/components/schemas/Time" },
+          "state_since": { "$ref": "#/components/schemas/Time" },
+          "deleted": { "type": "boolean", "description": "Only those in the trash. Without it, only those that are not." },
+          "stored": { "type": "boolean", "description": "Only those with transcript files, or with files being taken away." },
+          "order": {
+            "type": "string",
+            "enum": [ "id", "updated", "state" ],
+            "description": "'id' unless said. The others are newest first."
+          },
+          "fields": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Only these fields of each, besides its id."
+          },
+          "limit": { "type": "integer" },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "LsOut": {
+        "type": "object",
+        "required": [ "sessions" ],
+        "properties": {
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "SessionsSaveIn": {
+        "type": "object",
+        "description": "Changes records alone, up to 50: the fields given, of sessions that are there.",
+        "required": [ "sessions" ],
+        "properties": { "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Session" }, "maxItems": 50 } }
+      },
+      "Saved": {
+        "type": "object",
+        "description": "What came of each session of a batch. One that fails keeps no other from being saved.",
+        "required": [ "saved", "failed" ],
+        "properties": {
+          "saved": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "failed": { "type": "array", "items": { "$ref": "#/components/schemas/Failed" } }
+        }
+      },
+      "Failed": {
+        "type": "object",
+        "required": [ "id", "code", "message" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "code": { "type": "string" }, "message": { "type": "string" } }
+      },
+      "IdsIn": {
+        "type": "object",
+        "description": "To the trash, or out of it. Ids that are not there, or not the caller's, are left out of the answer.",
+        "required": [ "ids" ],
+        "properties": { "ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" }, "maxItems": 1000 } }
+      },
+      "IdsOut": {
+        "type": "object",
+        "required": [ "ids" ],
+        "properties": { "ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } } }
+      },
+      "SyncPruneIn": {
+        "type": "object",
+        "description": "Takes a session's transcript files off its record: first with `finished` false, then, once the files are gone, true.",
+        "required": [ "id", "expected", "finished" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "expected": { "type": "string" },
+          "finished": { "type": "boolean" }
+        }
+      },
+      "SyncPruneOut": {
+        "type": "object",
+        "description": "Whether the record still had the files that were expected.",
+        "required": [ "changed" ],
+        "properties": { "changed": { "type": "boolean" } }
+      },
+      "AccessIn": {
+        "type": "object",
+        "description": "What the caller's sign-in reaches. `write`: which of `sessions` they may change, in place of which they may read.",
+        "properties": {
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "write": { "type": "boolean" }
+        }
+      },
+      "AccessOut": {
+        "type": "object",
+        "required": [ "user", "people", "teams" ],
+        "properties": {
+          "user": { "$ref": "#/components/schemas/Person" },
+          "people": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "The people and teams whose sessions the caller can read: id to email, id to name."
+          },
+          "teams": { "type": "object", "additionalProperties": { "type": "string" } },
+          "sessions": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Id" },
+            "description": "When `sessions` was given: those of them that the caller may read, or change. One that is not there is left out the same way."
+          }
+        }
+      },
+      "Message": {
+        "type": "object",
+        "required": [ "seq", "body" ],
+        "properties": { "seq": { "type": "integer" }, "body": { "type": "string" } }
+      },
+      "Step": {
+        "type": "object",
+        "description": "`turn`: the message it answers, as that message's seq halved.",
+        "required": [ "seq", "turn", "body" ],
+        "properties": { "seq": { "type": "integer" }, "turn": { "type": "integer" }, "body": { "type": "string" } }
+      },
+      "StoreWriteIn": {
+        "type": "object",
+        "description": "Up to 50 sessions. A reader never finds a record that promises content which is not there.",
+        "required": [ "sessions" ],
+        "properties": { "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/StoreSession" }, "maxItems": 50 } }
+      },
+      "StoreSession": {
+        "type": "object",
+        "required": [ "record" ],
+        "properties": {
+          "record": { "$ref": "#/components/schemas/Session" },
+          "messages": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/Step" } },
+          "replace": {
+            "$ref": "#/components/schemas/Replace",
+            "description": "What the session has in these ranges is exactly what is given here: the rest of them goes. Without it, rows are added or changed and none removed. By range, because an edited session can lose a reply in the middle, and a long one takes several calls."
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "More of this session follows. The record is made if it is missing, but says neither line_count nor synced_at: only the last part does, so a reader never sees a record ahead of its content."
+          }
+        }
+      },
+      "Replace": {
+        "type": "object",
+        "properties": { "messages": { "$ref": "#/components/schemas/Range" }, "steps": { "$ref": "#/components/schemas/Range" } }
+      },
+      "Range": {
+        "type": "object",
+        "description": "By seq: `from` counts, `to` does not. Without `to`, to the end.",
+        "required": [ "from" ],
+        "properties": { "from": { "type": "integer" }, "to": { "type": "integer" } }
+      },
+      "StoreReadIn": {
+        "type": "object",
+        "required": [ "id", "what" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "what": { "type": "string", "enum": [ "messages", "steps" ] },
+          "order": { "type": "string", "enum": [ "oldest", "newest" ], "description": "'oldest' first unless said." },
+          "limit": { "type": "integer" },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "StoreReadOut": {
+        "type": "object",
+        "required": [ "rows" ],
+        "properties": {
+          "rows": { "type": "array", "items": { "$ref": "#/components/schemas/StoreRow" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "StoreRow": {
+        "type": "object",
+        "required": [ "seq", "body" ],
+        "properties": { "seq": { "type": "integer" }, "turn": { "type": "integer" }, "body": { "type": "string" } }
+      },
+      "StoreSearchIn": {
+        "type": "object",
+        "description": "By words, and by meaning where the provider can. 1,000 characters at most.",
+        "required": [ "text" ],
+        "properties": {
+          "text": { "type": "string", "maxLength": 1000 },
+          "agent": { "type": "string" },
+          "account": { "type": "string" },
+          "machines": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "limit": { "type": "integer" }
+        }
+      },
+      "StoreSearchOut": {
+        "type": "object",
+        "required": [ "mode", "hits" ],
+        "properties": {
+          "mode": { "type": "string", "enum": [ "hybrid", "keyword" ] },
+          "hits": { "type": "array", "items": { "$ref": "#/components/schemas/Hit" } },
+          "note": { "type": "string", "description": "Why it was not searched by meaning, when it should have been." }
+        }
+      },
+      "Hit": {
+        "type": "object",
+        "required": [ "session_id", "seq", "score", "role", "snippet" ],
+        "properties": {
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "seq": {
+            "type": "integer",
+            "description": "The message that fits best; -1 for the session's title, folder or branch."
+          },
+          "score": { "type": "number" },
+          "keyword_rank": { "type": [ "integer", "null" ] },
+          "semantic_rank": { "type": [ "integer", "null" ] },
+          "role": { "type": "string" },
+          "snippet": { "type": "string" }
+        }
+      },
+      "Command": {
+        "type": "object",
+        "description": "Encrypted and signed by the sender. The provider reads nothing of it but what a teammate's command says in the clear.",
+        "required": [ "id", "target_machine", "body", "sig" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "target_machine": { "$ref": "#/components/schemas/Id" },
+          "sender_machine": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "sender_browser": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "sender_owner": {
+            "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ],
+            "description": "A teammate's: whose it is, by the provider's word."
+          },
+          "kind": { "type": [ "string", "null" ] },
+          "session_id": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "body": { "type": "string" },
+          "sig": { "type": "string" },
+          "status": { "type": "string" },
+          "result": { "type": [ "string", "null" ] },
+          "result_sig": { "type": [ "string", "null" ] },
+          "created_at": { "$ref": "#/components/schemas/Time" },
+          "sender": {
+            "$ref": "#/components/schemas/Doc",
+            "description": "A teammate's, when it is taken: who sent it, and whether they still may."
+          }
+        }
+      },
+      "CommandsSendIn": {
+        "type": "object",
+        "description": "One with `kind` goes to a teammate's machine, if the team allows it: denied if not.",
+        "required": [ "id", "target_machine", "body", "sig" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "target_machine": { "$ref": "#/components/schemas/Id" },
+          "sender_machine": { "$ref": "#/components/schemas/Id" },
+          "sender_browser": { "$ref": "#/components/schemas/Id" },
+          "body": { "type": "string" },
+          "sig": { "type": "string" },
+          "kind": { "type": "string" },
+          "session_id": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "CommandsSendOut": { "type": "object", "properties": {} },
+      "CommandsTakeIn": {
+        "type": "object",
+        "description": "What waits for this machine, oldest first. It waits on until commands_done says what came of it. `ids`: only those of these that still wait.",
+        "required": [ "machine" ],
+        "properties": {
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "ids": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "limit": { "type": "integer" }
+        }
+      },
+      "CommandsTakeOut": {
+        "type": "object",
+        "required": [ "commands" ],
+        "properties": { "commands": { "type": "array", "items": { "$ref": "#/components/schemas/Command" } } }
+      },
+      "CommandsDoneIn": {
+        "type": "object",
+        "description": "What came of a command. 'withdrawn' is its sender's to say, and only while it waits: it is then gone.",
+        "required": [ "id", "status" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "status": { "type": "string", "enum": [ "done", "rejected", "failed", "expired", "withdrawn" ] },
+          "result": { "type": "string" },
+          "result_sig": { "type": "string" }
+        }
+      },
+      "CommandsDoneOut": {
+        "type": "object",
+        "description": "False when it was no longer waiting.",
+        "required": [ "changed" ],
+        "properties": { "changed": { "type": "boolean" } }
+      },
+      "LiveEvent": {
+        "type": "object",
+        "description": "Something that happened in a session, encrypted and signed by its machine.",
+        "required": [ "id", "session_id", "machine_id", "body", "sig" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "seq": { "type": "integer", "description": "The provider's: grows with every event." },
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "machine_id": { "$ref": "#/components/schemas/Id" },
+          "body": { "type": "string" },
+          "sig": { "type": "string" },
+          "reader": {
+            "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ],
+            "description": "A copy for a teammate, sealed for that machine of theirs."
+          },
+          "reader_machine": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "created_at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "LiveSendIn": {
+        "type": "object",
+        "required": [ "events" ],
+        "properties": { "events": { "type": "array", "items": { "$ref": "#/components/schemas/LiveEvent" } } }
+      },
+      "LiveSendOut": { "type": "object", "properties": {} },
+      "RepliesIn": {
+        "type": "object",
+        "description": "What came of commands, by their ids; and what happened in sessions.",
+        "properties": {
+          "commands": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
+          "reader_machine": {
+            "$ref": "#/components/schemas/Id",
+            "description": "Copies sealed for this machine. Without it, only events that are no copies."
+          },
+          "machine": { "$ref": "#/components/schemas/Id", "description": "Only events from this machine." },
+          "after": { "type": "integer" },
+          "before": { "type": "integer" },
+          "last": { "type": "integer", "description": "Only the newest so many events of each session." },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "RepliesOut": {
+        "type": "object",
+        "description": "Events are oldest first.",
+        "required": [ "commands", "events" ],
+        "properties": {
+          "commands": { "type": "array", "items": { "$ref": "#/components/schemas/Command" } },
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/LiveEvent" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "PairCreateIn": {
+        "type": "object",
+        "description": "`id`, `auth_hash` and the locked key come from the code, which never leaves the machines.",
+        "required": [ "id", "auth_hash" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "auth_hash": { "type": "string" },
+          "wrapped_key": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "PairOut": {
+        "type": "object",
+        "required": [ "expires" ],
+        "properties": { "expires": { "$ref": "#/components/schemas/Time" } }
+      },
+      "PairClaimIn": {
+        "type": "object",
+        "description": "Needs no sign-in: the code is the proof. Signed in, a browser says its `name` and is let in.",
+        "required": [ "id", "auth" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "auth": { "type": "string" }, "name": { "type": "string" } }
+      },
+      "PairClaimOut": {
+        "type": "object",
+        "properties": {
+          "ticket": { "type": "string" },
+          "email": { "type": "string" },
+          "wrapped_key": { "type": [ "string", "null" ] },
+          "machine_id": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "browser": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "SessionFile": {
+        "type": "object",
+        "required": [ "id", "session_id", "path", "name", "size_bytes", "updated_at" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "owner_id": { "$ref": "#/components/schemas/Id" },
+          "machine_id": { "$ref": "#/components/schemas/Id" },
+          "path": { "type": "string" },
+          "name": { "type": "string" },
+          "size_bytes": { "type": "integer" },
+          "updated_at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "FilesIn": {
+        "type": "object",
+        "properties": {
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "limit": { "type": "integer" },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "FilesOut": {
+        "type": "object",
+        "required": [ "files" ],
+        "properties": {
+          "files": { "type": "array", "items": { "$ref": "#/components/schemas/SessionFile" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "FilesPutIn": {
+        "type": "object",
+        "description": "Asks where to put files, by name. Documents are listed by a second call with `documents`, once they are there.",
+        "required": [ "session_id", "what" ],
+        "properties": {
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "what": { "type": "string", "enum": [ "transcript", "documents" ] },
+          "names": { "type": "array", "items": { "type": "string" } },
+          "documents": { "type": "array", "items": { "$ref": "#/components/schemas/SessionFile" } }
+        }
+      },
+      "FilesGetIn": {
+        "type": "object",
+        "required": [ "session_id", "what" ],
+        "properties": {
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "what": { "type": "string", "enum": [ "transcript", "documents" ] },
+          "names": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "FileLinks": {
+        "type": "object",
+        "description": "Each link works for a short time and by itself: sf sends no token with it.",
+        "required": [ "links" ],
+        "properties": {
+          "links": { "type": "array", "items": { "$ref": "#/components/schemas/FileLink" } },
+          "expires": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "FileLink": {
+        "type": "object",
+        "required": [ "name", "url" ],
+        "properties": {
+          "name": { "type": "string" },
+          "url": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "FilesRmIn": {
+        "type": "object",
+        "required": [ "session_id", "what", "names" ],
+        "properties": {
+          "session_id": { "$ref": "#/components/schemas/Id" },
+          "what": { "type": "string", "enum": [ "transcript", "documents" ] },
+          "names": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "FilesRmOut": { "type": "object", "properties": {} },
+      "LiveIn": {
+        "type": "object",
+        "description": "What to be told of: commands for a machine, replies for the caller, or one screen's own channel.",
+        "properties": {
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "replies": { "type": "boolean" },
+          "screen": { "type": "string" }
+        }
+      },
+      "LiveOut": {
+        "type": "object",
+        "description": "A WebSocket's address, what lets its holder in, and the topic of each thing asked for, by its name in LiveIn. sf makes no topic itself, and asks again before `expires`. The messages are LiveFrame.",
+        "required": [ "url", "ticket", "expires", "topics" ],
+        "properties": {
+          "url": { "type": "string" },
+          "ticket": { "type": "string" },
+          "expires": { "$ref": "#/components/schemas/Time" },
+          "topics": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "LiveFrame": {
+        "type": "object",
+        "description": "A message on that WebSocket, as JSON text. sf sends: phx_join to join a topic, with { config, access_token: ticket }, answered by phx_reply with the same ref and { status: \"ok\" }; phx_leave to leave it; heartbeat on the topic \"phoenix\" every 25 seconds, answered by phx_reply, to keep the connection; broadcast to send, with { type: \"broadcast\", event, payload }, which everyone else on the topic gets as it is; access_token on a topic, with { access_token: ticket }, before the ticket it joined with runs out. phx_error and phx_close say that a topic is gone.",
+        "required": [ "topic", "event", "payload" ],
+        "properties": {
+          "topic": { "type": "string" },
+          "event": { "type": "string" },
+          "payload": { "$ref": "#/components/schemas/Doc" },
+          "ref": { "type": [ "string", "null" ] },
+          "join_ref": { "type": [ "string", "null" ] }
+        }
+      },
+      "TrustIn": { "type": "object", "properties": {} },
+      "TrustOut": {
+        "type": "object",
+        "required": [ "browsers", "tokens" ],
+        "properties": {
+          "browsers": { "type": "array", "items": { "$ref": "#/components/schemas/Browser" } },
+          "tokens": { "type": "array", "items": { "$ref": "#/components/schemas/Token" } }
+        }
+      },
+      "Browser": {
+        "type": "object",
+        "required": [ "id", "name", "machine_id", "sig", "created_at" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "name": { "type": "string" },
+          "machine_id": { "$ref": "#/components/schemas/Id" },
+          "sig": { "type": "string" },
+          "created_at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "Token": {
+        "type": "object",
+        "required": [ "id", "name", "created_at" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "name": { "type": "string" },
+          "created_at": { "$ref": "#/components/schemas/Time" },
+          "last_used_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "scope": { "anyOf": [ { "$ref": "#/components/schemas/Doc" }, { "type": "null" } ] },
+          "app": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] }
+        }
+      },
+      "TrustTokenIn": {
+        "type": "object",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "scope": { "$ref": "#/components/schemas/Doc" } }
+      },
+      "TrustTokenOut": {
+        "type": "object",
+        "description": "The token is given once and kept nowhere.",
+        "required": [ "id", "name", "token" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "name": { "type": "string" }, "token": { "type": "string" } }
+      },
+      "TrustCodeIn": {
+        "type": "object",
+        "description": "A pairing code for a browser or an app, with the machine's word for its new id.",
+        "required": [ "id", "auth_hash", "wrapped_key", "machine", "browser", "browser_sig" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "auth_hash": { "type": "string" },
+          "wrapped_key": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "browser": { "$ref": "#/components/schemas/Id" },
+          "browser_sig": { "type": "string" }
+        }
+      },
+      "TrustRmIn": {
+        "type": "object",
+        "required": [ "kind", "id" ],
+        "properties": {
+          "kind": { "type": "string", "enum": [ "browser", "app", "token" ] },
+          "id": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "TrustRmOut": { "type": "object", "properties": {} },
+      "TeamIn": { "type": "object", "properties": { "team": { "type": "string" }, "unused_days": { "type": "integer" } } },
+      "TeamInviteIn": {
+        "type": "object",
+        "required": [ "team", "email", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "email": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "TeamJoinIn": {
+        "type": "object",
+        "required": [ "team", "machine" ],
+        "properties": { "team": { "type": "string" }, "machine": { "$ref": "#/components/schemas/Id" } }
+      },
+      "TeamPutTeamIn": {
+        "type": "object",
+        "required": [ "team", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "base": { "type": "string" },
+          "domain": { "type": "string" }
+        }
+      },
+      "TeamPutProjectIn": {
+        "type": "object",
+        "required": [ "team", "project", "machine", "repos", "machines" ],
+        "properties": {
+          "team": { "type": "string" },
+          "project": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "repos": { "type": "array", "items": { "type": "string" } },
+          "machines": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "TeamPutSessionIn": {
+        "type": "object",
+        "description": "`share` false ends it.",
+        "required": [ "team", "session", "machine", "share" ],
+        "properties": {
+          "team": { "type": "string" },
+          "session": { "$ref": "#/components/schemas/Id" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "share": { "type": "boolean" }
+        }
+      },
+      "TeamPutGroupIn": {
+        "type": "object",
+        "required": [ "team", "group", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "group": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "parent": { "type": "string" },
+          "add": { "type": "array", "items": { "type": "string" } },
+          "remove": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "TeamPutRoleIn": {
+        "type": "object",
+        "required": [ "team", "role", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "role": { "$ref": "#/components/schemas/Doc" },
+          "machine": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "TeamPutPolicyIn": {
+        "type": "object",
+        "required": [ "team", "policy", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "policy": { "$ref": "#/components/schemas/Doc" },
+          "machine": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "TeamPutMachineIn": {
+        "type": "object",
+        "description": "`join` false takes the machine out of the team.",
+        "required": [ "team", "name", "machine", "join" ],
+        "properties": {
+          "team": { "type": "string" },
+          "name": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "join": { "type": "boolean" },
+          "commands": { "type": "boolean" },
+          "start": { "type": "boolean" }
+        }
+      },
+      "TeamGrantIn": {
+        "type": "object",
+        "description": "`undo` takes the role away.",
+        "required": [ "team", "who", "role", "on", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "who": { "type": "string" },
+          "role": { "type": "string" },
+          "on": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "until": { "$ref": "#/components/schemas/Time" },
+          "undo": { "type": "boolean" }
+        }
+      },
+      "TeamRmIn": {
+        "type": "object",
+        "required": [ "team", "machine" ],
+        "properties": {
+          "team": { "type": "string" },
+          "name": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" }
+        }
+      },
+      "TeamCheckIn": {
+        "type": "object",
+        "required": [ "action", "resource" ],
+        "properties": { "action": { "type": "string" }, "resource": { "type": "string" }, "as": { "type": "string" } }
+      },
+      "TeamLogIn": {
+        "type": "object",
+        "required": [ "team" ],
+        "properties": { "team": { "type": "string" }, "limit": { "type": "integer" } }
+      },
+      "TeamLogOut": {
+        "type": "object",
+        "required": [ "entries" ],
+        "properties": { "entries": { "type": "array", "items": { "$ref": "#/components/schemas/Doc" } } }
+      },
+      "Skill": {
+        "type": "object",
+        "required": [ "name" ],
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "body": { "type": "string" },
+          "version": { "type": "integer" },
+          "updated_at": { "$ref": "#/components/schemas/Time" },
+          "deleted_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
+          "machine_id": { "anyOf": [ { "$ref": "#/components/schemas/Id" }, { "type": "null" } ] },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "SkillsIn": {
+        "type": "object",
+        "properties": { "deleted": { "type": "boolean" }, "next": { "$ref": "#/components/schemas/Next" } }
+      },
+      "SkillsOut": {
+        "type": "object",
+        "required": [ "skills" ],
+        "properties": {
+          "skills": { "type": "array", "items": { "$ref": "#/components/schemas/Skill" } },
+          "next": { "$ref": "#/components/schemas/Next" }
+        }
+      },
+      "SkillsShowIn": {
+        "type": "object",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "version": { "type": "integer" } }
+      },
+      "SkillsShowOut": {
+        "type": "object",
+        "required": [ "skill", "versions" ],
+        "properties": {
+          "skill": { "$ref": "#/components/schemas/Skill" },
+          "versions": { "type": "array", "items": { "$ref": "#/components/schemas/SkillVersion" } }
+        }
+      },
+      "SkillVersion": {
+        "type": "object",
+        "required": [ "version", "updated_at" ],
+        "properties": { "version": { "type": "integer" }, "updated_at": { "$ref": "#/components/schemas/Time" } }
+      },
+      "SkillsSaveIn": {
+        "type": "object",
+        "description": "Without `revision` it is a new one: conflict if the name is taken.",
+        "required": [ "name", "description", "body" ],
+        "properties": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "body": { "type": "string" },
+          "machine": { "$ref": "#/components/schemas/Id" },
+          "revision": { "$ref": "#/components/schemas/Revision" }
+        }
+      },
+      "SkillsSaveOut": {
+        "type": "object",
+        "required": [ "version", "revision" ],
+        "properties": { "version": { "type": "integer" }, "revision": { "$ref": "#/components/schemas/Revision" } }
+      },
+      "SkillsRmIn": {
+        "type": "object",
+        "required": [ "name" ],
+        "properties": { "name": { "type": "string" }, "machine": { "$ref": "#/components/schemas/Id" } }
+      },
+      "SkillsRmOut": {
+        "type": "object",
+        "required": [ "revision" ],
+        "properties": { "revision": { "$ref": "#/components/schemas/Revision" } }
+      },
+      "AppNowIn": { "type": "object", "properties": { "team": { "type": "string" }, "project": { "type": "string" } } },
+      "AppNowOut": {
+        "type": "object",
+        "required": [ "sessions" ],
+        "properties": { "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Doc" } } }
+      },
+      "AppSessionIn": {
+        "type": "object",
+        "required": [ "id" ],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/Id" },
+          "limit": { "type": "integer" },
+          "before": { "type": "integer" }
+        }
+      },
+      "AppActivityIn": { "type": "object", "properties": {} },
+      "AgentIn": { "type": "object" }
+    }
+  }
+}

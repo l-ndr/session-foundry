@@ -95,6 +95,10 @@ per account after `sf remote on`.
 
 The repository has a folder per part:
 
+- `api/`: the sf API, what sf asks of a provider: `openapi.json` is the contract, `types.ts` sf's own types for it,
+  `groups.ts` which operations are required. Change the contract and the types together (`api/test/types.test.ts` holds one to the
+  other); an operation's meaning never changes, so something new is a new optional field or operation. `api/test/contract.ts` is what
+  every provider has to pass; it runs against the fake one there, and against any address with `SF_API_PROVIDER`.
 - `cli/`: the `sf` command (`src/`), its native program (`native/`) and their tests (`test/`).
 - `setup/`: the `sf-setup` command (`src/`), which sets up a Supabase project, and what it puts there (`supabase/`:
   the database and the Edge Functions).
