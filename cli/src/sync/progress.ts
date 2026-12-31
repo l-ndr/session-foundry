@@ -61,12 +61,33 @@ export function movedAt(r: TurnRow, now = Date.now()): string | undefined {
  * something they left running, with when it last moved. `open`: only those whose agent said so itself.
  */
 export function atWorkHere(o: { open?: boolean } = {}, now = Date.now()): Map<string, number> {
+  return new Map(seenHere().filter(([, s]) => (o.open ? s.open : s.open || s.active) && now - at(s.sentMoved) < ACTIVE_WITHIN_MS).map(([file, s]) => [file, at(s.sentMoved)]));
+}
+
+/** What progress.rs last saw of each session here, by transcript. */
+function seenHere(): [string, any][] {
   try {
-    const { sessions } = JSON.parse(readFileSync(path.join(sfStateDir(), 'progress-state.json'), 'utf8'));
-    return new Map(Object.entries<any>(sessions).filter(([, s]) => (o.open ? s.open : s.open || s.active) && now - at(s.sentMoved) < ACTIVE_WITHIN_MS).map(([file, s]) => [file, at(s.sentMoved)]));
+    return Object.entries(JSON.parse(readFileSync(path.join(sfStateDir(), 'progress-state.json'), 'utf8')).sessions);
   } catch {
-    return new Map();
+    return [];
   }
+}
+
+/** A session left alone this long no longer waits for its person (app_state in schema.sql). */
+const WAITS_MS = 7 * 86_400_000;
+
+/** This machine's sessions that wait for their person as progress.rs last saw them, by transcript. */
+export function waitsHere(now = Date.now()): Set<string> {
+  return new Set(seenHere().filter(([, s]) => s.waits && now - at(s.moved) < WAITS_MS).map(([file]) => file));
+}
+
+/** The person's own sessions on other machines that wait for them, by id in Supabase: a row for each, not the list again. */
+export async function waitsElsewhere(sb: Supabase, ownMachineId: string): Promise<Set<string>> {
+  const rows = await sb.selectAll<{ id: string; progress: string }>(
+    'sf_sessions',
+    `select=id,progress&owner_id=eq.${await sb.userId()}&deleted_at=is.null&machine_id=neq.${ownMachineId}&progress=like.${encodeURIComponent('*"needs":*')}&order=id.asc`,
+  );
+  return new Set(rows.filter((r) => parseProgress(r.progress).needs).map((r) => r.id));
 }
 
 /** The report in a row, as far as it is one; nothing when there is none, or it can't be read. */
@@ -77,6 +98,7 @@ export function parseProgress(text: string | null | undefined): Progress {
     const out: Progress = {};
     if (Array.isArray(p.plan)) out.plan = p.plan.filter((s: any) => typeof s?.text === 'string' && ['done', 'doing', 'todo'].includes(s.state));
     for (const k of ['last', 'since', 'moved', 'needs'] as const) if (typeof p[k] === 'string') out[k] = p[k];
+    if (Date.now() - at(out.moved) >= WAITS_MS) delete out.needs;
     return out;
   } catch {
     return {};

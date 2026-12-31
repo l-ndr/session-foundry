@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -125,6 +125,32 @@ test('a sign-in that has ended: every command says so, once, and none says there
     assert.equal(down.code, 0);
   } finally {
     auth.refresh = 'ok';
+  }
+});
+
+test('sf ls shows a session that ended its turn in a question as waiting, here and elsewhere, for a week', async () => {
+  const row = fake.tables.sf_sessions[0];
+  const file = path.join(project, `${CLAUDE_ID}.jsonl`);
+  const seen = path.join(state, 'progress-state.json');
+  const states = async (...args: string[]) => Object.fromEntries(JSON.parse((await sf('ls', '--json', ...args)).out).map((e: any) => [e.remoteId ?? e.nativeId, e.state]));
+  const asked = (days: number) => {
+    row.progress = p1({ needs: 'Shall I push?', moved: ago(days * 1440) });
+    writeFileSync(seen, JSON.stringify({ sessions: { [file]: { waits: true, moved: ago(days * 1440) } } }));
+  };
+  try {
+    utimesSync(file, new Date(ago(60)), new Date(ago(60))); // not written to just now, which would say it is at work
+    asked(6);
+    const both = await states('--all');
+    assert.deepEqual([both[CLAUDE_ID], both[THERE]], ['waiting', 'waiting']);
+    // One that only asked something is not at work: it can still go to the trash (sf rm refuses one that is).
+    const { id } = JSON.parse((await sf('ls', '--all', '--json')).out).find((e: any) => e.nativeId === CLAUDE_ID);
+    for (const args of [['rm', id, '-y'], ['restore', id]]) assert.deepEqual([(await sf(...args)).err], ['']);
+    asked(8);
+    const old = await states('--all');
+    assert.deepEqual([old[CLAUDE_ID], old[THERE]], [undefined, undefined]);
+  } finally {
+    delete row.progress;
+    rmSync(seen, { force: true });
   }
 });
 

@@ -41,7 +41,7 @@ const STATE: &str = "progress-state.json";
 const FIRST_READ: u64 = 8_000_000;
 /// With no earlier run to go by, only sessions written this recently are looked at.
 const RECENT_MS: f64 = 10.0 * 60_000.0;
-/// What was read of a session is forgotten this long after it last changed.
+/// What was read of a session is forgotten this long after it last changed, unless it waits for its person.
 const FORGET_MS: f64 = 2.0 * 86_400_000.0;
 /// While its agent says it is at work, a session that writes nothing is said to be so again this often:
 /// well within the two hours after which readers take it for closed (progress.ts ACTIVE_WITHIN_MS).
@@ -492,6 +492,7 @@ fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, loaded: &mut dyn F
     next["open"] = open.into();
     next["said"] = json!(says.needs.as_ref().map(|(n, _)| n));
     next["prompt"] = says.prompt.into();
+    next["waits"] = p.needs(says).is_some().into(); // for sf ls here (waitsHere in progress.ts)
     next["confirmedMs"] = json!(confirmed);
     Ok((next, (!patch.is_empty()).then_some(Value::Object(patch))))
 }
@@ -577,7 +578,11 @@ pub fn report() -> Outcome {
             Err(x) => failure = Some(x),
         }
     }
-    sessions.retain(|_, s| s.get("mtimeMs").and_then(Value::as_f64).is_some_and(|m| started - m < FORGET_MS));
+    // One that waits, or whose agent wrote down what it needs, is kept: forgotten, it would be read and sent again every time.
+    let asked = |s: &Value| truthy(s.get("waits")) || truthy(s.get("said"));
+    sessions.retain(|path, s| {
+        s.get("mtimeMs").and_then(Value::as_f64).is_some_and(|m| started - m < FORGET_MS) || (asked(s) && std::path::Path::new(path).exists())
+    });
     // The same failure every minute is one line in the log.
     if let Some(f) = failure.as_ref().filter(|f| state.get("error").and_then(Value::as_str) != Some(f)) {
         log(&format!("progress: {f}"));

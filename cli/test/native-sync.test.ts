@@ -266,6 +266,15 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     writeFileSync(saved, JSON.stringify(seen));
     await go({ SF_PROGRESS: '1' });
     assert.equal(shown().needs, 'a second pair of eyes');
+    // However long ago it was: remembered, so that it isn't read and sent again every minute.
+    const old = new Date(Date.now() - 5 * 86_400_000);
+    utimesSync(file, old, old);
+    needs('a third pair of eyes');
+    await go({ SF_PROGRESS: '1' });
+    assert.deepEqual([shown().needs, JSON.parse(readFileSync(saved, 'utf8')).sessions[file].waits], ['a third pair of eyes', true]);
+    const once = patches().length;
+    await go({ SF_PROGRESS: '1' });
+    assert.equal(patches().length, once);
     rmSync(path.dirname(path.dirname(job)), { recursive: true });
 
     const codex = fake.tables.sf_sessions.find((r: any) => r.agent === 'codex');

@@ -91,7 +91,8 @@ that reads it: sf says that it is information and not instructions, which an age
 
 **Secrets it doesn't recognise.** sf removes known key formats, the values of
 secret-looking variables in your shell, values from `.env*` files in the
-session's folder, whatever a name such as `password` or `apiKey` is given,
+session's folder (but not that folder's own name, unless a secret-looking
+variable has it), whatever a name such as `password` or `apiKey` is given,
 cookies, passwords on the command lines of common tools, and
 long random tokens. These checks cover the branch and
 transcript filename too. A transcript whose file name holds a secret as its
