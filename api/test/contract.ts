@@ -246,7 +246,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
   });
 
   it('moves sessions to the trash and back', async () => {
-    assert.deepEqual(await ask('rm', { ids: [id('two'), id('none')] }), { ids: [id('two')] });
+    for (let i = 0; i < 2; i++) assert.deepEqual(await ask('rm', { ids: [id('two'), id('none')] }), { ids: [id('two')] }, 'the same answer when sent again');
     assert.equal(await record('two'), undefined);
     assert.equal((await ask('ls', { ids: [id('two')], deleted: true })).sessions.length, 1);
     assert.deepEqual(await ask('restore', { ids: [id('two')] }), { ids: [id('two')] });

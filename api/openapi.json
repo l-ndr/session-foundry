@@ -1429,7 +1429,7 @@
       },
       "Session": {
         "type": "object",
-        "description": "A session's record, without what was said in it.",
+        "description": "A session's record, without what was said in it. A list may leave out a field that is empty.",
         "required": [ "id" ],
         "properties": {
           "id": { "$ref": "#/components/schemas/Id" },
@@ -1449,7 +1449,7 @@
           "updated_at": { "$ref": "#/components/schemas/Time" },
           "synced_at": {
             "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ],
-            "description": "By the provider's clock: when it was last saved."
+            "description": "By the provider's clock: when its content was last saved, by store_write."
           },
           "deleted_at": { "anyOf": [ { "$ref": "#/components/schemas/Time" }, { "type": "null" } ] },
           "chunks": { "type": [ "string", "null" ], "description": "Its transcript files, in order, as sf wrote the list." },

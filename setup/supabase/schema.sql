@@ -3398,6 +3398,691 @@ begin
   end loop;
 end $$;
 
+-- ---- The sf API (api/openapi.json) ----
+--
+-- One function an operation, sf_api_<operation>, with the request as its only argument, so that
+-- PostgREST passes the body on as it is: POST /rest/v1/rpc/sf_api_<operation>. They run as the caller:
+-- the policies above decide what each one reaches, and nothing here widens them. Not here: signing in and
+-- searching by meaning, which need more than the database (functions/sf-api), and the end of sf_api_machines_rm.
+-- sf_call_ functions are what they share.
+
+-- Refuses a call the way the API says: PostgREST makes the answer's status and body of an error with this state.
+create or replace function public.sf_call_refuse(code text, message text) returns void
+language plpgsql stable set search_path = '' as $$
+declare trace text := nullif(current_setting('request.headers', true), '')::jsonb ->> 'traceparent';
+begin
+  raise sqlstate 'PGRST' using message = jsonb_build_object('code', code, 'message', message)::text,
+    detail = jsonb_build_object('status', case code when 'invalid' then 400 when 'signed_out' then 401 when 'denied' then 403
+        when 'not_found' then 404 when 'conflict' then 409 when 'too_large' then 413 when 'busy' then 429 end,
+      'headers', jsonb_strip_nulls(jsonb_build_object('traceparent', trace, 'Retry-After', case when code = 'busy' then '2' end)))::text;
+end $$;
+
+-- The API's code for an error of Postgres or of sf's own functions; null for one that says nothing about the
+-- request (the disk is full, a mistake in here), which sf is to take for no answer.
+create or replace function public.sf_call_code(state text, said text) returns text
+language sql immutable set search_path = '' as $$
+  select case
+    when said like 'sf\_invalid:%' then 'invalid'
+    when said like 'sf\_not\_found:%' or state in ('P0002', '23503') then 'not_found'
+    -- P0001: a trigger said no, such as sf_keep_revoked.
+    when state in ('42501', 'P0001') then 'denied'
+    when state = '23505' then 'conflict'
+    when state in ('40001', '40P01', '55P03') then 'busy'
+    when left(state, 2) in ('21', '22', '23', '54') then 'invalid'
+  end
+$$;
+create or replace function public.sf_call_words(state text, said text) returns text
+language sql immutable set search_path = '' as $$
+  select case when said like '%row-level security%' then 'This sign-in may not change that.'
+    when state in ('40001', '40P01', '55P03') then 'Someone else is changing the same rows.'
+    else regexp_replace(said, '^sf_\w+: ', '') end
+$$;
+-- For the end of every function: says an error in the API's words, or returns for one that has none.
+create or replace function public.sf_call_failed(state text, said text) returns void
+language plpgsql stable set search_path = '' as $$
+begin
+  if state <> 'PGRST' and public.sf_call_code(state, said) is not null then
+    perform public.sf_call_refuse(public.sf_call_code(state, said), public.sf_call_words(state, said));
+  end if;
+end $$;
+
+-- The same for what is written down before it is refused: an error would take back the line in the team's audit log
+-- too. So this is no error but the function's answer, with the status that PostgREST gives it.
+create or replace function public.sf_call_denied(message text) returns jsonb
+language sql set search_path = '' as $$
+  select jsonb_build_object('code', 'denied', 'message', message) from (select set_config('response.status', '403', true)) x
+$$;
+
+-- For the start of every function. The policies would show an ended sign-in empty tables: this says why.
+create or replace function public.sf_call_start(body jsonb) returns void
+language plpgsql stable set search_path = '' as $$
+declare trace text := nullif(current_setting('request.headers', true), '')::jsonb ->> 'traceparent';
+begin
+  if trace is not null then
+    perform set_config('response.headers', jsonb_build_array(jsonb_build_object('traceparent', trace))::text, true);
+  end if;
+  if not public.sf_session_live() then
+    perform public.sf_call_refuse('signed_out', 'This sign-in has ended. Run sf login.');
+  end if;
+  if jsonb_typeof(body) is distinct from 'object' then
+    perform public.sf_call_refuse('invalid', 'The request is not a JSON object.');
+  end if;
+  -- Writing a small one out as text again only to measure it would cost more than the rest of a call.
+  if pg_column_size(body) > 1000000 and octet_length(body::text) > 2000000 then
+    perform public.sf_call_refuse('too_large', 'The request is over 2 MB. Send it in parts.');
+  end if;
+end $$;
+
+-- One answer's worth of rows: `docs` in order, one more than fits by number if there are more, and for each
+-- the key it can be gone on from. `next` also says how many were given, since `wanted` counts over all parts.
+create or replace function public.sf_call_page(what text, docs jsonb[], keys jsonb[], given integer, wanted integer) returns jsonb
+language sql immutable set search_path = '' as $$
+  with r as (
+    select d.doc, d.i, sum(octet_length(d.doc::text) + 2) over (order by d.i) as size from unnest(docs) with ordinality d(doc, i)
+  ), fit as (select r.doc, r.i from r where r.i <= least(1000, wanted - given) and (r.i = 1 or r.size <= 950000)),
+  n as (select count(*)::integer as n from fit)
+  select jsonb_build_object(what, coalesce((select jsonb_agg(fit.doc order by fit.i) from fit), '[]'))
+    || case when n.n < cardinality(docs) and given + n.n < wanted then jsonb_build_object('next', jsonb_build_array(given + n.n, keys[n.n])::text) else '{}' end
+  from n
+$$;
+-- How many rows were asked for over all parts, and how many to look up for this one.
+create or replace function public.sf_call_wanted(q jsonb, usual integer default 2147483646) returns integer
+language sql immutable set search_path = '' as $$ select coalesce((q ->> 'limit')::integer, usual) $$;
+create or replace function public.sf_call_list(list jsonb) returns text[]
+language sql immutable set search_path = '' as $$ select case when jsonb_typeof(list) <> 'null' then array(select jsonb_array_elements_text(list)) end $$;
+
+-- What a person changes of a machine, as one value: a change made with an older one is refused. Made of the
+-- fields and not counted, so a write that doesn't come through here changes it too. A heartbeat doesn't.
+create or replace function public.sf_call_revision(m public.sf_machines) returns text
+language sql immutable set search_path = '' as $$
+  select md5(jsonb_build_array(m.name, m.name_tag, m.platform, m.device_key, m.device_key_tag, m.seal_key)::text)
+$$;
+-- A machine of the caller's that wasn't removed.
+create or replace function public.sf_call_machine(m uuid) returns void
+language plpgsql stable set search_path = '' as $$
+declare gone timestamptz;
+begin
+  if m is null then perform public.sf_call_refuse('invalid', 'The request names no machine.'); end if;
+  select revoked_at into gone from public.sf_machines where id = m and owner_id = (select auth.uid());
+  if not found then perform public.sf_call_refuse('not_found', 'There is no such machine.'); end if;
+  if gone is not null then perform public.sf_call_refuse('denied', 'This machine was removed. Run sf login.'); end if;
+end $$;
+
+create or replace function public.sf_api_keyring_show(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return jsonb_build_object('keyring', (select jsonb_build_object('by_recovery', k.by_recovery, 'created_at', k.created_at,
+    'rotated_at', k.rotated_at, 'revision', md5(k.by_recovery::text)) from public.sf_keyring k where k.owner_id = (select auth.uid())));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_keyring_save(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare had jsonb; new_key jsonb := $1 -> 'by_recovery';
+begin
+  perform public.sf_call_start($1);
+  if jsonb_typeof(new_key) is distinct from 'object' then perform public.sf_call_refuse('invalid', 'The request has no key.'); end if;
+  if $1 ->> 'revision' is null then
+    insert into public.sf_keyring (by_recovery) values (new_key) on conflict (owner_id) do nothing;
+  end if;
+  select by_recovery into had from public.sf_keyring where owner_id = (select auth.uid()) for update;
+  -- The same again, after an answer that was lost, is no conflict.
+  if had is distinct from new_key then
+    if had is null or md5(had::text) is distinct from $1 ->> 'revision' then
+      perform public.sf_call_refuse('conflict', 'There is a key already, or a newer one. Read it again.');
+    end if;
+    update public.sf_keyring set by_recovery = new_key, by_passphrase = null, rotated_at = now() where owner_id = (select auth.uid());
+  end if;
+  return jsonb_build_object('revision', md5(new_key::text));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_machines(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare me uuid := (select auth.uid()); whose text := coalesce($1 ->> 'whose', 'mine'); want text[]; ids uuid[]; at jsonb; docs jsonb[]; keys jsonb[];
+begin
+  perform public.sf_call_start($1);
+  want := public.sf_call_list($1 -> 'fields');
+  ids := public.sf_call_list($1 -> 'ids');
+  at := ($1 ->> 'next')::jsonb;
+  select array_agg(x.doc order by x.id), array_agg(to_jsonb(x.id) order by x.id) into docs, keys from (
+    select m.id::text as id, (select jsonb_object_agg(e.key, e.value) from jsonb_each(
+        (to_jsonb(m)) || jsonb_build_object('revision', public.sf_call_revision(m))) e
+      where want is null or e.key = 'id' or e.key = any (want)) as doc
+    from public.sf_machines m
+    where (ids is null or m.id = any (ids)) and case whose when 'mine' then m.owner_id = me when 'others' then m.owner_id <> me else true end
+      and (at is null or m.id::text > at ->> 1)
+    order by m.id::text limit 1001) x;
+  return public.sf_call_page('machines', coalesce(docs, '{}'), keys, coalesce((at ->> 0)::integer, 0), public.sf_call_wanted('{}'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_machines_save(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare had public.sf_machines; m public.sf_machines; fresh boolean; given jsonb;
+begin
+  perform public.sf_call_start($1);
+  given := (select coalesce(jsonb_object_agg(e.key, e.value), '{}') from jsonb_each($1) e
+    where e.key in ('name', 'name_tag', 'platform', 'device_key', 'device_key_tag', 'seal_key', 'accounts'));
+  select * into had from public.sf_machines where id = ($1 ->> 'id')::uuid and owner_id = (select auth.uid()) for update;
+  fresh := not found;
+  if fresh then
+    -- A change to one that isn't there, or is another person's: a new machine has both of these.
+    if $1 ->> 'revision' is not null or $1 ->> 'name' is null or $1 ->> 'platform' is null then
+      perform public.sf_call_refuse('not_found', 'There is no such machine.');
+    end if;
+    m := jsonb_populate_record(null::public.sf_machines, given || jsonb_build_object('id', $1 -> 'id'));
+    begin
+      insert into public.sf_machines (id, name, name_tag, platform, device_key, device_key_tag, seal_key, accounts, accounts_at)
+      values (m.id, m.name, m.name_tag, m.platform, m.device_key, m.device_key_tag, m.seal_key, m.accounts, case when m.accounts is not null then now() end);
+    exception when unique_violation then
+      perform public.sf_call_refuse('not_found', 'There is no such machine.');
+    end;
+  else
+    perform public.sf_call_machine(had.id);
+    m := jsonb_populate_record(had, given);
+    if public.sf_call_revision(m) <> public.sf_call_revision(had) and $1 ->> 'revision' <> public.sf_call_revision(had) then
+      perform public.sf_call_refuse('conflict', 'It was changed in the meantime. Read it again.');
+    end if;
+    if m is distinct from had or given ? 'accounts' then
+      update public.sf_machines set name = m.name, name_tag = m.name_tag, platform = m.platform, device_key = m.device_key, device_key_tag = m.device_key_tag,
+        seal_key = m.seal_key, accounts = m.accounts, accounts_at = case when given ? 'accounts' then now() else accounts_at end where id = m.id;
+    end if;
+  end if;
+  return jsonb_build_object('revision', public.sf_call_revision(m));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Only half of the operation: Supabase Auth ends the person's other sign-ins, which sf-api asks for right after. So
+-- discovery gives no direct way to this one.
+create or replace function public.sf_api_machines_rm(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  update public.sf_machines set revoked_at = now() where id = ($1 ->> 'id')::uuid and owner_id = (select auth.uid()) and revoked_at is null;
+  if not found and not exists (select 1 from public.sf_machines where id = ($1 ->> 'id')::uuid and owner_id = (select auth.uid())) then
+    perform public.sf_call_refuse('not_found', 'There is no such machine.');
+  end if;
+  return '{}';
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- The one call of a machine where nothing happens, so it is the one that has to stay cheap: each lookup by an index.
+create or replace function public.sf_api_beat(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' set timezone = 'UTC' as $$
+declare me uuid := (select auth.uid()); m uuid; busy jsonb := nullif($1 -> 'load', 'null'); moved jsonb := nullif($1 -> 'progress', 'null');
+begin
+  perform public.sf_call_start($1);
+  m := ($1 ->> 'machine')::uuid;
+  perform public.sf_call_machine(m);
+  if busy is not null then
+    update public.sf_machines set last_seen = now(), load_at = now(), cpus = (busy ->> 'cpus')::smallint, load1 = (busy ->> 'load1')::real,
+      mem_free_pct = (busy ->> 'mem_free_pct')::smallint where id = m;
+  end if;
+  if jsonb_array_length(moved) > 0 then
+    update public.sf_sessions s set progress = case when p ? 'progress' then p ->> 'progress' else s.progress end,
+      progress_at = case when p ? 'progress_at' then (p ->> 'progress_at')::timestamptz else s.progress_at end
+    from jsonb_array_elements(moved) p
+    where s.id = p ->> 'id' and s.owner_id = me
+      and s.id = any (array(select x ->> 'id' from jsonb_array_elements(moved) x)); -- as in sf_call_records
+  end if;
+  return jsonb_build_object('now', clock_timestamp(),
+    'waiting', exists (select 1 from public.sf_commands c where c.owner_id = me and c.target_machine = m and c.status = 'queued'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Written out for each call, with only the filters it has and only the columns it asks for: one statement with
+-- every filter in it would be planned for none of them.
+create or replace function public.sf_api_ls(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare
+  cols text[] := array['id', 'owner_id', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'line_count', 'size_bytes', 'imported', 'created_at', 'updated_at',
+    'synced_at', 'deleted_at', 'chunks', 'prune_chunks', 'state', 'state_at', 'host_machine', 'progress', 'progress_at', 'team_id', 'project'];
+  at jsonb; wanted integer; given integer; want text[]; docs jsonb[]; keys jsonb[]; ranked text; fit text := '';
+begin
+  perform public.sf_call_start($1);
+  at := ($1 ->> 'next')::jsonb;
+  given := coalesce((at ->> 0)::integer, 0);
+  wanted := public.sf_call_wanted($1);
+  want := public.sf_call_list($1 -> 'fields');
+  if $1 ->> 'ids' is not null then fit := fit || ' and s.id = any ($2)'; end if;
+  if $1 ->> 'machines' is not null then fit := fit || ' and s.machine_id = any ($3)'; end if;
+  if $1 ->> 'states' is not null then fit := fit || ' and s.state = any ($4)'; end if;
+  if $1 ->> 'whose' = 'mine' then fit := fit || ' and s.owner_id = $5'; end if;
+  if $1 ->> 'whose' = 'others' then fit := fit || ' and s.owner_id <> $5'; end if;
+  if $1 ->> 'not_machine' is not null then fit := fit || ' and s.machine_id <> ($1 ->> ''not_machine'')::uuid'; end if;
+  if $1 ->> 'agent' is not null then fit := fit || ' and s.agent = $1 ->> ''agent'''; end if;
+  if $1 ->> 'account' is not null then fit := fit || ' and s.account = $1 ->> ''account'''; end if;
+  if $1 ->> 'updated_since' is not null then fit := fit || ' and s.updated_at >= ($1 ->> ''updated_since'')::timestamptz'; end if;
+  if $1 ->> 'state_since' is not null then fit := fit || ' and s.state_at >= ($1 ->> ''state_since'')::timestamptz'; end if;
+  if ($1 ->> 'stored')::boolean then fit := fit || ' and (s.chunks is not null or s.prune_chunks is not null)'; end if;
+  ranked := case coalesce($1 ->> 'order', 'id') when 'id' then null when 'updated' then 's.updated_at' when 'state' then 'coalesce(s.state_at, ''-infinity'')' else '' end;
+  if ranked = '' then perform public.sf_call_refuse('invalid', 'order is id, updated or state.'); end if;
+  if at is not null then
+    fit := fit || case when ranked is null then ' and (s.id || '''') > ($6 #>> ''{1,0}'')' else format(' and (%s, s.id) < (($6 #>> ''{1,1}'')::timestamptz, $6 #>> ''{1,0}'')', ranked) end;
+  end if;
+  -- A row's empty fields are left out: with a thousand rows they are a fifth of the answer.
+  -- By id as an expression: by the column, Postgres would rather walk the primary key through everyone's sessions
+  -- to find the caller's in order.
+  execute format('select array_agg(x.doc order by x.n), array_agg(x.key order by x.n) from (
+      select jsonb_strip_nulls(jsonb_build_object(%s)) as doc, jsonb_build_array(s.id%s) as key, row_number() over () as n
+      from (select s.* from public.sf_sessions s where s.deleted_at is %4$s null%5$s order by %3$s limit $7) s) x',
+    (select string_agg(format('%L, s.%I', c, c), ', ') from unnest(cols) c where want is null or c = 'id' or c = any (want)),
+    ', ' || ranked || '::text', coalesce(ranked || ' desc, s.id desc', '(s.id || '''')'), case when ($1 ->> 'deleted')::boolean then 'not' else '' end, fit)
+  into docs, keys
+  using $1, public.sf_call_list($1 -> 'ids'), public.sf_call_list($1 -> 'machines')::uuid[], public.sf_call_list($1 -> 'states'), (select auth.uid()), at,
+    least(1000, wanted - given) + 1;
+  return public.sf_call_page('sessions', coalesce(docs, '{}'), keys, given, wanted);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Writes the records of a batch, which all have to be there or, with `add`, may be new. The columns given are the
+-- only ones written: an upload that went by what it read a moment ago would take back the state that sf remote
+-- wrote since. Records with the same columns go in one statement.
+create or replace function public.sf_call_records(items jsonb, add boolean) returns void
+language plpgsql security invoker set search_path = '' as $$
+declare
+  cols constant text[] := array['id', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'line_count', 'size_bytes', 'imported', 'created_at', 'updated_at',
+    'chunks', 'prune_chunks', 'state', 'state_at', 'host_machine', 'progress', 'progress_at'];
+  g record;
+  -- Looked up by these everywhere: joined to the list instead, Postgres reads all sessions of the person.
+  ids text[] := array(select x -> 'record' ->> 'id' from jsonb_array_elements(items) x);
+begin
+  for g in
+    select c.has, e.part, jsonb_agg(e.record order by e.record ->> 'id') as records,
+      (select string_agg(quote_ident(k), ', ') from unnest(c.has) k) as names,
+      (select string_agg(format('%I = n.%1$I', k), ', ') from unnest(c.has) k where k <> 'id') as set_new,
+      (select string_agg(format('%I = excluded.%1$I', k), ', ') from unnest(c.has) k where k <> 'id') as set_excluded
+    from (select x -> 'record' as record, coalesce((x ->> 'partial')::boolean, false) as part from jsonb_array_elements(items) x) e
+    cross join lateral (select array(select k from unnest(cols) k where e.record ? k and not (e.part and k = 'line_count')) as has) c
+    group by c.has, e.part
+  loop
+    if not add then
+      if g.set_new is not null then
+        execute format('update public.sf_sessions s set %s from jsonb_populate_recordset(null::public.sf_sessions, $1) n where s.id = n.id and s.id = any ($2) and s.owner_id = (select auth.uid())', g.set_new)
+          using g.records, ids;
+      end if;
+    elsif g.part then
+      -- What readers have of it stays as it is until the last part.
+      execute format('insert into public.sf_sessions (%s) select %1$s from jsonb_populate_recordset(null::public.sf_sessions, $1) on conflict (id) do nothing', g.names) using g.records;
+    else
+      execute format('insert into public.sf_sessions (%s, synced_at) select %1$s, now() from jsonb_populate_recordset(null::public.sf_sessions, $1)
+        on conflict (id) do update set %s, synced_at = excluded.synced_at', g.names, g.set_excluded) using g.records;
+    end if;
+  end loop;
+  if (select count(*) from public.sf_sessions s where s.id = any (ids) and s.owner_id = (select auth.uid())) < cardinality(ids) then
+    raise exception 'sf_not_found: There is no such session.';
+  end if;
+end $$;
+
+-- A batch of sessions with what was said in them. One statement a table for all of them: session by session is
+-- several times slower. It is one transaction, so nobody reads a record before its content.
+create or replace function public.sf_call_store(items jsonb) returns void
+language plpgsql security invoker set search_path = '' as $$
+declare me uuid := (select auth.uid()); ids text[] := array(select x -> 'record' ->> 'id' from jsonb_array_elements(items) x);
+begin
+  perform public.sf_call_records(items, true);
+  delete from public.sf_messages m
+    using (select x -> 'record' ->> 'id' as id, coalesce((x #>> '{replace,messages,from}')::integer, 0) as a, (x #>> '{replace,messages,to}')::integer as b
+      from jsonb_array_elements(items) x where jsonb_typeof(x #> '{replace,messages}') = 'object') r
+    where m.session_id = r.id and m.session_id = any (ids) and m.owner_id = me and m.seq >= r.a and (r.b is null or m.seq < r.b)
+      and not exists (select 1 from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'messages') i
+        where x -> 'record' ->> 'id' = m.session_id and (i ->> 'seq')::integer = m.seq);
+  insert into public.sf_messages as m (session_id, seq, body)
+    select x -> 'record' ->> 'id', (i ->> 'seq')::integer, i ->> 'body' from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'messages') i order by 1, 2
+    on conflict (session_id, seq) do update set body = excluded.body where m.body is distinct from excluded.body;
+  delete from public.sf_steps t
+    using (select x -> 'record' ->> 'id' as id, coalesce((x #>> '{replace,steps,from}')::integer, 0) as a, (x #>> '{replace,steps,to}')::integer as b
+      from jsonb_array_elements(items) x where jsonb_typeof(x #> '{replace,steps}') = 'object') r
+    where t.session_id = r.id and t.session_id = any (ids) and t.owner_id = me and t.seq >= r.a and (r.b is null or t.seq < r.b)
+      and not exists (select 1 from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'steps') i
+        where x -> 'record' ->> 'id' = t.session_id and (i ->> 'seq')::integer = t.seq);
+  insert into public.sf_steps as t (session_id, seq, turn, body)
+    select x -> 'record' ->> 'id', (i ->> 'seq')::integer, (i ->> 'turn')::integer, i ->> 'body' from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'steps') i order by 1, 2
+    on conflict (session_id, seq) do update set turn = excluded.turn, body = excluded.body where (t.turn, t.body) is distinct from (excluded.turn, excluded.body);
+end $$;
+
+-- Saves a batch together, and only if that fails one session at a time, to find which one it was.
+create or replace function public.sf_call_batch(items jsonb, content boolean) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare x jsonb; saved jsonb := '[]'; failed jsonb := '[]'; code text;
+begin
+  if jsonb_typeof(items) is distinct from 'array' or jsonb_array_length(items) > 50 then
+    perform public.sf_call_refuse('invalid', 'sessions is a list of 50 at most.');
+  end if;
+  if exists (select 1 from jsonb_array_elements(items) i where i -> 'record' ->> 'id' is null)
+    or (select count(*) <> count(distinct i -> 'record' ->> 'id') from jsonb_array_elements(items) i) then
+    perform public.sf_call_refuse('invalid', 'Each session has an id, and is there once.');
+  end if;
+  begin
+    if content then perform public.sf_call_store(items); else perform public.sf_call_records(items, false); end if;
+    return jsonb_build_object('saved', (select coalesce(jsonb_agg(i -> 'record' -> 'id'), '[]') from jsonb_array_elements(items) i), 'failed', failed);
+  exception when others then
+    -- Not about any one session: the caller sends all of it again.
+    if coalesce(public.sf_call_code(sqlstate, sqlerrm), 'busy') = 'busy' then raise; end if;
+  end;
+  for x in select i from jsonb_array_elements(items) i loop
+    begin
+      if content then perform public.sf_call_store(jsonb_build_array(x)); else perform public.sf_call_records(jsonb_build_array(x), false); end if;
+      saved := saved || jsonb_build_array(x -> 'record' -> 'id');
+    exception when others then
+      code := public.sf_call_code(sqlstate, sqlerrm);
+      if coalesce(code, 'busy') = 'busy' then raise; end if;
+      -- The policies refuse alike a session that is another person's and a machine that may write none.
+      if sqlstate = '42501' and exists (select 1 from public.sf_machines m
+          where m.id::text = x -> 'record' ->> 'machine_id' and m.owner_id = (select auth.uid()) and m.revoked_at is null) then
+        failed := failed || jsonb_build_object('id', x -> 'record' -> 'id', 'code', 'not_found', 'message', 'There is no such session.');
+      else
+        failed := failed || jsonb_build_object('id', x -> 'record' -> 'id', 'code', code, 'message',
+          case when sqlstate = '42501' then 'Its machine was removed, or is not yours.' else public.sf_call_words(sqlstate, sqlerrm) end);
+      end if;
+    end;
+  end loop;
+  return jsonb_build_object('saved', saved, 'failed', failed);
+end $$;
+
+create or replace function public.sf_api_store_write(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_batch($1 -> 'sessions', true);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_sessions_save(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_batch((select coalesce(jsonb_agg(jsonb_build_object('record', s)), '[]') from jsonb_array_elements($1 -> 'sessions') s), false);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- To the trash and back. One that is there already is in the answer too, so the same call again says the same.
+create or replace function public.sf_call_trash(q jsonb, bin boolean) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare me uuid := (select auth.uid()); names text[] := public.sf_call_list(q -> 'ids');
+begin
+  if names is null or cardinality(names) > 1000 then perform public.sf_call_refuse('invalid', 'ids is a list of 1,000 at most.'); end if;
+  update public.sf_sessions set deleted_at = case when bin then now() end where id = any (names) and owner_id = me and (deleted_at is null) = bin;
+  return jsonb_build_object('ids', (select coalesce(jsonb_agg(s.id order by s.id), '[]') from public.sf_sessions s where s.id = any (names) and s.owner_id = me));
+end $$;
+create or replace function public.sf_api_rm(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_trash($1, true);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+create or replace function public.sf_api_restore(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_trash($1, false);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_sync_prune(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  if not exists (select 1 from public.sf_sessions where id = $1 ->> 'id' and owner_id = (select auth.uid())) then
+    perform public.sf_call_refuse('not_found', 'There is no such session.');
+  end if;
+  return jsonb_build_object('changed', public.sf_prune($1 ->> 'id', $1 ->> 'expected', coalesce(($1 ->> 'finished')::boolean, false)));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- To list a session is not to read it: these are the ones of `ids` whose messages the caller may read, as sf_read
+-- and sf_token_scope on sf_messages have it. sf_readable_sessions leaves out a session with none.
+create or replace function public.sf_call_readable(ids text[]) returns setof text
+language sql stable security invoker set search_path = '' as $$
+  select s.id from public.sf_sessions s where s.id = any (ids)
+    and (s.owner_id = (select auth.uid()) or s.id in (select public.sf_team_sessions('sf:ReadSession')))
+    and ((select public.sf_token_scope()) is null or s.id in (select public.sf_token_sessions('sf:ReadSession')))
+$$;
+
+create or replace function public.sf_api_access(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' as $$
+declare me uuid := (select auth.uid()); names text[];
+begin
+  perform public.sf_call_start($1);
+  names := public.sf_call_list($1 -> 'sessions');
+  return jsonb_build_object('user', jsonb_strip_nulls(jsonb_build_object('id', me, 'email', (select auth.jwt()) ->> 'email'))) || public.sf_directory()
+    || case when names is null then '{}' else jsonb_build_object('sessions', (select coalesce(jsonb_agg(s.id order by s.id), '[]') from public.sf_sessions s
+      where s.id in (select public.sf_call_readable(names)) and (s.owner_id = me or not coalesce(($1 ->> 'write')::boolean, false)))) end;
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- The steps of a session, for its owner and for a teammate who holds sf:ReadTranscript, which is asked and logged
+-- each time (sf_team_read): the policy on sf_steps shows them to the owner alone. When they may not, one row with
+-- nothing in it, which is no error, so that the refusal stays in the log.
+create or replace function public.sf_steps_of(session text, after integer default null, before integer default null, newest boolean default false, n integer default 1000)
+returns table (seq integer, turn integer, body text)
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+begin
+  if public.sf_team_read(session, 'sf:ReadTranscript') is null then
+    return query select null::integer, null::integer, null::text;
+    return;
+  end if;
+  return query
+    with near as materialized (
+      select t.seq, octet_length(t.body) as size from public.sf_steps t
+      where t.session_id = session and (after is null or t.seq > after) and (before is null or t.seq < before)
+      order by case when newest then -t.seq else t.seq end limit least(n, 1001)
+    ), fit as materialized (select near.seq, sum(near.size) over (order by case when newest then -near.seq else near.seq end) - near.size as ahead from near)
+    select t.seq, t.turn, t.body from public.sf_steps t join fit on fit.seq = t.seq where t.session_id = session and fit.ahead <= 950000;
+end $$;
+
+create or replace function public.sf_api_store_read(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare
+  sid text := $1 ->> 'id'; newest boolean; at jsonb; given integer; wanted integer; n integer; key integer; docs jsonb[]; keys jsonb[];
+begin
+  perform public.sf_call_start($1);
+  newest := coalesce($1 ->> 'order', 'oldest') = 'newest';
+  at := ($1 ->> 'next')::jsonb;
+  given := coalesce((at ->> 0)::integer, 0);
+  key := (at ->> 1)::integer;
+  wanted := public.sf_call_wanted($1);
+  n := least(1000, wanted - given) + 1;
+  if not exists (select 1 from public.sf_sessions where id = sid) then perform public.sf_call_refuse('not_found', 'There is no such session.'); end if;
+  if $1 ->> 'what' = 'steps' then
+    select array_agg(jsonb_build_object('seq', x.seq, 'turn', x.turn, 'body', x.body) order by x.o), array_agg(to_jsonb(x.seq) order by x.o) into docs, keys from (
+      select t.*, case when newest then -t.seq else t.seq end as o
+      from public.sf_steps_of(sid, case when not newest then key end, case when newest then key end, newest, n) t) x;
+    if docs[1] -> 'seq' = 'null' then
+      return public.sf_call_denied('You may not read what this session did, only what was said. Your team decides: it takes sf:ReadTranscript.');
+    end if;
+  elsif $1 ->> 'what' = 'messages' then
+    if not exists (select public.sf_call_readable(array[sid])) then perform public.sf_call_refuse('denied', 'You may see that this session is there, not what was said in it.'); end if;
+    -- The sizes first: a thousand long messages would be read only to be left for the next part.
+    with near as materialized (
+      select m.seq, octet_length(m.body) as size, case when newest then -m.seq else m.seq end as o from public.sf_messages m
+      where m.session_id = sid and (key is null or case when newest then m.seq < key else m.seq > key end) order by o limit n
+    ), fit as materialized (select near.seq, near.o, sum(near.size) over (order by near.o) - near.size as ahead from near)
+    select array_agg(jsonb_build_object('seq', m.seq, 'body', m.body) order by fit.o), array_agg(to_jsonb(m.seq) order by fit.o) into docs, keys
+      from fit join public.sf_messages m on m.session_id = sid and m.seq = fit.seq where fit.ahead <= 950000;
+  else
+    perform public.sf_call_refuse('invalid', 'what is messages or steps.');
+  end if;
+  return public.sf_call_page('rows', coalesce(docs, '{}'), keys, given, wanted);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- `vector` is no field of the API: sf-api makes it from the text and adds it. Without one this searches by words.
+create or replace function public.sf_api_store_search(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  if coalesce(length($1 ->> 'text'), 0) not between 1 and 1000 then perform public.sf_call_refuse('invalid', 'A search is 1 to 1,000 characters.'); end if;
+  return jsonb_build_object('mode', case when $1 ->> 'vector' is null then 'keyword' else 'hybrid' end, 'hits', (
+    select coalesce(jsonb_agg(to_jsonb(h) order by h.score desc, h.session_id), '[]') from public.sf_hybrid_search($1 ->> 'text', ($1 ->> 'vector')::extensions.halfvec(384),
+      public.sf_call_wanted($1, 20), $1 ->> 'agent', $1 ->> 'account', public.sf_call_list($1 -> 'machines')::uuid[]) h));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_commands_send(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare me uuid := (select auth.uid()); c public.sf_commands; said jsonb;
+begin
+  perform public.sf_call_start($1);
+  c := jsonb_populate_record(null::public.sf_commands, $1);
+  if exists (select 1 from public.sf_commands x where x.id = c.id and coalesce(x.sender_owner, x.owner_id) = me) then return '{}'; end if;
+  if c.kind is not null then
+    said := public.sf_team_command(c.id, c.target_machine, c.sender_machine, c.kind, c.body, c.sig, c.session_id);
+    if said ? 'error' then return public.sf_call_denied(said ->> 'error'); end if;
+  else
+    insert into public.sf_commands (id, target_machine, sender_machine, sender_browser, body, sig)
+    values (c.id, c.target_machine, c.sender_machine, c.sender_browser, c.body, c.sig);
+  end if;
+  return '{}';
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_commands_take(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare m uuid; names uuid[];
+begin
+  perform public.sf_call_start($1);
+  m := ($1 ->> 'machine')::uuid;
+  perform public.sf_call_machine(m);
+  names := public.sf_call_list($1 -> 'ids');
+  -- As many as one answer takes. The rest wait on, and the next call gives them once these are done.
+  return jsonb_build_object('commands', (select coalesce(jsonb_agg(x.doc order by x.created_at, x.id), '[]') from (
+    select w.id, w.created_at, sum(octet_length(w.body)) over (order by w.created_at, w.id) - octet_length(w.body) as ahead,
+      jsonb_strip_nulls(to_jsonb(w) - array['owner_id', 'updated_at'])
+        || case when w.sender_owner is null then '{}' else jsonb_build_object('sender', public.sf_command_sender(w.id)) end as doc
+    from (select c.* from public.sf_commands c where c.owner_id = (select auth.uid()) and c.target_machine = m and c.status = 'queued' and (names is null or c.id = any (names))
+      order by c.created_at, c.id limit least(public.sf_call_wanted($1, 50), 1000)) w) x where x.ahead = 0 or x.ahead + octet_length(x.doc ->> 'body') <= 800000));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_commands_done(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare me uuid := (select auth.uid()); what text := $1 ->> 'status';
+begin
+  perform public.sf_call_start($1);
+  if what = 'withdrawn' then
+    delete from public.sf_commands where id = ($1 ->> 'id')::uuid and coalesce(sender_owner, owner_id) = me and status = 'queued';
+  elsif what in ('done', 'rejected', 'failed', 'expired') then
+    update public.sf_commands set status = what, result = $1 ->> 'result', result_sig = $1 ->> 'result_sig', updated_at = now()
+      where id = ($1 ->> 'id')::uuid and owner_id = me and status = 'queued';
+  else
+    perform public.sf_call_refuse('invalid', 'status is done, rejected, failed, expired or withdrawn.');
+  end if;
+  return jsonb_build_object('changed', found);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_live_send(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare m uuid;
+begin
+  perform public.sf_call_start($1);
+  if jsonb_typeof($1 -> 'events') is distinct from 'array' then perform public.sf_call_refuse('invalid', 'events is a list.'); end if;
+  for m in select distinct (e ->> 'machine_id')::uuid from jsonb_array_elements($1 -> 'events') e loop
+    perform public.sf_call_machine(m);
+  end loop;
+  -- In the order given, which is the order they are numbered in.
+  insert into public.sf_live (id, session_id, machine_id, body, sig, reader, reader_machine)
+    select (e ->> 'id')::uuid, e ->> 'session_id', (e ->> 'machine_id')::uuid, e ->> 'body', e ->> 'sig', (e ->> 'reader')::uuid, (e ->> 'reader_machine')::uuid
+    from jsonb_array_elements($1 -> 'events') with ordinality x(e, i) order by x.i
+    on conflict (id) do nothing;
+  return '{}';
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_replies(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare me uuid := (select auth.uid()); at jsonb; given integer; names text[]; asked uuid[]; mine uuid; docs jsonb[]; keys jsonb[]; said jsonb := '[]';
+begin
+  perform public.sf_call_start($1);
+  at := ($1 ->> 'next')::jsonb;
+  given := coalesce((at ->> 0)::integer, 0);
+  names := public.sf_call_list($1 -> 'sessions');
+  asked := public.sf_call_list($1 -> 'commands');
+  mine := ($1 ->> 'reader_machine')::uuid;
+  if at is null and asked is not null then
+    select coalesce(jsonb_agg(jsonb_strip_nulls(to_jsonb(c) - array['owner_id', 'updated_at']) order by c.created_at, c.id), '[]') into said
+      from public.sf_commands c where c.id = any (asked);
+    if octet_length(said::text) > 900000 then perform public.sf_call_refuse('too_large', 'That is more than one answer takes. Ask about fewer commands.'); end if;
+  end if;
+  -- The caller's own events and the copies sealed for them are looked up apart, each by its index.
+  with found as materialized (
+    select e.id, e.seq, e.size from unnest(names) s(id) cross join lateral (
+      select l.id, l.seq, octet_length(l.body) as size from public.sf_live l
+      where mine is null and l.owner_id = me and l.reader is null and l.session_id = s.id
+        and l.seq > coalesce(($1 ->> 'after')::bigint, 0) and ($1 ->> 'before' is null or l.seq < ($1 ->> 'before')::bigint)
+        and ($1 ->> 'machine' is null or l.machine_id = ($1 ->> 'machine')::uuid)
+      order by l.seq desc limit ($1 ->> 'last')::integer) e
+    union all
+    select r.id, r.seq, r.size from (
+      select l.id, l.seq, octet_length(l.body) as size, row_number() over (partition by l.session_id order by l.seq desc) as n from public.sf_live l
+      where mine is not null and l.reader = me and l.reader_machine = mine and (names is null or l.session_id = any (names))
+        and l.seq > coalesce(($1 ->> 'after')::bigint, 0) and ($1 ->> 'before' is null or l.seq < ($1 ->> 'before')::bigint)
+        and ($1 ->> 'machine' is null or l.machine_id = ($1 ->> 'machine')::uuid)) r
+      where $1 ->> 'last' is null or r.n <= ($1 ->> 'last')::integer
+  ), near as materialized (select * from found where at is null or found.seq > (at ->> 1)::bigint order by found.seq limit 1001),
+  fit as materialized (select near.id, sum(near.size) over (order by near.seq) - near.size as ahead from near)
+  select array_agg(jsonb_strip_nulls(to_jsonb(l) - 'owner_id') order by l.seq), array_agg(to_jsonb(l.seq) order by l.seq) into docs, keys
+    from fit join public.sf_live l on l.id = fit.id where fit.ahead <= 950000 - octet_length(said::text);
+  return jsonb_build_object('commands', said) || public.sf_call_page('events', coalesce(docs, '{}'), keys, given, public.sf_call_wanted('{}'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Only for people who are signed in. By name, so that one added above is covered without a word.
+do $$
+declare f regprocedure;
+begin
+  for f in select p.oid::regprocedure from pg_proc p where p.pronamespace = 'public'::regnamespace
+      and (p.proname like 'sf\_api\_%' or p.proname like 'sf\_call\_%' or p.proname = 'sf_steps_of') loop
+    execute format('revoke execute on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;
+
 -- ---- The web app (web/) ----
 
 -- What only the web app calls starts with app_. The rest it reads through

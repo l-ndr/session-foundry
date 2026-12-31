@@ -84,7 +84,7 @@ export function startPg(): { pg?: Pg; why?: string } {
   );
   const psql = path.join(bin, 'psql');
   const run = (text: string) => {
-    const r = spawnSync(psql, ['-h', dir, '-p', port, '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'], { input: text, encoding: 'utf8' });
+    const r = spawnSync(psql, ['-h', dir, '-p', port, '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'], { input: text, encoding: 'utf8', maxBuffer: 64 << 20 });
     if (r.status !== 0) throw new Error((r.stderr || r.stdout).trim());
     return r.stdout.trim();
   };

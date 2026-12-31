@@ -97,8 +97,8 @@ export async function fakeProvider(): Promise<Fake> {
   const trash = ({ ids }: IdsIn, who: Caller, at: string | null): IdsOut => ({
     ids: ids.filter((id) => {
       const s = sessions.get(id);
-      if (s?.owner !== who.person.id || Boolean(s.deleted_at) === Boolean(at)) return false;
-      s.deleted_at = at;
+      if (s?.owner !== who.person.id) return false;
+      s.deleted_at = at && (s.deleted_at ?? at);
       return true;
     }),
   });
@@ -162,7 +162,7 @@ export async function fakeProvider(): Promise<Fake> {
       const p = page(rows.map((s) => pick(s, q.fields) as unknown as Session), q.next, q.limit);
       return { sessions: p.rows, ...(p.next && { next: p.next }) };
     },
-    sessions_save: ({ sessions: list }, who) => each(list, (s) => void set(mine(sessions.get(s.id), who, 'session'), { ...s, synced_at: now() })),
+    sessions_save: ({ sessions: list }, who) => each(list, (s) => void set(mine(sessions.get(s.id), who, 'session'), s)),
     rm: (q, who) => trash(q, who, now()),
     restore: (q, who) => trash(q, who, null),
     sync_prune({ id, expected, finished }, who) {

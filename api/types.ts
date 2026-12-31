@@ -154,7 +154,7 @@ export interface BeatOut { now: Time; waiting: boolean }
 
 // ---- Sessions ----
 
-/** A session's record, without what was said in it. */
+/** A session's record, without what was said in it. A list may leave out a field that is empty. */
 export interface Session {
   id: Id;
   owner_id?: Id;
@@ -170,7 +170,7 @@ export interface Session {
   imported?: boolean;
   created_at?: Time | null;
   updated_at?: Time;
-  /** By the provider's clock: when it was last saved. */
+  /** By the provider's clock: when its content was last saved, by store_write. */
   synced_at?: Time | null;
   deleted_at?: Time | null;
   /** Its transcript files, in order, as sf wrote the list. */
@@ -243,6 +243,7 @@ export interface Step { seq: number; turn: number; body: string }
 /** Up to 50 sessions. A reader never finds a record that promises content which is not there. */
 export interface StoreWriteIn { sessions: StoreSession[] }
 export interface StoreSession {
+  /** Of a new session or one that is there: always with its machine, agent, account, native_id, meta and updated_at. */
   record: Session;
   messages?: Message[];
   steps?: Step[];
