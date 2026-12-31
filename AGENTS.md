@@ -6,10 +6,13 @@ rather than adding instructions to those.
 
 ## What this is
 
-`sf` (Session Foundry) is a CLI that lists every coding agent session (Claude
-Code, Codex) on every machine, and continues any of them in the same agent,
-under another account, on another machine, or in a different agent. It reads
-the transcripts the agents already write. Optional sync goes through a
+`sf` (Session Foundry) is a CLI that brings every session on every machine
+together. A session is the context an agent needs: what was said, decided and
+done, whether in a coding agent (Claude Code, Codex) or in what an add-on brings,
+such as a WhatsApp chat. All of them are listed, searched and given to an agent to
+read. A coding agent's can also be continued: in the same agent, under another
+account, on another machine, or in a different agent. sf reads the transcripts the
+agents already write, and what add-ons print. Optional sync goes through a
 provider, a server that answers the sf API (`api/`), such as a Supabase project the user owns, with content redacted on the
 machine before upload. See `README.md` for the user-facing view and
 `docs/` for how it works.
@@ -164,7 +167,9 @@ Each module starts with a comment on what it does and why; this is the map.
   `cli/src/agents/<agent>.ts`; everything else works on `SfSession`. A new agent
   (e.g. Gemini) means a new adapter plus an entry in `AgentName`/`AGENTS` and
   `ADAPTERS`.
-- **The core reads Claude Code and Codex; everything else is an add-on.** It follows `docs/addons.md`, and nothing in
+- **The core reads Claude Code and Codex; everything else is an add-on.** So what people read says "session", and
+  "coding agent" only where it is true of those alone (starting, sending, attaching, accounts).
+  An add-on follows `docs/addons.md`, and nothing in
   `cli/`, `providers/` or `web/` knows one by name. What add-ons need more goes in the standard, for all of them. People
   build on it, so a change that breaks an add-on raises `standard` (`STANDARD` in `addons.ts` and `addons.rs`).
 - **Never modify a user's original transcript.** Forking or translating a

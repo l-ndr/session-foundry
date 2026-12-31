@@ -15,8 +15,8 @@ const serif = localFont({
 });
 
 export const metadata: Metadata = {
-  title: { default: 'Session Foundry · Every coding agent, in one place.', template: '%s · Session Foundry' },
-  description: 'See, search and steer every Claude Code and Codex session, on every machine.',
+  title: { default: 'Session Foundry · Every session, in one place.', template: '%s · Session Foundry' },
+  description: 'Your sessions are the context your agents need: Claude Code, Codex and what add-ons bring, such as WhatsApp chats, from every machine.',
 };
 
 export const viewport: Viewport = { themeColor: '#fafcf9' };

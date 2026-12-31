@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for helping. Bug reports, fixes and support for more agents are all
-welcome. For anything larger than a fix, open an issue first, so nobody
+Thanks for helping. Bug reports, fixes and support for more agents and add-ons are
+all welcome. For anything larger than a fix, open an issue first, so nobody
 builds something that doesn't fit: sf stays small, and says no to most options.
 
 - **A bug or an idea:** open an [issue](https://github.com/l-ndr/session-foundry/issues).

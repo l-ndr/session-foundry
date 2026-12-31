@@ -1,5 +1,9 @@
 # How sf works
 
+A session is the context an agent needs: what was said, decided and done. sf takes them from
+the transcripts Claude Code and Codex write and from [add-ons](addons.md), such as WhatsApp chats, and
+keeps them all in one form. What starts, messages or attaches to a session is for coding agents' only.
+
 - [What goes up](#what-goes-up)
 - [What runs in the background](#what-runs-in-the-background)
 - [Search](#search)

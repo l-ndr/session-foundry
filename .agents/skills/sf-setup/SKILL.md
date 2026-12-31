@@ -9,8 +9,9 @@ This guide works in any coding agent (Claude Code, Codex, or any harness that
 can run shell commands). You do the setup; the user only does what has to be
 theirs: signing in, secrets, and yes or no to what changes their machine.
 
-`sf` lists and continues coding agent sessions across accounts and machines,
-and lets them control sessions on one machine from another.
+`sf` brings the user's sessions, the context their agents need, together across
+accounts and machines. It continues those of coding agents, also from another
+machine, and add-ons bring in others, such as WhatsApp chats, to search and read.
 
 If the user only wants to look at this machine's sessions in a browser, none of this is
 needed: once sf is installed, `sf setup --provider local` in their own terminal shows them, without an account, and lets

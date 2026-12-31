@@ -1,7 +1,8 @@
 # The web app
 
 Your sessions in a browser, on your own computer: what needs you, what is
-running, search, documents, machines and teams. It is free, and `sf` works
+running, search, documents, machines and teams. What [add-ons](addons.md) bring, such as WhatsApp
+chats, is there to read and search too, once you sync. It is free, and `sf` works
 without it.
 
 A session's page reads like the agent's own console: your messages, everything

@@ -12,7 +12,7 @@ import { NEEDS_NATIVE, nativeCheck } from './sync/daemon.js';
 import { homeDir, makeStateDir, sfStateDir, stripControl as safe, writeJson } from './util.js';
 
 /**
- * sf addons: programs that bring sf what is no coding agent's, as sessions. docs/addons.md is the standard
+ * sf addons: programs that bring sessions from anywhere but the coding agents, such as chats. docs/addons.md is the standard
  * they follow. This keeps which are added and runs their commands; the native program reads their sessions
  * (cli/native/src/addons.rs), so that they come in by one way, for the background work and a terminal alike.
  */

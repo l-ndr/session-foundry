@@ -10,7 +10,7 @@ import { TRASH_DAYS } from './trash.js';
 export const VERSION = '0.7.0';
 
 /** What sf --help prints: every command in one line, on one screen. */
-export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
+export const OVERVIEW = `sf: every session on every machine, in one place: Claude Code, Codex and what add-ons bring
 
 Find, start and remove sessions:
   sf                      what needs you, what is running, and a list to pick a session from
@@ -41,7 +41,7 @@ This machine:
   sf sync                 upload now; on|off for the background
   sf upgrade              update sf, here or everywhere (--all), and repair it
   sf doctor               what works, and what is left to do
-  sf addons               programs that bring sf more than coding agents' sessions, such as chats
+  sf addons               programs that bring in other sessions, such as WhatsApp chats
 
 Across your machines:
   sf machines             your machines and how busy they are; rename this one
@@ -207,7 +207,7 @@ This machine:
   sf doctor [--json]          check this machine, and give the fix for anything that doesn't work or is
                               left to do. --json: "who" says whether an agent may do it or you must
   sf addons [--json]          the add-ons here, how many sessions each brought, and what is wrong with one.
-                              An add-on is a program that brings sf more than coding agents' sessions,
+                              An add-on is a program that brings in sessions from anywhere else,
                               such as your WhatsApp chats. They are found by ls, search and show, and
                               upload like the others (never to a team); they are only read, and an agent
                               can work from one with sf fork

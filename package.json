@@ -1,7 +1,7 @@
 {
   "name": "session-foundry",
   "version": "0.7.0",
-  "description": "List, search, continue and control every coding agent session (Claude Code, Codex) across your accounts and machines.",
+  "description": "Every session on every machine, in one place: the context your agents need, from Claude Code, Codex and add-ons such as WhatsApp.",
   "license": "MIT",
   "author": "Session Foundry <support@sessionfoundry.ai>",
   "keywords": [
@@ -11,6 +11,7 @@
     "claude-code",
     "codex",
     "sessions",
+    "context",
     "supabase",
     "mcp"
   ],
