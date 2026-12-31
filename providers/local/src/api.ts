@@ -44,7 +44,7 @@ export class Api {
   /** The answer to a request, or undefined for one that is for something else here. */
   async answer(url: string, method: string | undefined, path: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said | undefined> {
     if (path === DISCOVERY) {
-      const found: Discovery = { api: API, provider: 'local', package: 'session-foundry-local', version: this.version, base: url + BASE, operations: [...OPERATIONS] };
+      const found: Discovery = { api: API, provider: 'local', package: 'session-foundry-provider-local', version: this.version, base: url + BASE, operations: [...OPERATIONS] };
       return { status: 200, body: found };
     }
     if (!path.startsWith(BASE)) return undefined;

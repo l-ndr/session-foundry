@@ -82,7 +82,7 @@ const siteOf = (env: Env) => env.site ?? env.url;
 
 function discovery(env: Env) {
   return {
-    api: 1, provider: 'supabase', package: 'session-foundry-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
+    api: 1, provider: 'supabase', package: 'session-foundry-provider-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
     base: `${siteOf(env)}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DOOR, ...DIRECT],
     routes: [{ base: `${siteOf(env)}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
   };

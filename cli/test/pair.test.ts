@@ -232,7 +232,7 @@ test('a provider that is too old for this sf says so, with what updates it', asy
     const said = await (await cloud.impl(url, init)).json();
     return Response.json({ ...said, operations: ['machines', 'pair_create'], ...more });
   }) as typeof fetch);
-  await assert.rejects(pairIn(older('https://old.example.test', { package: 'session-foundry-acme' }), newPairingCode()), /^Error: old\.example\.test is older than this sf: run sf setup --provider acme\.$/);
+  await assert.rejects(pairIn(older('https://old.example.test', { package: 'session-foundry-provider-acme' }), newPairingCode()), /^Error: old\.example\.test is older than this sf: run sf setup --provider acme\.$/);
   // Somebody else's to update, and one that has no API at all.
   await assert.rejects(pairIn(older('https://older.example.test', { package: undefined }), newPairingCode()), /it has to be updated by whoever runs it\.$/);
   const none = new Api({ address: 'https://abc.supabase.co/functions/v1/sf-api' }, (async () => new Response('{"message":"Requested function was not found"}', { status: 404 })) as typeof fetch);

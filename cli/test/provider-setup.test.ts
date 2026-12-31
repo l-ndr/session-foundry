@@ -42,7 +42,7 @@ function certificate(workflow: string, publicKey: KeyObject, privateKey: KeyObje
 
 const TYPE = 'application/vnd.in-toto+json';
 const SLSA = 'https://slsa.dev/provenance/v1';
-const NAME = 'session-foundry-made-up';
+const NAME = 'session-foundry-provider-made-up';
 const integrity = `sha512-${createHash('sha512').update('the package').digest('base64')}`;
 const built = { name: NAME, version: '1.2.3', integrity };
 
@@ -71,7 +71,7 @@ const elsewhere: [string, unknown, RegExp][] = [
   ["another provider's tag", record({ workflow: OURS.replace('provider-made-up', 'provider-other') }), /was not built by/],
   ['a branch', record({ workflow: OURS.replace(/@.*/, '@refs/heads/main') }), /was not built by/],
   ['a statement about another version', record({ version: '1.2.2' }), /about something else/],
-  ['a statement about another package', record({ name: 'session-foundry-other' }), /about something else/],
+  ['a statement about another package', record({ name: 'session-foundry-provider-other' }), /about something else/],
   ['another hash', record({ hash: 'ab'.repeat(64) }), /about something else/],
   ['a signature by another key', record({ forged: true }), /signature .* is wrong/],
   ['no attestations', { attestations: [] }, /no record/],
@@ -154,7 +154,7 @@ test('a short name that is not sf\'s own leaves nothing here, and says how to gi
   ];
   for (const [what, r] of cases) {
     await assert.rejects(prepare('made-up', outside(r)), (err: Error) => {
-      assert.match(err.message, /^session-foundry-made-up 1\.2\.3 is not run as one of sf's own: .*give its full name \(sf setup --provider session-foundry-made-up\) or its folder\.$/, what);
+      assert.match(err.message, /^session-foundry-provider-made-up 1\.2\.3 is not run as one of sf's own: .*give its full name \(sf setup --provider session-foundry-provider-made-up\) or its folder\.$/, what);
       return true;
     });
     assert.deepEqual(readdirSync(path.join(tmp, 'state', 'providers')), [], what);
@@ -210,7 +210,7 @@ test('each provider\'s package has every file it uses, and of sf only session-fo
   for (const name of readdirSync(path.join(PACKAGE_ROOT, 'providers'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)) {
     const dir: string = pack(name, path.join(tmp, 'packed', name));
     const about = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    assert.equal(about.name, `session-foundry-${name}`);
+    assert.equal(about.name, `session-foundry-provider-${name}`);
     assert.ok(existsSync(path.join(dir, about['session-foundry'].setup)), name);
     for (const f of readdirSync(path.join(dir, 'dist'), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.js'))) {
       const at = path.join(dir, 'dist', f);

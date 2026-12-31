@@ -326,7 +326,7 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
     }
     const known = answers(url.origin);
     if (url.pathname === `${at}/.well-known/session-foundry.json`) {
-      return say(200, { api: API, provider: 'fake', package: 'session-foundry-fake', version: '0.0.0', base: `${url.origin}${at}/v1/`, operations: [...new Set([...REQUIRED, ...Object.keys(known)])] });
+      return say(200, { api: API, provider: 'fake', package: 'session-foundry-provider-fake', version: '0.0.0', base: `${url.origin}${at}/v1/`, operations: [...new Set([...REQUIRED, ...Object.keys(known)])] });
     }
     const op = url.pathname.startsWith(`${at}/v1/`) ? url.pathname.slice(`${at}/v1/`.length) as Operation : undefined;
     if (!op) return undefined;
