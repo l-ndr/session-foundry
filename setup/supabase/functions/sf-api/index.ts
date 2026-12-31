@@ -63,10 +63,10 @@
 // Deploy: sf-setup, or
 // npx supabase functions deploy sf-api --no-verify-jwt --project-ref <project-ref>
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from './tools.ts';
-import { tooMany, v1 } from './v1.ts';
+import { No, tooMany, v1, type Lasting } from './v1.ts';
 
 type Json = Record<string, any>;
 /** `max`: the longest a text may be, where MAX_INPUT is too short. */
@@ -980,28 +980,39 @@ async function telemetry(c: Caller, req: Request): Promise<Response> {
   if (!(req.headers.get('content-type') ?? '').includes('json')) return answer({ error: 'Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json.' }, 415);
   const text = await req.text();
   if (text.length > MAX_BODY) return answer({ error: 'Too much at once.' }, 413);
-  let sessions: Map<string, Json[]>;
+  let body: Json;
   try {
-    sessions = cloudEvents(JSON.parse(text));
+    body = JSON.parse(text);
   } catch {
-    // Not JSON, or JSON of another shape: the same batch again would fail the same way.
     return answer({ error: NO_BATCH }, 400);
   }
   try {
-    for (const [native, events] of sessions) {
-      try {
-        for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part });
-      } catch (err) {
-        // One session the user removed must not hold up the others in the batch.
-        if (!(err instanceof Refused)) throw err;
-        console.error(err.message);
-      }
-    }
+    await saveBatch(c, body);
   } catch (err) {
+    if (err instanceof Refused) return answer({ error: NO_BATCH }, 400);
     console.error((err as Error).message);
     return answer({ error: 'Could not save now.' }, 503);
   }
   return answer({});
+}
+
+/** Refuses JSON of another shape, which would fail the same way again. Any other failure may pass. */
+async function saveBatch(c: Caller, body: Json): Promise<void> {
+  let sessions: Map<string, Json[]>;
+  try {
+    sessions = cloudEvents(body);
+  } catch {
+    throw new Refused(NO_BATCH);
+  }
+  for (const [native, events] of sessions) {
+    try {
+      for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part });
+    } catch (err) {
+      // One session the user removed must not hold up the others in the batch.
+      if (!(err instanceof Refused)) throw err;
+      console.error(err.message);
+    }
+  }
 }
 
 // ---- What an app asks of the machine that let it in ----
@@ -1344,8 +1355,9 @@ async function makeToken(env: Env, who: Who, name: unknown, scope?: unknown, let
   const session_id = sessionOf(s.access_token);
   if (narrowed && !session_id) throw new Error('the new session has no id to scope it by');
   const acts = app && { app: app.id, app_key: await seal(await tokenLock(token), app.key, `sf-app-key:${app.id}`) };
-  await auth(env, '/rest/v1/sf_tokens', { ...service, body: { owner_id: who.id, name, token_hash: sha256(token), ...keep(s), session_id, scope: narrowed, ...acts } });
-  return { name, token, ...(narrowed && { scope: narrowed }) };
+  const id = randomUUID();
+  await auth(env, '/rest/v1/sf_tokens', { ...service, body: { id, owner_id: who.id, name, token_hash: sha256(token), ...keep(s), session_id, scope: narrowed, ...acts } });
+  return { id, name, token, ...(narrowed && { scope: narrowed }) };
 }
 
 /** This call counted, and how many that makes this minute. If counting fails, the call goes on: a limit must not take the API down. */
@@ -1362,12 +1374,39 @@ async function callsThisMinute(env: Env, who: { auth: string }): Promise<number>
 
 const answer = (body: unknown, status = 200) => Response.json(body, { status });
 
+/** The same operations as part of the sf API (v1.ts), with its errors: what agents ask, and the making of tokens. */
+async function throughDoor(env: Env, op: string, given: Json, asks: Lasting | string): Promise<Json> {
+  const who: Who | undefined = typeof asks === 'string' ? await user(env, asks) : asks;
+  if (!who) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
+  try {
+    if (op === 'trust_token') return await makeToken(env, who, given.name, given.scope, given.app);
+    const c = new Caller(env, who.auth, who.id, who.app);
+    if (op === 'save') return await OPS.save.run(c, args(OPS.save, given));
+    if (op === 'telemetry') {
+      // What sends these tries again what is busy, and nothing else.
+      await saveBatch(c, given).catch((err) => {
+        if (err instanceof Refused) throw err;
+        console.error((err as Error).message);
+        throw new No('busy', 'Could not save now.', '30');
+      });
+      return {};
+    }
+    const { manager, ...msg } = given;
+    // A notification gets no answer, and an answer of this API is an object.
+    return (await mcp(c, msg, manager === true, typeof asks !== 'string')) ?? {};
+  } catch (err) {
+    if (err instanceof Refused) throw new No('invalid', err.message);
+    throw err;
+  }
+}
+
 export async function handle(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   // Supabase hands the function /sf-api/...; the rest of the path picks the door.
   const route = url.pathname.split('/').filter(Boolean).slice(1).join('/');
   const said = await v1(req, env, route, {
     lasting: async (token) => (token.startsWith(TOKEN_PREFIX) ? (await fromToken(env, token)) ?? null : undefined),
+    door: (op, given, who) => throughDoor(env, op, given, who),
     count: async (auth) => {
       if (env.perMinute && (await callsThisMinute(env, { auth })) > env.perMinute) throw tooMany(`${env.perMinute} calls a minute is the most here.`, 60 - new Date().getUTCSeconds());
     },

@@ -10,7 +10,8 @@ import type { Db } from './db.js';
 
 export const DISCOVERY = '/.well-known/session-foundry.json';
 const BASE = '/api/v1/';
-const OPERATIONS: readonly Operation[] = [...REQUIRED, ...OPTIONAL.files];
+const OPERATIONS: readonly Operation[] = [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['tools for agents']];
+const AGENTS: readonly Operation[] = OPTIONAL['tools for agents'];
 
 /** What an access token says, as auth.jwt() reads it in the database. */
 export interface Claims { sub: string; session_id: string; email: string; [k: string]: unknown }
@@ -34,7 +35,9 @@ const no = (code: ApiError['code'], message: string): Said => ({ status: STATUS[
 
 export class Api {
   /** `changed`: something was written that this computer acts on, by the operation that wrote it. */
-  constructor(private db: Db, private signIns: SignIns, private files: Files, private version: string, private changed: (op: Operation) => void) {}
+  constructor(private db: Db, private signIns: SignIns, private files: Files, private version: string, private changed: (op: Operation) => void,
+    /** What agents ask, which is sf-api's to answer: the same function that runs on Supabase. */
+    private agents: (op: Operation, raw: string, token: string) => Promise<Said>) {}
 
   /** The answer to a request, or undefined for one that is for something else here. */
   async answer(url: string, method: string | undefined, path: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said | undefined> {
@@ -51,7 +54,8 @@ export class Api {
   private async run(method: string | undefined, name: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said> {
     const op = OPERATIONS.find((r) => r === name);
     if (method !== 'POST' || !op) return no('unsupported', `sf local has no ${name}.`);
-    const who = this.signIns.who(/^Bearer (.+)$/i.exec(headers.authorization ?? '')?.[1]);
+    const token = /^Bearer (.+)$/i.exec(headers.authorization ?? '')?.[1];
+    const who = this.signIns.who(token);
     if (!who && !OPEN.includes(op)) return no('signed_out', 'Not signed in. Open the link that sf local shows.');
     const parts: Buffer[] = [];
     let size = 0;
@@ -81,6 +85,11 @@ export class Api {
       case 'logout':
         await this.signIns.end(who!, Boolean((given as LogoutIn).others));
         return { status: 200, body: {} };
+    }
+    if (AGENTS.includes(op)) {
+      // Whether the sign-in was ended is the database's to say.
+      const known = await this.call('ls', '{"ids":[]}', who!);
+      return known.status === 200 ? this.agents(op, raw, token!) : known;
     }
     const said = await this.call(op, raw, who!);
     if (said.status === 200) {

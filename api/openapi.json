@@ -1213,7 +1213,7 @@
           "routes": {
             "type": "array",
             "items": { "$ref": "#/components/schemas/Route" },
-            "description": "Shorter ways to some of the operations."
+            "description": "Shorter ways to some of the operations, for someone who is signed in. A long-lived token (trust_token) is taken at `base` alone."
           }
         }
       },
@@ -2000,7 +2000,11 @@
           "join_ref": { "type": [ "string", "null" ] }
         }
       },
-      "TrustIn": { "type": "object", "properties": {} },
+      "TrustIn": {
+        "type": "object",
+        "description": "`browser`: only that one, or none if it was removed, and no tokens.",
+        "properties": { "browser": { "$ref": "#/components/schemas/Id" } }
+      },
       "TrustOut": {
         "type": "object",
         "required": [ "browsers", "tokens" ],
@@ -2035,13 +2039,23 @@
       "TrustTokenIn": {
         "type": "object",
         "required": [ "name" ],
-        "properties": { "name": { "type": "string" }, "scope": { "$ref": "#/components/schemas/Doc" } }
+        "properties": {
+          "name": { "type": "string" },
+          "scope": { "$ref": "#/components/schemas/Doc" },
+          "app": { "$ref": "#/components/schemas/AppKey" }
+        }
+      },
+      "AppKey": {
+        "type": "object",
+        "description": "An app that a machine let in: its id and its key, so that the token can act for it.",
+        "required": [ "id", "key" ],
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "key": { "type": "string" } }
       },
       "TrustTokenOut": {
         "type": "object",
         "description": "The token is given once and kept nowhere.",
         "required": [ "id", "name", "token" ],
-        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "name": { "type": "string" }, "token": { "type": "string" } }
+        "properties": { "id": { "$ref": "#/components/schemas/Id" }, "name": { "type": "string" }, "token": { "type": "string" }, "scope": { "$ref": "#/components/schemas/Doc" } }
       },
       "TrustCodeIn": {
         "type": "object",
@@ -2239,20 +2253,21 @@
       },
       "SkillsSaveIn": {
         "type": "object",
-        "description": "Without `revision` it is a new one: conflict if the name is taken.",
+        "description": "Without `revision` it is a new one: conflict if the name is taken, by a removed one too. `replace` takes the place of whatever is there. A machine has taken secrets out of the text; without `machine` the provider does, and says so (`redacted`).",
         "required": [ "name", "description", "body" ],
         "properties": {
           "name": { "type": "string" },
           "description": { "type": "string" },
           "body": { "type": "string" },
           "machine": { "$ref": "#/components/schemas/Id" },
-          "revision": { "$ref": "#/components/schemas/Revision" }
+          "revision": { "$ref": "#/components/schemas/Revision" },
+          "replace": { "type": "boolean" }
         }
       },
       "SkillsSaveOut": {
         "type": "object",
         "required": [ "version", "revision" ],
-        "properties": { "version": { "type": "integer" }, "revision": { "$ref": "#/components/schemas/Revision" } }
+        "properties": { "version": { "type": "integer" }, "revision": { "$ref": "#/components/schemas/Revision" }, "redacted": { "type": "boolean" } }
       },
       "SkillsRmIn": {
         "type": "object",
@@ -2280,7 +2295,10 @@
         }
       },
       "AppActivityIn": { "type": "object", "properties": {} },
-      "AgentIn": { "type": "object" }
+      "AgentIn": {
+        "type": "object",
+        "description": "mcp takes one MCP message (JSON-RPC) and answers with one, `manager` beside it for the tools of the manager session. save takes what the save tool there does, telemetry an OpenTelemetry batch of logs."
+      }
     }
   }
 }

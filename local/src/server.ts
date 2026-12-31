@@ -12,7 +12,7 @@ import path from 'node:path';
 import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 import type { SignIn } from '../../api/types.js';
 import { PACKAGE_ROOT } from '../../cli/src/util.js';
-import { Api, type Claims } from './api.js';
+import { Api, type Claims, type Said } from './api.js';
 import { USER, type Db } from './db.js';
 import type { Machine } from './machine.js';
 import { Rest, type Answer } from './rest.js';
@@ -84,7 +84,8 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
       return `${self.url}${LINKS}${name}?token=${until}.${linkSig(`${put ? 'PUT' : 'GET'} ${name}`, until)}`;
     })),
     rm: async (names) => void (await Promise.all(names.map((n) => fileOf(n)).map((f) => f && rm(f, { force: true })))),
-  }, String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version), (op) => self.machine?.wrote(op === 'commands_send' ? 'sf_commands' : op === 'live_send' ? 'sf_live' : ''));
+  }, String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version), (op) => self.machine?.wrote(op === 'commands_send' ? 'sf_commands' : op === 'live_send' ? 'sf_live' : ''),
+    (op, raw, token) => agents(`v1/${op}`, 'POST', `Bearer ${token}`, raw));
   const user = { id: USER.id, email: USER.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
   const session = () => ({ access_token: token('access', HOUR), refresh_token: token('refresh', 365 * 24 * HOUR), expires_in: HOUR, expires_at: now() + HOUR, token_type: 'bearer', user });
 
@@ -182,6 +183,17 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     if (tool) answer.result.content = [{ type: 'text', text: JSON.stringify(tool, null, 2) }];
   }
 
+  /** sf-api itself, by what comes after its name. */
+  async function agents(route: string, method: string | undefined, authorization = '', body?: string): Promise<Said> {
+    const res = await handle(
+      new Request(`${self.url}/sf-api/${route}`, { method, headers: { authorization, 'content-type': 'application/json' }, body }),
+      { url: self.url, anonKey: PUBLIC_KEY, serviceKey, redact: async (value) => (await import('../../cli/src/sync/redact.js')).redact([value])[0] },
+    );
+    const out = await res.json().catch(() => undefined);
+    await here(out);
+    return { status: res.status, body: out };
+  }
+
   async function answer(req: IncomingMessage, url: URL, raw: Buffer): Promise<Answer> {
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     const [, area, , ...parts] = url.pathname.split('/');
@@ -198,13 +210,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
       return out;
     }
     if (area === 'functions' && parts[0] === 'sf-api') {
-      const res = await handle(
-        new Request(`${self.url}/${parts.join('/')}${url.search}`, { method: req.method, headers: { authorization: req.headers.authorization ?? '', 'content-type': 'application/json' }, body: raw.length ? new Uint8Array(raw) : undefined }),
-        { url: self.url, anonKey: PUBLIC_KEY, serviceKey },
-      );
-      const out = await res.json().catch(() => undefined);
-      await here(out);
-      return { status: res.status, body: out };
+      return agents(`${parts.slice(1).join('/')}${url.search}`, req.method, req.headers.authorization, raw.length ? raw.toString() : undefined);
     }
     if (area === 'functions' && parts[0] === 'sf-local') {
       if (!claims(bearer, 'access')) return no('Not signed in', 401);

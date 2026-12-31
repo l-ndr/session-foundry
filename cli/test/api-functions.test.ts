@@ -25,7 +25,7 @@ if (pg) {
 contract('Supabase, in PGlite', async () => {
   const db = await openDb(fileURLToPath(import.meta.url));
   const provider = await functionsProvider({
-    sql: (text) => db.exec(text),
+    sql: async (text) => String(Object.values(((await db.exec(text)) as { rows: object[] }[]).at(-1)?.rows[0] ?? { none: '' })[0]),
     call: (fn, body, claims, headers) =>
       db.transaction(async (tx) => {
         await tx.query(`select set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)`, [JSON.stringify(claims), JSON.stringify(headers)]);

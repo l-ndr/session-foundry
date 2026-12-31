@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { API, MAX_REQUEST, missing, OPEN, OPTIONAL, REQUIRED, refusalOf, STATUS } from '../groups.js';
 import type { ApiError, Discovery, Message, Operation, Operations, SignIn, StoreSession } from '../types.js';
@@ -426,6 +426,146 @@ export function contract(name: string, open: () => Promise<Provider>) {
     }
     const [link] = (await ask('files_get', { session_id, what: 'documents', names: ['d1'] })).links;
     assert.ok((await fetch(link.url.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')))).status >= 400, 'a link is good for what it was made for');
+  });
+
+  /** A code as sf makes one: what is sent of it is the name of its row, and what proves the rest. */
+  const newCode = () => {
+    const proof = randomBytes(32).toString('hex');
+    return { proof, row: { id: randomBytes(16).toString('hex'), auth_hash: createHash('sha256').update(proof).digest('hex') } };
+  };
+  const open_ = async (op: Operation, body: object) => {
+    const res = await raw(op, JSON.stringify(body));
+    return res.status === 200 ? ((await res.json()) as any) : (await refusal(res)).code;
+  };
+
+  it('signs a machine in once with a one-time code, if it has them', async () => {
+    if (!found.operations.includes('pair_create')) return;
+    const { proof, row } = newCode();
+    const { expires } = await ask('pair_create', { ...row, wrapped_key: 'locked', machine: here });
+    assert.ok(Date.parse(expires) > Date.now());
+    assert.equal(await open_('pair_claim', { id: row.id, auth: randomBytes(32).toString('hex') }), 'denied', 'a wrong code uses nothing up');
+    const got = await open_('pair_claim', { id: row.id, auth: proof });
+    assert.deepEqual(misfits(got, shapes('pair_claim').out), []);
+    assert.deepEqual([got.wrapped_key, got.machine_id], ['locked', here]);
+    assert.equal(await open_('pair_claim', { id: row.id, auth: proof }), 'denied', 'it works once');
+    const made: SignIn = await open_('login_finish', { ticket: got.ticket });
+    assert.equal(made.person.id, p.first.person.id);
+    assert.equal((await ask('machines', { ids: [here] }, made)).machines.length, 1);
+    await ask('logout', {}, made);
+    assert.equal(await open_('login_finish', { ticket: got.ticket }), 'denied');
+    assert.equal(await refused('pair_create', { ...newCode().row, wrapped_key: 'x', machine: here }, p.second), 'denied', 'with a machine of one\'s own');
+    const bare = newCode();
+    await ask('pair_create', bare.row);
+    assert.equal((await open_('pair_claim', { id: bare.row.id, auth: bare.proof })).wrapped_key ?? null, null, 'from the web app it brings no key');
+  });
+
+  it('lets browsers and apps in with a machine\'s word, and removes them, if it can', async () => {
+    if (!found.operations.includes('trust')) return;
+    const sig = 'A'.repeat(86) + '==';
+    const letIn = async (op: 'trust_browser' | 'trust_app') => {
+      const [{ proof, row }, browser] = [newCode(), randomUUID()];
+      await ask(op, { ...row, wrapped_key: 'locked', machine: here, browser, browser_sig: sig });
+      assert.equal(await refused('pair_claim', { id: row.id, auth: proof, name: 'Safari on Mac' }, p.second), 'denied', 'for the one whose machine made it');
+      assert.deepEqual(await ask('pair_claim', { id: row.id, auth: proof, name: 'Safari on Mac' }), { browser, wrapped_key: 'locked' });
+      return browser;
+    };
+    const [one, two] = [await letIn('trust_browser'), await letIn('trust_browser')];
+    const { browsers } = await ask('trust', { browser: one });
+    assert.deepEqual(browsers.map((b) => [b.id, b.name, b.machine_id, b.sig]), [[one, 'Safari on Mac', here, sig]]);
+    assert.deepEqual((await ask('trust', {}, p.second)).browsers, []);
+    await ask('trust_rm', { kind: 'browser', id: one }, p.second);
+    assert.equal((await ask('trust', {})).browsers.length, 2, 'nobody removes another\'s');
+    await ask('trust_rm', { kind: 'browser', id: one });
+    await ask('trust_rm', { kind: 'browser', id: one });
+    assert.deepEqual((await ask('trust', {})).browsers.map((b) => b.id), [two]);
+
+    const app = await letIn('trust_app');
+    const made = await ask('trust_token', { name: `app ${run}`, app: { id: app, key: Buffer.alloc(32, 1).toString('base64') } });
+    assert.deepEqual((await ask('trust', {})).tokens.map((t) => [t.id, t.name, t.app]), [[made.id, `app ${run}`, app]]);
+    const token = await ask('trust_token', { name: `reads ${run}`, scope: { projects: ['none'] } });
+    // At the base: a shorter way (routes) is for sign-ins.
+    const withToken = async (op: Operation, body: object) => {
+      const res = await fetch(found.base + op, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token.token}` }, body: JSON.stringify(body) });
+      return res.status === 200 ? 'yes' : (await refusal(res)).code;
+    };
+    assert.equal(await withToken('machines', {}), 'yes');
+    assert.equal(await withToken('trust_token', { name: 'more' }), 'denied', 'a token makes no tokens');
+    assert.equal(await withToken('rm', { ids: [id('one')] }), 'denied');
+    await ask('trust_rm', { kind: 'token', id: token.id });
+    assert.equal(await withToken('machines', {}), 'signed_out');
+    await ask('trust_rm', { kind: 'app', id: app });
+    assert.deepEqual((await ask('trust', {})), { browsers: (await ask('trust', { browser: two })).browsers, tokens: [] }, 'an app\'s token goes with it');
+  });
+
+  it('keeps teams, and says no in words, if it has them', async () => {
+    if (!found.operations.includes('team')) return;
+    const team = `made-up-${run}`;
+    const [a, b] = [{ team, machine: here }, { team, machine: there }];
+    await ask('team_put_team', a);
+    assert.equal(await refused('team', { team }, p.second), 'not_found', 'an outsider isn\'t told that it is there');
+    await ask('team_invite', { ...a, email: p.second.person.email! });
+    await ask('team_join', b, p.second);
+    assert.equal(await refused('team_put_project', { ...b, project: 'pay', repos: ['pay*'], machines: [] }, p.second), 'denied');
+    await ask('team_put_project', { ...a, project: 'pay', repos: ['pay*'], machines: [] });
+    await ask('team_put_role', { ...a, role: { Role: 'reader', Actions: ['sf:ListSessions'] } });
+    await ask('team_put_policy', { ...a, policy: { Policy: 'none', Statement: [{ Effect: 'Deny', Action: 'sf:ReadTranscript' }] } });
+    await ask('team_put_group', { ...a, group: 'devs', add: [p.second.person.email!] });
+    await ask('team_grant', { ...a, who: 'group:devs', role: 'reader', on: 'project:pay' });
+    await ask('team_put_session', { ...a, session: id('one'), share: true });
+    assert.equal((await record('one', p.second))?.id, id('one'));
+    const put = await ask('team_put_machine', { ...a, name: `here-${run}`, join: true, commands: true });
+    assert.equal(put.machine_id, here);
+    assert.equal((await ask('team_check', { action: 'sf:ListSessions', resource: `sfn:${team}:session/${id('one')}` }, p.second)).decision, 'ALLOW');
+    const { entries } = await ask('team_log', { team, limit: 100 });
+    assert.ok(entries.some((e) => e.decision !== 'ALLOW'), 'the refusal is in the log');
+    assert.equal(await refused('team_log', { team }, p.second), 'denied');
+    assert.ok(Array.isArray((await ask('team', { team, unused_days: 1 })).unused));
+    await ask('team_put_session', { ...a, session: id('one'), share: false });
+    await ask('team_put_machine', { ...a, name: `here-${run}`, join: false });
+    await ask('team_grant', { ...a, who: 'group:devs', role: 'reader', on: 'project:pay', undo: true });
+    for (const [op, name] of [['team_rm_group', 'devs'], ['team_rm_role', 'reader'], ['team_rm_policy', 'none'], ['team_rm_project', 'pay'], ['team_rm_member', p.second.person.email!]] as const) await ask(op, { ...a, name });
+    await ask('team_rm_team', a);
+    assert.deepEqual((await ask('team', {})).teams, []);
+  });
+
+  it('keeps skills with the versions before, if it has them', async () => {
+    if (!found.operations.includes('skills')) return;
+    const name = `made-up-${run}`;
+    const save = (body: string, o: Partial<Operations['skills_save'][0]> = {}) => ({ name, description: 'Made up.', body, machine: here, ...o });
+    const one = await ask('skills_save', save('one'));
+    assert.deepEqual(await ask('skills_save', save('one')), one, 'the same again');
+    assert.equal(await refused('skills_save', save('other')), 'conflict');
+    const two = await ask('skills_save', save('two', { revision: one.revision }));
+    assert.equal(await refused('skills_save', save('stale', { revision: one.revision })), 'conflict');
+    await ask('skills_save', save('three', { replace: true }));
+    const now = await ask('skills_show', { name });
+    assert.deepEqual([now.skill.body, now.skill.version, now.versions.map((v) => v.version)], ['three', two.version + 1, [two.version, one.version]]);
+    assert.equal((await ask('skills_show', { name, version: one.version })).skill.body, 'one');
+    assert.equal(await refused('skills_show', { name }, p.second), 'not_found');
+    const names = async (deleted?: boolean) => (await ask('skills', { ...(deleted && { deleted }) })).skills.map((s) => s.name).filter((n) => n === name);
+    await ask('skills_rm', { name, machine: here });
+    await ask('skills_rm', { name, machine: here });
+    assert.deepEqual([await names(), await names(true)], [[], [name]]);
+    assert.equal(await refused('skills_show', { name }), 'not_found');
+    await ask('skills_restore', { name, machine: here });
+    assert.deepEqual([await names(), await names(true)], [[name], []]);
+    assert.equal(await refused('skills_rm', { name: 'no-such-skill' }), 'not_found');
+    await ask('skills_rm', { name, machine: here });
+  });
+
+  it('answers agents by their own protocol, if it does', async () => {
+    if (!found.operations.includes('mcp')) return;
+    const tools = async (more = {}) => {
+      const out: any = await ask('mcp', { jsonrpc: '2.0', id: 7, method: 'tools/list', ...more });
+      assert.equal(out.id, 7);
+      return out.result.tools.map((t: { name: string }) => t.name);
+    };
+    assert.ok((await tools()).includes('ls'));
+    assert.ok((await tools({ manager: true })).length > (await tools()).length);
+    assert.deepEqual(await ask('mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }), {});
+    assert.deepEqual(await ask('telemetry', {}), {});
+    assert.equal(await refused('telemetry', { resourceLogs: 'none' }), 'invalid');
+    assert.equal(await refused('save', { messages: [] }), 'invalid');
   });
 
   // Last: it ends the first person's other sign-ins.

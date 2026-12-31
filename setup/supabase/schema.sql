@@ -3424,9 +3424,9 @@ language sql immutable set search_path = '' as $$
   select case
     when said like 'sf\_invalid:%' then 'invalid'
     when said like 'sf\_not\_found:%' or state in ('P0002', '23503') then 'not_found'
+    when said like 'sf\_skill\_conflict:%' or state = '23505' then 'conflict'
     -- P0001: a trigger said no, such as sf_keep_revoked.
     when state in ('42501', 'P0001') then 'denied'
-    when state = '23505' then 'conflict'
     when state in ('40001', '40P01', '55P03') then 'busy'
     when left(state, 2) in ('21', '22', '23', '54') then 'invalid'
   end
@@ -4191,6 +4191,228 @@ begin
   select * into s from public.sf_sessions x where x.id = $1 ->> 'session_id' and x.owner_id = (select auth.uid());
   if not found then perform public.sf_call_refuse('not_found', 'There is no such session.'); end if;
   return jsonb_build_object('owner', s.owner_id, 'kept', to_jsonb(array(select n from unnest(names) n where n = any (public.sf_call_files(s, $1 ->> 'what')))));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- A one-time code for a new machine: with the key it brings, from a machine that is in, or without one, from the web app.
+create or replace function public.sf_api_pair_create(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return jsonb_build_object('expires', case when $1 ->> 'machine' is null then public.app_pair_create($1 ->> 'id', $1 ->> 'auth_hash')
+    else public.sf_pair_create($1 ->> 'id', $1 ->> 'auth_hash', $1 ->> 'wrapped_key', ($1 ->> 'machine')::uuid) end);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- A browser's or an app's code, spent by whoever is signed in there. A new machine isn't signed in: sf-api spends its code.
+create or replace function public.sf_api_pair_claim(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare r record;
+begin
+  perform public.sf_call_start($1);
+  select * into r from public.app_browser_claim($1 ->> 'id', $1 ->> 'auth', $1 ->> 'name');
+  if r.id is null then perform public.sf_call_refuse('denied', 'That code is wrong, used or more than 10 minutes old.'); end if;
+  return jsonb_build_object('browser', r.id, 'wrapped_key', r.wrapped_key);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- The policies show a person their own alone, and no browser that was removed.
+create or replace function public.sf_api_trust(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare one uuid := ($1 ->> 'browser')::uuid;
+begin
+  perform public.sf_call_start($1);
+  return jsonb_build_object(
+    'browsers', (select coalesce(jsonb_agg(to_jsonb(b) order by b.created_at desc, b.id), '[]') from (
+      select id, name, machine_id, sig, created_at from public.sf_browsers
+      where owner_id = (select auth.uid()) and removed_at is null and (one is null or id = one)
+      order by created_at desc, id limit 1000) b),
+    'tokens', (select coalesce(jsonb_agg(to_jsonb(t) order by t.created_at desc, t.id), '[]') from (
+      select id, name, created_at, last_used_at, scope, app from public.sf_tokens where one is null
+      order by created_at desc, id limit 1000) t));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_trust_browser(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  if $1 ->> 'browser' is null then perform public.sf_call_refuse('invalid', 'The request names no browser.'); end if;
+  return jsonb_build_object('expires', public.sf_pair_create($1 ->> 'id', $1 ->> 'auth_hash', $1 ->> 'wrapped_key', ($1 ->> 'machine')::uuid,
+    ($1 ->> 'browser')::uuid, $1 ->> 'browser_sig'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- An app is let in as a browser is: what tells them apart is what the machine signed, which only machines can check.
+create or replace function public.sf_api_trust_app(jsonb) returns jsonb
+language sql security invoker set search_path = '' as $$ select public.sf_api_trust_browser($1) $$;
+
+create or replace function public.sf_api_trust_rm(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare one uuid := ($1 ->> 'id')::uuid; kind text := $1 ->> 'kind';
+begin
+  perform public.sf_call_start($1);
+  if one is null or kind is null or kind not in ('browser', 'app', 'token') then
+    perform public.sf_call_refuse('invalid', 'Say which browser, app or token to remove.');
+  end if;
+  -- An app's token goes with it: without it, the app can't even read.
+  delete from public.sf_tokens where case kind when 'token' then id = one when 'app' then app = one end;
+  if kind <> 'token' then perform public.app_browser_remove(one); end if;
+  return '{}';
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Teams: each operation is one of the sf_permission_ functions, which decide it and log it. A refusal they give as
+-- their answer, so that the audit log keeps it, stays one here (sf_call_denied).
+create or replace function public.sf_call_names_of(list jsonb) returns text[]
+language sql immutable set search_path = '' as $$ select coalesce(public.sf_call_list(list), '{}') $$;
+do $do$
+declare op record;
+begin
+  for op in select * from (values
+    ('team', $$case when q ->> 'unused_days' is null then public.sf_permission_ls(t) else jsonb_build_object('unused', public.sf_permission_unused(t, (q ->> 'unused_days')::integer)) end$$),
+    ('team_invite', $$public.sf_permission_member(t, q ->> 'email', m)$$),
+    ('team_join', $$public.sf_permission_member(t, 'me', m)$$),
+    ('team_put_team', $$public.sf_permission_team(t, m, q ->> 'base', null, q ->> 'domain')$$),
+    ('team_put_project', $$public.sf_permission_project(t, q ->> 'project', m, public.sf_call_names_of(q -> 'repos'), public.sf_call_names_of(q -> 'machines'))$$),
+    ('team_put_session', $$public.sf_permission_session(t, q ->> 'session', m, (q ->> 'share')::boolean)$$),
+    ('team_put_group', $$public.sf_permission_group(t, q ->> 'group', m, q ->> 'parent', public.sf_call_names_of(q -> 'add'), public.sf_call_names_of(q -> 'remove'))$$),
+    ('team_put_role', $$public.sf_permission_role(t, q -> 'role', m)$$),
+    ('team_put_policy', $$public.sf_permission_policy(t, q -> 'policy', m)$$),
+    ('team_put_machine', $$public.sf_permission_machine(t, q ->> 'name', m, (q ->> 'join')::boolean, coalesce((q ->> 'commands')::boolean, false), coalesce((q ->> 'start')::boolean, false))$$),
+    ('team_grant', $$public.sf_permission_grant(t, q ->> 'who', q ->> 'role', q ->> 'on', m, coalesce((q ->> 'undo')::boolean, false), (q ->> 'until')::timestamptz)$$),
+    ('team_rm_team', $$public.sf_permission_team_rm(t, m)$$),
+    ('team_rm_member', $$public.sf_permission_member_rm(t, q ->> 'name', m)$$),
+    ('team_rm_group', $$public.sf_permission_group_rm(t, q ->> 'name', m)$$),
+    ('team_rm_role', $$public.sf_permission_role_rm(t, q ->> 'name', m)$$),
+    ('team_rm_project', $$public.sf_permission_project_rm(t, q ->> 'name', m)$$),
+    ('team_rm_policy', $$public.sf_permission_policy_rm(t, q ->> 'name', m)$$),
+    ('team_check', $$public.sf_permission_check(q ->> 'action', q ->> 'resource', q ->> 'as')$$),
+    ('team_log', $$jsonb_build_object('entries', (select coalesce(jsonb_agg(to_jsonb(l)), '[]') from public.sf_permission_log(t, least(coalesce((q ->> 'limit')::integer, 50), 1000)) l))$$)
+  ) x(name, answer) loop
+    execute format($f$
+      create or replace function public.sf_api_%s(jsonb) returns jsonb
+      language plpgsql security invoker set search_path = '' set timezone = 'UTC' as $$
+      declare q jsonb := $1; t text := $1 ->> 'team'; m uuid; said jsonb;
+      begin
+        perform public.sf_call_start($1);
+        m := ($1 ->> 'machine')::uuid;
+        said := %s;
+        if said ->> 'error' is not null then return public.sf_call_denied(said ->> 'error'); end if;
+        return said;
+      exception when others then
+        perform public.sf_call_failed(sqlstate, sqlerrm);
+        raise;
+      end $$ $f$, op.name, op.answer);
+  end loop;
+end $do$;
+
+create or replace function public.sf_api_skills(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare at jsonb; docs jsonb[]; keys jsonb[];
+begin
+  perform public.sf_call_start($1);
+  at := ($1 ->> 'next')::jsonb;
+  select array_agg(x.doc order by x.name), array_agg(to_jsonb(x.name) order by x.name) into docs, keys from (
+    select k.name, jsonb_build_object('name', k.name, 'description', k.description, 'version', k.version, 'updated_at', k.updated_at,
+      'deleted_at', k.deleted_at, 'machine_id', k.machine_id) as doc
+    from public.sf_skills k
+    where k.owner_id = (select auth.uid()) and (k.deleted_at is not null) = coalesce(($1 ->> 'deleted')::boolean, false) and (at is null or k.name > at ->> 1)
+    order by k.name limit 1001) x;
+  return public.sf_call_page('skills', coalesce(docs, '{}'), keys, coalesce((at ->> 0)::integer, 0), public.sf_call_wanted('{}'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+create or replace function public.sf_api_skills_show(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare me uuid := (select auth.uid()); cur public.sf_skills; old public.sf_skill_versions; n integer; skill jsonb;
+begin
+  perform public.sf_call_start($1);
+  n := ($1 ->> 'version')::integer;
+  select * into cur from public.sf_skills k where k.owner_id = me and k.name = $1 ->> 'name';
+  -- A removed one is read only by the number of a version.
+  if not found or (cur.deleted_at is not null and n is null) then
+    perform public.sf_call_refuse('not_found', format('No skill "%s". sf skills lists them.', $1 ->> 'name'));
+  end if;
+  if n is null or n = cur.version then
+    skill := to_jsonb(cur) - 'owner_id' - 'session_id' - 'created_at';
+  else
+    select * into old from public.sf_skill_versions v where v.owner_id = me and v.name = cur.name and v.version = n;
+    if not found then
+      perform public.sf_call_refuse('not_found', format('%s has no version %s (it is at %s; the last 20 are kept).', cur.name, n, cur.version));
+    end if;
+    skill := to_jsonb(old) - 'owner_id' - 'session_id' || jsonb_build_object('deleted_at', cur.deleted_at);
+  end if;
+  return jsonb_build_object('skill', skill || jsonb_build_object('revision', cur.version::text), 'versions', (
+    select coalesce(jsonb_agg(jsonb_build_object('version', v.version, 'updated_at', v.updated_at) order by v.version desc), '[]')
+    from public.sf_skill_versions v where v.owner_id = me and v.name = cur.name));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- What it is given is redacted already: by the machine, or by sf-api for the web app.
+create or replace function public.sf_api_skills_save(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare cur public.sf_skills; v integer; base integer;
+begin
+  perform public.sf_call_start($1);
+  if not coalesce(($1 ->> 'replace')::boolean, false) then
+    base := coalesce($1 ->> 'revision', '0')::integer;
+  end if;
+  select * into cur from public.sf_skills k where k.owner_id = (select auth.uid()) and k.name = $1 ->> 'name' for update;
+  -- The same again, after an answer that was lost, is no conflict.
+  if found and cur.deleted_at is null and cur.body = $1 ->> 'body' and cur.description = $1 ->> 'description' then v := cur.version;
+  else v := public.sf_skill_save($1 ->> 'name', $1 ->> 'description', $1 ->> 'body', ($1 ->> 'machine')::uuid, null, base);
+  end if;
+  return jsonb_build_object('version', v, 'revision', v::text);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Removes one, or brings it back.
+create or replace function public.sf_call_skill(q jsonb, gone boolean) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+declare cur public.sf_skills;
+begin
+  select * into cur from public.sf_skills k where k.owner_id = (select auth.uid()) and k.name = q ->> 'name' for update;
+  if not found then
+    perform public.sf_call_refuse('not_found', format(case when gone then 'No skill "%s". sf skills lists them.' else 'No removed skill "%s".' end, q ->> 'name'));
+  end if;
+  if (cur.deleted_at is not null) <> gone then
+    update public.sf_skills set deleted_at = case when gone then now() end, machine_id = (q ->> 'machine')::uuid where owner_id = cur.owner_id and name = cur.name;
+  end if;
+  return jsonb_build_object('revision', cur.version::text);
+end $$;
+create or replace function public.sf_api_skills_rm(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_skill($1, true);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+create or replace function public.sf_api_skills_restore(jsonb) returns jsonb
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_call_skill($1, false);
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;

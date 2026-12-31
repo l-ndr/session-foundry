@@ -10,6 +10,8 @@ interface Env {
   anonKey: string;
   serviceKey?: string;
   embed?: (text: string) => Promise<number[]>;
+  /** sf's redactor, over every string in a JSON value. */
+  redact?: (value: unknown) => Promise<any>;
 }
 
 export const DISCOVERY = '.well-known/session-foundry.json';
@@ -20,11 +22,19 @@ const VERSION = '{{version}}';
 const DIRECT = [
   'keyring_show', 'keyring_save', 'machines', 'machines_save', 'beat', 'ls', 'sessions_save', 'rm', 'restore', 'sync_prune', 'access',
   'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies', 'files', 'doctor',
+  'pair_create', 'trust', 'trust_browser', 'trust_app', 'trust_rm',
+  'team', 'team_invite', 'team_join', 'team_put_team', 'team_put_project', 'team_put_session', 'team_put_group', 'team_put_role',
+  'team_put_policy', 'team_put_machine', 'team_grant', 'team_rm_team', 'team_rm_member', 'team_rm_group', 'team_rm_role',
+  'team_rm_project', 'team_rm_policy', 'team_check', 'team_log',
+  'skills', 'skills_show', 'skills_rm', 'skills_restore',
 ];
-const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live'];
+const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save'];
+/** The agents' door, which index.ts answers. An agent's program may send more at once than sf does. */
+const DOOR = ['mcp', 'save', 'telemetry'];
+const MAX_DOOR = 5_000_000;
 /**
  * What a long-lived token may ask: exactly what the operations in index.ts give it. It may be where others can read
- * it, so it changes nothing here, and doesn't see keys, the trash, the steps between messages or who is in a team.
+ * it, so all it changes here is what it saves, and doesn't see keys, the trash, the steps between messages or who is in a team.
  */
 const FOR_TOKENS: Record<string, (given: Json) => Json> = {
   machines: (given) => ({ ...given, whose: 'mine', fields: only(given.fields, ['name', 'platform', 'last_seen', 'cpus', 'load1', 'mem_free_pct']) }),
@@ -41,6 +51,14 @@ const FOR_TOKENS: Record<string, (given: Json) => Json> = {
   store_search: (given) => given,
   files: (given) => given,
   files_get: (given) => given,
+  skills: (given) => {
+    if (given.deleted) throw new No('denied', 'A token does not see removed skills.');
+    return given;
+  },
+  skills_show: (given) => given,
+  mcp: (given) => given,
+  save: (given) => given,
+  telemetry: (given) => given,
 };
 const TOKEN_SESSION = [
   'owner_id', 'team_id', 'project', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'state', 'state_at',
@@ -51,7 +69,7 @@ const MAX_REQUEST = 2_000_000;
 
 const STATUS = { invalid: 400, signed_out: 401, denied: 403, not_found: 404, too_large: 413, busy: 429, unsupported: 501 };
 /** An answer that is no success, thrown from wherever it is found. */
-class No extends Error {
+export class No extends Error {
   constructor(readonly code: keyof typeof STATUS, message: string, readonly after?: string | null) {
     super(message);
   }
@@ -60,7 +78,7 @@ class No extends Error {
 function discovery(env: Env) {
   return {
     api: 1, provider: 'supabase', package: 'session-foundry-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
-    base: `${env.url}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DIRECT],
+    base: `${env.url}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DOOR, ...DIRECT],
     routes: [{ base: `${env.url}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
   };
 }
@@ -136,6 +154,36 @@ async function unsaid(env: Env, listed: Json, authz: string): Promise<Json> {
   return listed;
 }
 
+/**
+ * A new machine's code, spent: it isn't signed in yet, so this asks as the service role. What signs it in is a magic-link
+ * token for the code's owner, made with Auth's admin API, which sends no email; so the sign-in is the machine's own. A code
+ * from sf setup names an email in place of an owner, and this makes the account, if the project lets that email have one.
+ */
+async function claim(env: Env, given: Json): Promise<Json> {
+  const [id, proof] = [words(given.id), words(given.auth)];
+  if (!/^[0-9a-f]{32}$/.test(id) || !/^[0-9a-f]{64}$/.test(proof)) throw new No('invalid', 'That is not a one-time code (another version of sf made it; run sf upgrade).');
+  const key = env.serviceKey;
+  if (!key) throw new Error('pair_claim: no service role key');
+  const call = async (path: string, body?: Json) => {
+    const res = await fetch(env.url + path, {
+      method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+      headers: { apikey: key, 'content-type': 'application/json', ...(key.startsWith('eyJ') && { authorization: `Bearer ${key}` }) },
+    });
+    if (!res.ok) throw new Error(`${path.split('?')[0]}: ${res.status}`);
+    return res.json();
+  };
+  const [row] = await call('/rest/v1/rpc/sf_pair_claim', { p_id: id, p_auth: proof });
+  // One answer for wrong, used and old codes, so a guess learns nothing.
+  if (!row?.owner_id && !row?.email) throw new No('denied', 'That code is wrong, used or more than 10 minutes old.');
+  const email = row.owner_id ? (await call(`/auth/v1/admin/users/${row.owner_id}`)).email : row.email;
+  if (!email) throw new Error('pair_claim: the owner has no email');
+  const link = await call('/auth/v1/admin/generate_link', { type: 'magiclink', email });
+  // Auth answers with the token at the top level; supabase-js wraps it in properties.
+  const p = link?.properties ?? link;
+  if (!p?.hashed_token) throw new Error('pair_claim: no sign-in token');
+  return { ticket: `${p.verification_type ?? 'magiclink'}.${p.hashed_token}`, email, wrapped_key: row.wrapped_key, machine_id: row.machine_id };
+}
+
 /** The database function of that name, as the caller. Its answer goes back as it is, with the status it gave. */
 function database(env: Env, op: string, body: string, authz: string, trace: string | null): Promise<Response> {
   return fetch(`${env.url}/rest/v1/rpc/sf_api_${op}`, {
@@ -208,9 +256,10 @@ function live(env: Env, given: Json, authz: string): Json {
 }
 
 async function run(req: Request, env: Env, op: string, o: Way): Promise<Response> {
-  if (req.method !== 'POST' || !(HERE.includes(op) || DIRECT.includes(op))) throw new No('unsupported', `This provider has no ${op}.`);
+  if (req.method !== 'POST' || ![HERE, DOOR, DIRECT].some((ops) => ops.includes(op))) throw new No('unsupported', `This provider has no ${op}.`);
   const raw = new Uint8Array(await req.arrayBuffer());
-  if (raw.length > MAX_REQUEST) throw new No('too_large', 'The request is over 2 MB. Send it in parts.');
+  const most = DOOR.includes(op) ? MAX_DOOR : MAX_REQUEST;
+  if (raw.length > most) throw new No('too_large', `The request is over ${most / 1e6} MB. Send it in parts.`);
   const text = new TextDecoder().decode(raw);
   let given: Json;
   try {
@@ -236,8 +285,9 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   }
 
   const token = /^Bearer (.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1];
+  if (op === 'pair_claim' && !token) return Response.json(await claim(env, given));
   const lasting = token && (await o.lasting(token));
-  if (lasting && !Object.hasOwn(FOR_TOKENS, op)) throw new No('denied', 'A token only reads sessions. Do this on a machine signed in to sf.');
+  if (lasting && !Object.hasOwn(FOR_TOKENS, op)) throw new No('denied', 'A token only reads and saves sessions. Do this on a machine signed in to sf.');
   const authz = lasting ? lasting.auth : token && lasting === undefined ? `Bearer ${token}` : undefined;
   if (!authz) throw new No('signed_out', 'Not signed in. Run sf login.');
   await o.count(authz);
@@ -250,6 +300,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     const known = await database(env, 'ls', '{"ids":[]}', authz, null);
     return known.ok ? Response.json(live(env, given, authz)) : new Response(await known.text(), { status: known.status, headers: { 'content-type': 'application/json' } });
   }
+  if (DOOR.includes(op) || op === 'trust_token') return Response.json(await o.door(op, given, lasting || authz));
   if (lasting) given = FOR_TOKENS[op](given);
   let body = lasting ? JSON.stringify(given) : text;
   let note: string | undefined;
@@ -259,10 +310,24 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     const vector = meant ? await env.embed!(given.text).catch((err) => void (note = `not searched by meaning (${(err as Error).message})`)) : undefined;
     body = JSON.stringify({ ...given, vector: vector && `[${vector.join(',')}]` });
   }
+  // A machine did this before it sent the text; a page can't.
+  let redacted: boolean | undefined;
+  if (op === 'skills_save' && !given.machine) {
+    if (!env.redact) throw new Error('skills_save: no redactor');
+    const clean = await env.redact({ description: given.description, body: given.body });
+    redacted = clean.body !== given.body;
+    body = JSON.stringify({ ...given, ...clean });
+  }
   const said = await database(env, op, body, authz, req.headers.get('traceparent'));
   // Marked first, then signed out: if ending the others fails, the same call again does both.
   if (op === 'machines_rm' && said.ok) await end(true);
+  if (redacted !== undefined && said.ok) return Response.json({ ...(await said.json()), redacted });
   if (note && said.ok) return Response.json({ ...(await said.json()), note });
+  if (lasting && op === 'skills_show' && said.ok) {
+    const shown = await said.json();
+    if (shown.skill.deleted_at) throw new No('not_found', `No skill "${given.name}".`);
+    return Response.json(shown);
+  }
   if (lasting && op === 'ls' && said.ok) return Response.json(await unsaid(env, await said.json(), authz));
   if (op.startsWith('files_') && said.ok) return Response.json(await files(env, op, given, await said.json(), authz));
   const headers = new Headers({ 'content-type': 'application/json' });
@@ -271,9 +336,13 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   return new Response(await said.text(), { status: said.status, headers });
 }
 
+/** Who a long-lived token is for. */
+export interface Lasting { id: string; auth: string }
 export interface Way {
   /** The sign-in behind a long-lived token: undefined for what is no such token, null for one that doesn't work. */
-  lasting(token: string): Promise<{ auth: string } | null | undefined>;
+  lasting(token: string): Promise<Lasting | null | undefined>;
+  /** The agents' door, and the making of tokens, for a long-lived token or the Authorization header of a sign-in. */
+  door(op: string, given: Json, who: Lasting | string): Promise<Json>;
   /** Counts this call, and throws tooMany where that is over the project's limit. */
   count(authz: string): Promise<void>;
 }

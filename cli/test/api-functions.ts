@@ -12,8 +12,8 @@ import { handle } from '../../setup/supabase/functions/sf-api/index.js';
  * stand-in says to a bad token is what PostgREST says. A database is given as two ways to run SQL.
  */
 export interface Database {
-  /** As its owner. */
-  sql(text: string): Promise<unknown>;
+  /** As its owner; what the last statement gives first, as text. */
+  sql(text: string): Promise<string>;
   /** One function as a signed-in person: its answer with the status it set, or the error's message and detail. */
   call(fn: string, body: string, claims: Record<string, unknown>, headers: object): Promise<{ out?: string; status?: string; message?: string; detail?: string }>;
 }
@@ -28,18 +28,48 @@ export async function functionsProvider(db: Database): Promise<Provider> {
   const access = new Map<string, Known>();
   const renew = new Map<string, Known>();
   const issue = (person: (typeof people)[number], session: string, seconds = 3600) => {
-    const [access_token, refresh_token] = [randomUUID(), randomUUID()];
+    // A JWT as far as anyone reads it: whose sign-in it is.
+    const access_token = `e30.${Buffer.from(JSON.stringify({ sub: person.id, session_id: session })).toString('base64url')}.${randomUUID()}`;
+    const refresh_token = randomUUID();
     const known = { person, session, until: Date.now() + seconds * 1000 };
     access.set(access_token, known);
     renew.set(refresh_token, known);
     return { access_token, refresh_token, expires_at: Math.floor(known.until / 1000), user: person };
   };
+  const session = async (person: (typeof people)[number], seconds?: number) => {
+    const id = randomUUID();
+    await db.sql(`insert into auth.sessions (id, user_id) values ('${id}', '${person.id}')`);
+    return issue(person, id, seconds);
+  };
   const signIn = async (person: (typeof people)[number], seconds?: number): Promise<SignIn> => {
-    const session = randomUUID();
-    await db.sql(`insert into auth.sessions (id, user_id) values ('${session}', '${person.id}')`);
-    const s = issue(person, session, seconds);
+    const s = await session(person, seconds);
     return { access_token: s.access_token, renew_token: s.refresh_token, expires: new Date(s.expires_at * 1000).toISOString(), person };
   };
+
+  const magic = new Map<string, (typeof people)[number]>();
+  const lit = (v: unknown) => (v == null ? 'null' : `'${(typeof v === 'object' ? JSON.stringify(v) : String(v)).replaceAll("'", "''")}'`);
+  const rows = async (query: string) => JSON.parse(await db.sql(`select coalesce(json_agg(x), '[]')::text from (${query}) x`));
+  /** column=eq.value of a request, as SQL. */
+  const where = (url: URL) => [...url.searchParams].filter(([, v]) => v.startsWith('eq.')).map(([k, v]) => `${k} = ${lit(v.slice(3))}`).join(' and ') || 'true';
+  type Say = (status: number, body: unknown) => void;
+  /** What sf-api asks as the service role: Auth's admin API, codes and tokens. */
+  async function service(url: URL, method: string, body: any, say: Say) {
+    const at = url.pathname;
+    if (at.startsWith('/auth/v1/admin/users/')) return say(200, people.find((p) => at.endsWith(p.id)));
+    if (at === '/auth/v1/admin/generate_link') {
+      const hashed_token = randomUUID();
+      magic.set(hashed_token, people.find((p) => p.email === body.email)!);
+      return say(200, { hashed_token, verification_type: 'magiclink' });
+    }
+    if (at === '/rest/v1/rpc/sf_pair_claim') return say(200, await rows(`select * from public.sf_pair_claim(${lit(body.p_id)}, ${lit(body.p_auth)})`));
+    if (at !== '/rest/v1/sf_tokens') return say(404, { message: 'no such path' });
+    if (method === 'GET') return say(200, await rows(`select * from public.sf_tokens where ${where(url)}`));
+    const given = Object.entries(body ?? {}).filter(([, v]) => v !== undefined);
+    if (method === 'POST') await db.sql(`insert into public.sf_tokens (${given.map(([k]) => k).join(', ')}) values (${given.map(([, v]) => lit(v)).join(', ')})`);
+    if (method === 'PATCH') await db.sql(`update public.sf_tokens set ${given.map(([k, v]) => `${k} = ${lit(v)}`).join(', ')} where ${where(url)}`);
+    if (method === 'DELETE') await db.sql(`delete from public.sf_tokens where ${where(url)}`);
+    say(200, []);
+  }
 
   const stored = new Map<string, string>();
   const links = new Map<string, string>();
@@ -54,7 +84,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
     const url = new URL(req.url!, address);
     if (url.pathname.startsWith('/functions/v1/')) {
       const asked = new Request(address + req.url!.slice('/functions/v1'.length), { method: req.method, headers: req.headers as Record<string, string>, body: req.method === 'GET' ? undefined : raw });
-      const got = await handle(asked, { url: address, anonKey: 'public' });
+      const got = await handle(asked, { url: address, anonKey: 'public', serviceKey: 'secret', redact: async (v) => v });
       return say(got.status, await got.text(), Object.fromEntries(got.headers));
     }
     // Storage: a link signs a path for one use, and the rest is left to its policies, which are not tested here.
@@ -71,6 +101,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       if (req.method === 'DELETE') return body.prefixes.forEach((n: string) => stored.delete(n)), say(200, []);
       return say(200, body.paths.map((n: string) => (stored.has(n) ? { signedURL: link('sign', n) } : { signedURL: null, error: 'Either the object does not exist' })));
     }
+    if (req.headers.apikey === 'secret') return service(url, req.method!, raw.length ? JSON.parse(raw.toString()) : undefined, say);
     if (req.headers.apikey !== 'public') return say(401, { message: 'No API key found in request' });
     const token = req.headers.authorization?.slice('Bearer '.length);
     const who = access.get(token ?? '');
@@ -78,6 +109,13 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       const s = renew.get(JSON.parse(raw.toString()).refresh_token);
       return s ? say(200, issue(s.person, s.session)) : say(400, { msg: 'Invalid Refresh Token' });
     }
+    if (url.pathname === '/auth/v1/verify') {
+      const { token_hash } = JSON.parse(raw.toString());
+      const person = magic.get(token_hash);
+      magic.delete(token_hash);
+      return person ? say(200, await session(person)) : say(403, { msg: 'Token has expired or is invalid' });
+    }
+    if (url.pathname === '/auth/v1/user') return who && who.until > Date.now() ? say(200, who.person) : say(403, { msg: 'invalid JWT' });
     if (url.pathname === '/auth/v1/logout') {
       if (!who || who.until < Date.now()) return say(403, { msg: 'invalid JWT' });
       const others = url.searchParams.get('scope') === 'others';
@@ -85,6 +123,8 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       for (const [t, s] of renew) if (s.person.id === who.person.id && (s.session === who.session) !== others) renew.delete(t);
       return say(204, '');
     }
+    const own = /^\/rest\/v1\/(sf_tokens|sf_browsers)$/.exec(url.pathname)?.[1];
+    if (own && who) return say(200, await rows(`select id from public.${own} where owner_id = '${who.person.id}' and ${where(url)}`));
     const fn = /^\/rest\/v1\/rpc\/(\w+)$/.exec(url.pathname)?.[1];
     if (!fn) return say(404, { message: 'no such path' });
     if (!token) return say(401, { code: '42501', message: 'permission denied for function sf_session_live' });

@@ -37,7 +37,7 @@ export interface Discovery {
    */
   base: string;
   operations: string[];
-  /** Shorter ways to some of the operations. */
+  /** Shorter ways to some of the operations, for someone who is signed in. A long-lived token (trust_token) is taken at `base` alone. */
   routes?: Route[];
 }
 export interface Route {
@@ -432,13 +432,16 @@ export interface DoctorOut { warnings: string[] }
 
 // ---- Who else has access ----
 
-export interface TrustIn {}
+/** `browser`: only that one, or none if it was removed, and no tokens. */
+export interface TrustIn { browser?: Id }
 export interface TrustOut { browsers: Browser[]; tokens: Token[] }
 export interface Browser { id: Id; name: string; machine_id: Id; sig: string; created_at: Time }
 export interface Token { id: Id; name: string; created_at: Time; last_used_at?: Time | null; scope?: Doc | null; app?: Id | null }
-export interface TrustTokenIn { name: string; scope?: Doc }
+/** `app`: for an app that a machine let in, its id and its key, so that the token can act for it. */
+export interface TrustTokenIn { name: string; scope?: Doc; app?: AppKey }
+export interface AppKey { id: Id; key: string }
 /** The token is given once and kept nowhere. */
-export interface TrustTokenOut { id: Id; name: string; token: string }
+export interface TrustTokenOut { id: Id; name: string; token: string; scope?: Doc }
 /** A pairing code for a browser or an app, with the machine's word for its new id. */
 export interface TrustCodeIn { id: Id; auth_hash: string; wrapped_key: string; machine: Id; browser: Id; browser_sig: string }
 export interface TrustRmIn { kind: 'browser' | 'app' | 'token'; id: Id }
@@ -446,6 +449,7 @@ export interface TrustRmOut {}
 
 // ---- Teams: the provider decides who may do what, and says why not ----
 
+/** `unused_days` answers { unused } instead: who has a role and used nothing for so long. */
 export interface TeamIn { team?: string; unused_days?: number }
 export interface TeamInviteIn { team: string; email: string; machine: Id }
 export interface TeamJoinIn { team: string; machine: Id }
@@ -473,9 +477,12 @@ export interface SkillsOut { skills: Skill[]; next?: Next }
 export interface SkillsShowIn { name: string; version?: number }
 export interface SkillsShowOut { skill: Skill; versions: SkillVersion[] }
 export interface SkillVersion { version: number; updated_at: Time }
-/** Without `revision` it is a new one: conflict if the name is taken. */
-export interface SkillsSaveIn { name: string; description: string; body: string; machine?: Id; revision?: Revision }
-export interface SkillsSaveOut { version: number; revision: Revision }
+/**
+ * Without `revision` it is a new one: conflict if the name is taken, by a removed one too. `replace` takes the place of
+ * whatever is there. A machine has taken secrets out of the text; without `machine` the provider does, and says so (`redacted`).
+ */
+export interface SkillsSaveIn { name: string; description: string; body: string; machine?: Id; revision?: Revision; replace?: boolean }
+export interface SkillsSaveOut { version: number; revision: Revision; redacted?: boolean }
 export interface SkillsRmIn { name: string; machine?: Id }
 export interface SkillsRmOut { revision: Revision }
 
@@ -488,6 +495,10 @@ export interface AppActivityIn {}
 
 // ---- The agents' door ----
 
+/**
+ * mcp takes one MCP message (JSON-RPC) and answers with one, `manager` beside it for the tools of the manager session.
+ * save takes what the save tool there does, telemetry an OpenTelemetry batch of logs.
+ */
 export interface AgentIn { [field: string]: unknown }
 
 /** Every operation, with what it takes and gives. */
