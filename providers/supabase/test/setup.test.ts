@@ -271,6 +271,11 @@ test('without a terminal nothing is asked: it says which project, email or token
   await withToken(() => assert.rejects(setUp({ project: 'abcref' }, impl), /Your email/));
 });
 
+test('signed in at the project\'s own domain, which does not say which project it is, the person says so', async () => {
+  saveProvider({ address: 'https://api.example.test/functions/v1/sf-api' });
+  await withToken(() => assert.rejects(setUp({}, management().impl), /--project <ref>: abcref \(one\)/));
+});
+
 test("the access token comes from the environment, sf's credential store, or the Supabase CLI login", async () => {
   const fromEnv = ['sbp', 'env'].join('_');
   process.env.SUPABASE_ACCESS_TOKEN = fromEnv;

@@ -22,15 +22,18 @@ export interface Options {
 }
 
 export function projectRef(url: string): string {
-  const m = /^https:\/\/([a-z0-9]+)\.supabase\.(?:co|in)\/*$/.exec(url);
+  const m = HOSTED.exec(url);
   if (!m) throw new Error(`Use a hosted Supabase URL like https://<project-ref>.supabase.co without a path or query.`);
   return m[1];
 }
 
-/** The project this machine is signed in to, where its provider is one. */
+const HOSTED = /^https:\/\/([a-z0-9]+)\.supabase\.(?:co|in)\/*$/;
+
+/** The project this machine is signed in to, where its provider is one. A project's own domain doesn't say which it is, so then the person does. */
 function ownProject(): string | undefined {
   const { address } = loadProvider() ?? {};
-  return address?.endsWith(API_PATH) ? address.slice(0, -API_PATH.length) : undefined;
+  const url = address?.endsWith(API_PATH) ? address.slice(0, -API_PATH.length) : '';
+  return HOSTED.test(url) ? url : undefined;
 }
 
 /** The project's address, from its ref or its URL. */

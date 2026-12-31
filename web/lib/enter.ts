@@ -16,13 +16,12 @@ export async function origin() {
 }
 const https = async () => (await headers()).get('x-forwarded-proto') !== 'http';
 
-/** Whether it worked. */
-export async function signIn(given: { email: string; code: string } | { code: string; verifier: string } | { ticket: string }): Promise<boolean> {
+/** Undefined once it worked. `refused`: what was given is no good; `down`: nobody said so, and it may still work. */
+export async function signIn(given: { email: string; code: string } | { code: string; verifier: string } | { ticket: string }): Promise<'refused' | 'down' | undefined> {
   try {
     keep(await cookies(), await call<SignIn>('login_finish', given), await https());
-    return true;
   } catch (err) {
-    if (err instanceof SfError) return false;
+    if (err instanceof SfError) return err.status >= 500 || err.code === 'busy' ? 'down' : 'refused';
     throw err;
   }
 }

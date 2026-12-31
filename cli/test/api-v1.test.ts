@@ -36,6 +36,8 @@ test('discovery lists every required operation, and never a direct way to one th
   assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...Object.entries(OPTIONAL).flatMap(([, ops]) => ops)].sort());
   const [way] = found.routes;
   for (const op of ['machines_rm', 'store_search', 'logout', 'login_start', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save', 'mcp']) assert.ok(!way.operations.includes(op), op);
+  const hosted: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), { ...env, hosted: true })).json();
+  assert.deepEqual([found.package, 'package' in hosted], ['session-foundry-provider-supabase', false], 'one that its people do not set up tells none of them to');
   assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
 });
 

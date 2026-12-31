@@ -46,7 +46,8 @@ export async function verifyCode(form: FormData) {
   if (!email) redirect(back(next, 'error=expired'));
   if (!/^\d{6,10}$/.test(token)) redirect(back(next, 'step=code&error=code'));
   if (!DEMO) {
-    if (!await signIn({ email, code: token })) redirect(back(next, 'step=code&error=code'));
+    const failed = await signIn({ email, code: token });
+    if (failed) redirect(back(next, `step=code&error=${failed === 'down' ? 'down' : 'code'}`));
   }
   jar.delete({ name: EMAIL_COOKIE, path: '/login' });
   redirect(next);

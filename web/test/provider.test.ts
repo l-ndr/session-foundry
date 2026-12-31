@@ -107,6 +107,23 @@ test('a sign-in is renewed once for all that ask, kept when nobody answers, and 
   assert.deepEqual(await renewed(j), { in: false, forget: true }, 'asked again, since the last time gave nothing');
 });
 
+test('a renewed sign-in is shared for a minute and then gone, though no timer ever fires', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const [first, other] = [jar(), jar()];
+  keep(first, signIn(5, -60), true);
+  keep(other, signIn(6, -60), true);
+  says = () => Response.json(signIn(7));
+  await renewed(first);
+  t.mock.timers.tick(59_000);
+  assert.equal((await renewed(first)).keep?.access_token, 'a7', 'a request that was on its way with the old cookie');
+  assert.equal(asked.length, 1);
+  t.mock.timers.tick(2_000);
+  await renewed(other);
+  assert.deepEqual([...(globalThis as any).sfRenewing.keys()], ['r.6'], 'nobody else\'s is still here');
+  says = () => Response.json({ code: 'signed_out', message: 'Used.' }, { status: 401 });
+  assert.deepEqual(await renewed(first), { in: false, forget: true }, 'a cookie that was used up opens nothing');
+});
+
 test('what is sent of a secret for coming back does not give it away', () => {
   const [a, b] = [newChallenge(), newChallenge()];
   assert.notEqual(a.verifier, b.verifier);

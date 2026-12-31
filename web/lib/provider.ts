@@ -68,7 +68,7 @@ function discovery(): Promise<Found> {
 const setupName = (pkg?: string) => (pkg && /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]{0,100}$/.test(pkg) ? pkg.replace(/^session-foundry-provider-(?=[a-z0-9-]+$)/, '') : undefined);
 function older(pkg?: string) {
   const name = setupName(pkg);
-  return new SfError(`Your provider is older than this app, so this does not work yet. ${name ? `Run sf setup --provider ${name} on one of your machines.` : 'Run its setup again on one of your machines.'}`, 501, 'unsupported');
+  return new SfError(`Your provider is older than this app, so this does not work yet. ${name ? `Run sf setup --provider ${name} on one of your machines.` : 'It has to be updated by whoever runs it.'}`, 501, 'unsupported');
 }
 
 /** Whether the provider has an operation: some groups of them are its to leave out. */
