@@ -90,7 +90,7 @@ async function offered(source: Source, into: string, out: Outside): Promise<Offe
   const { version, dist } = found ?? {};
   if (typeof version !== 'string' || !VERSION_NUMBER.test(version) || typeof dist?.integrity !== 'string') return undefined;
   const names = [...new Set([found!._npmUser?.name, ...(found!.maintainers ?? []).map((m) => m?.name)].filter((n) => typeof n === 'string'))].join(', ');
-  return { package: pkg, version, integrity: dist.integrity, from: 'npm', spec: `${pkg}@${version}`, by: kind === 'own' ? "one of sf's own" : `published on npm by ${names || 'nobody it names'}` };
+  return { package: pkg, version, integrity: dist.integrity, from: 'npm', spec: `${pkg}@${version}`, by: kind === 'own' ? 'from npm' : `published on npm by ${names || 'nobody it names'}` };
 }
 
 /** Throws unless sf's own repository built what is installed in `dir`: npm checks the signatures, then sf whose they are. */
@@ -166,7 +166,7 @@ export async function prepare(which: string, out: Outside = real): Promise<strin
     if (!it && !same) throw new Error(`npm has no ${pkg}, or does not answer. Check the name and the network.`);
     if (it && !same) {
       say(`${it.package} ${safe(it.version)}, ${safe(it.by)}${has ? ` (here now: ${safe(has.version)})` : ''}`);
-      say(own ? `sf downloads it, runs it only if ${releaseOf(it.package, it.version).split('/.github/')[0]} built it, and then as you.` : 'sf will run this program as you. Go on only if you trust who wrote it.');
+      say(own ? `sf downloads it, checks that it is one of sf's own (built by ${releaseOf(it.package, it.version).split('/.github/')[0]}), and only then runs it, as you.` : 'sf will run this program as you. Go on only if you trust who wrote it.');
       if (await out.agree(has ? 'Install and run this version?' : 'Install and run it?')) {
         await install(making, it, own, out);
         programOf(making, pkg);
