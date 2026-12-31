@@ -55,7 +55,6 @@ export function refusalOf(status: number, body: unknown): { code: ApiError['code
 export const MAX_REQUEST = 2_000_000;
 export const MAX_ANSWER = 1_000_000;
 export const MAX_ROWS = 1000;
-export const MAX_SESSIONS = 50;
 export const MAX_SEARCH = 1000;
 
 /** The groups a provider answers only part of, or none of: by name, whether it is none. */

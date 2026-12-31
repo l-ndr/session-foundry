@@ -63,6 +63,8 @@
 //
 // A project with a domain of its own sets SF_URL to it (https://<domain>): Supabase tells a function only the
 // project's first address, and sf refuses a provider that names another site than the one it was asked at.
+// One that serves people who don't set it up themselves, such as sessionfoundry.ai's, sets SF_HOSTED=1, so that sf
+// tells none of them to update it.
 // Deploy: sf setup --provider supabase, or
 // npx supabase functions deploy sf-api --no-verify-jwt --project-ref <project-ref>
 
@@ -97,6 +99,8 @@ interface Env {
   url: string;
   /** The project's own domain, for every address that is given out. */
   site?: string;
+  /** People who use it don't set it up themselves, so nobody is told to. */
+  hosted?: boolean;
   anonKey: string;
   /** Only for long-lived tokens: making them, and reading the session each one keeps. */
   serviceKey?: string;
@@ -1510,6 +1514,6 @@ if (typeof Deno !== 'undefined') {
     const keys = JSON.parse(Deno.env.get(set) || '{}');
     return keys.default ?? Object.values(keys)[0] ?? Deno.env.get(legacy);
   };
-  const env = { redact, url: Deno.env.get('SUPABASE_URL'), site: ownSite(Deno.env.get('SF_URL')), anonKey: projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY') ?? '', serviceKey: projectKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'), embed, perMinute: Number(Deno.env.get('SF_CALLS_PER_MINUTE')) || undefined };
+  const env = { redact, url: Deno.env.get('SUPABASE_URL'), site: ownSite(Deno.env.get('SF_URL')), hosted: Boolean(Deno.env.get('SF_HOSTED')), anonKey: projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY') ?? '', serviceKey: projectKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'), embed, perMinute: Number(Deno.env.get('SF_CALLS_PER_MINUTE')) || undefined };
   Deno.serve((req: Request) => handle(req, env));
 }

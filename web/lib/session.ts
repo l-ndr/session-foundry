@@ -39,9 +39,11 @@ const EARLY_MS = 2 * 60_000;
 /**
  * A token renews once, and a page asks for many things at the same time, so all of them get the one answer; those
  * that were on their way with the old cookie too, for a minute. One for the whole process: proxy.ts and the
- * pages are built apart.
+ * pages are built apart. The next call drops what is over, not a timer: on a server that sleeps between requests,
+ * such as Cloudflare's, one that was set during a request never fires, and people's sign-ins would stay here.
  */
-const renewing: Map<string, Promise<SignIn>> = ((globalThis as any).sfRenewing ??= new Map());
+const SHARED_MS = 60_000;
+const renewing: Map<string, { asked: Promise<SignIn>; until: number }> = ((globalThis as any).sfRenewing ??= new Map());
 
 /**
  * What to do with the sign-in a request came with: nothing (it is good), keep a new one, or forget it, since it was
@@ -51,11 +53,12 @@ export async function renewed(jar: Pick<Jar, 'get'>): Promise<{ in: boolean; kee
   const [, until, token] = /^(\d+)\.(.+)$/s.exec(jar.get(RENEW)?.value ?? '') ?? [];
   if (!token) return { in: false };
   if (Number(until) - EARLY_MS > Date.now()) return { in: true };
-  let asked = renewing.get(token);
+  for (const [old, { until }] of renewing) if (until <= Date.now()) renewing.delete(old);
+  let asked = renewing.get(token)?.asked;
   if (!asked) {
     asked = call<SignIn>('login_renew', { renew_token: token });
-    renewing.set(token, asked);
-    asked.then(() => void setTimeout(() => renewing.delete(token), 60_000).unref(), () => renewing.delete(token));
+    renewing.set(token, { asked, until: Date.now() + SHARED_MS });
+    asked.catch(() => renewing.delete(token));
   }
   try {
     return { in: true, keep: await asked };

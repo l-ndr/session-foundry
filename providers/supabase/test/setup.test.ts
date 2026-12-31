@@ -7,6 +7,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'sf-setup-'));
 process.env.SF_STATE_DIR = path.join(tmp, 'state');
@@ -21,6 +22,8 @@ const { saveProvider } = await import('../../../cli/src/sync/provider.js');
 const { pairingSecrets } = await import('../../../cli/src/sync/crypto.js');
 const { PACKAGE_ROOT } = await import('../../../cli/src/util.js');
 
+/** The one setting for signing in that every setup makes, whoever's project it is. */
+const ADDRESSES = { security_sb_forwarded_for_enabled: true };
 const TOKEN = ['sbp', 'test', 'token'].join('_');
 
 /** Supabase's Management API for one project, with `users` accounts, set up at `version`. */
@@ -87,11 +90,13 @@ test('a new project: the database, each function, the version last, then the com
     'POST /abcref/database/query',
     'PATCH /abcref/config/auth',
     'PATCH /abcref/config/auth',
+    'PATCH /abcref/config/auth',
   ]);
+  assert.deepEqual(calls[6].body, ADDRESSES);
   // The emailed code: as long as Supabase takes and good for 10 minutes, set apart from the templates a plan may refuse.
-  assert.deepEqual(calls[6].body, { mailer_otp_length: 10, mailer_otp_exp: 600 });
-  assert.deepEqual(Object.keys(calls[7].body), ['mailer_subjects_magic_link', 'mailer_templates_magic_link_content', 'mailer_subjects_confirmation', 'mailer_templates_confirmation_content']);
-  assert.match(calls[7].body.mailer_templates_magic_link_content, /\{\{ \.Token \}\}/);
+  assert.deepEqual(calls[7].body, { mailer_otp_length: 10, mailer_otp_exp: 600 });
+  assert.deepEqual(Object.keys(calls[8].body), ['mailer_subjects_magic_link', 'mailer_templates_magic_link_content', 'mailer_subjects_confirmation', 'mailer_templates_confirmation_content']);
+  assert.match(calls[8].body.mailer_templates_magic_link_content, /\{\{ \.Token \}\}/);
   assert.ok(calls.every((c) => c.auth === `Bearer ${TOKEN}`));
   assert.equal(calls[1].body.query, databaseSql('https://abcref.supabase.co', 'dev@example.com'));
   // Each function goes up as its own source, with Supabase's JWT check off (they check callers themselves).
@@ -140,7 +145,7 @@ test('a failed deployment leaves the version unchanged and setup can be retried'
     const versions = () => calls.filter((c) => /create or replace function public\.sf_setup_version/.test(c.body?.query));
     assert.equal(versions().length, 0);
     await withToken(() => printed(() => setUp({ project }, impl)));
-    assert.deepEqual(versions(), [calls.at(-1)]);
+    assert.deepEqual(versions(), [calls.filter((c) => c.route.endsWith('/database/query')).at(-1)]);
   }
 });
 
@@ -167,7 +172,7 @@ test('a project with users of something else: asks for the email that may sign i
   } finally {
     Object.defineProperty(process, 'stdin', real);
   }
-  assert.ok(![...calls, ...other.calls].some((c) => /config\/auth/.test(c.route)));
+  assert.ok([...calls, ...other.calls].every((c) => !/config\/auth/.test(c.route) || isDeepStrictEqual(c.body, ADDRESSES)));
 });
 
 test('a project in use: everything again, but its emails and who may sign up stay the owner\'s', async () => {
@@ -177,7 +182,7 @@ test('a project in use: everything again, but its emails and who may sign up sta
     const { calls, impl } = management({ users: 2, version, installed: true });
     assert.match(await withToken(() => printed(() => setUp({}, impl))), /up to date/);
     assert.ok(calls.every((c) => c.route.includes('/myref/')), "this machine's own project");
-    assert.ok(!calls.some((c) => /config\/auth/.test(c.route)));
+    assert.ok(calls.every((c) => !/config\/auth/.test(c.route) || isDeepStrictEqual(c.body, ADDRESSES)));
     assert.ok(calls.some((c) => c.body?.query === databaseSql('https://myref.supabase.co')));
   }
 });
@@ -192,7 +197,7 @@ test('a plan without email templates still works, and its code is made long all 
   const { calls, impl } = management({ freePlan: true });
   assert.match(await withToken(() => printed(() => setUp({ project: 'abcref', email: 'dev@example.com' }, impl))), /a link instead of a code[^]*sf login abcref/);
   // The link in the email is made from the code, so the code's length is what protects it too.
-  assert.deepEqual(calls.filter((c) => c.route.endsWith('/config/auth')).map((c) => c.body.mailer_otp_length), [10, undefined]);
+  assert.deepEqual(calls.filter((c) => c.route.endsWith('/config/auth')).map((c) => c.body.mailer_otp_length), [undefined, 10, undefined]);
 });
 
 test('a refused change to the emailed code says where to set it, and the setup still ends with the sign-in', async () => {
@@ -269,6 +274,11 @@ test('without a terminal nothing is asked: it says which project, email or token
   await assert.rejects(setUp({}, impl), /needs a Supabase access token/);
   await withToken(() => assert.rejects(setUp({}, impl), /--project <ref>: abcref \(one\), defref \(two\)/));
   await withToken(() => assert.rejects(setUp({ project: 'abcref' }, impl), /Your email/));
+});
+
+test('signed in at the project\'s own domain, which does not say which project it is, the person says so', async () => {
+  saveProvider({ address: 'https://api.example.test/functions/v1/sf-api' });
+  await withToken(() => assert.rejects(setUp({}, management().impl), /--project <ref>: abcref \(one\)/));
 });
 
 test("the access token comes from the environment, sf's credential store, or the Supabase CLI login", async () => {

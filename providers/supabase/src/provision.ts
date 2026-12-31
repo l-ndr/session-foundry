@@ -24,7 +24,7 @@ export type Fetch = typeof fetch;
  * with any change to this folder's database or functions, so that an older package does not take a project back.
  * sf and the web app know no number: they see which operations the provider answers, and ask npm about its package.
  */
-export const SETUP_VERSION = 26;
+export const SETUP_VERSION = 27;
 
 export const AGAIN = 'sf setup --provider supabase';
 
@@ -165,6 +165,10 @@ export async function signInCode(ref: string, token: string, fetchImpl: Fetch = 
  * to use on a machine without a browser. False where the plan can't change the
  * templates (free projects on Supabase's own email service): the link works too.
  */
+/** So that Supabase counts tries at signing in by who tries, not all of them as sf-api's (signingIn in sf-api/v1.ts). */
+export async function forwardAddresses(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
+  return authConfig(ref, token, { security_sb_forwarded_for_enabled: true }, /config\/auth: 4\d\d /, fetchImpl);
+}
 export async function emailCodes(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
   const subject = 'Your Session Foundry sign-in code';
   const content = '<p>Your sign-in code is <strong>{{ .Token }}</strong></p>';

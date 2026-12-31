@@ -18,14 +18,21 @@ export async function GET(req: NextRequest) {
   // Only the browser that asked has what the code needs, so nobody can send someone else into an account of theirs.
   const jar = await cookies();
   const verifier = jar.get(VERIFIER)?.value;
-  if (code && verifier && await signIn({ code, verifier })) {
-    jar.delete({ name: VERIFIER, path: '/auth' });
-    redirect(to);
+  let failed: Awaited<ReturnType<typeof signIn>>;
+  if (code && verifier) {
+    failed = await signIn({ code, verifier });
+    if (!failed) {
+      jar.delete({ name: VERIFIER, path: '/auth' });
+      redirect(to);
+    }
   }
   // sf's link carries a ticket, <type>.<hash>, as the API gives them; an older sf's has the two apart.
   const [type, hash] = [url.searchParams.get('type'), url.searchParams.get('token_hash')];
   const ticket = url.searchParams.get('ticket') ?? (type && hash ? `${type}.${hash}` : undefined);
   // Not on a public site, where anyone could send someone a link into another account.
-  if (OWN_PROJECT && ticket && await signIn({ ticket })) redirect(to);
-  redirect(`/login?error=${whyNot(url.searchParams, Boolean(verifier))}`);
+  if (OWN_PROJECT && ticket) {
+    failed = await signIn({ ticket });
+    if (!failed) redirect(to);
+  }
+  redirect(`/login?error=${failed && failed !== 'refused' ? failed : whyNot(url.searchParams, Boolean(verifier))}`);
 }

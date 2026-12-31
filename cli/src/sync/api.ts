@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { API, OPTIONAL, REQUIRED, refusalOf } from '../../../api/groups.js';
 import type { ApiError as Refusal, Discovery, FileLink, Operation, Operations, Person, SignIn } from '../../../api/types.js';
-import { makeStateDir, sfStateDir, writeJson, writePrivate } from '../util.js';
+import { makeStateDir, sfStateDir, stripControl, writeJson, writePrivate } from '../util.js';
 import { deleteSecret, getSecret, setSecret } from './credstore.js';
 import { lightFetch } from './http.js';
 import { DISCOVERY, known, setupCommand, siteOf, type ProviderConfig } from './provider.js';
@@ -134,7 +134,7 @@ export class Api {
     const { status, body, afterMs } = await this.send('GET', this.address + DISCOVERY, {});
     if (status !== 200 || typeof body?.base !== 'string' || !Array.isArray(body.operations)) {
       // It is there and knows no such address: one from before there was an API.
-      if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw this.behind();
+      if (status >= 400 && status < 500 && status !== 408 && status !== 429) throw this.behind(this.address.endsWith(known.path) ? known.setup : undefined);
       throw this.refusal('discovery', status, body, afterMs);
     }
     if (body.api !== API) throw new ApiError(`${this.host} speaks a newer language than this sf. Run sf upgrade.`, 'unsupported');
@@ -146,9 +146,8 @@ export class Api {
     return body;
   }
 
-  /** `pkg`: what sets the provider up; one that doesn't name it is somebody else's to update. */
-  private behind(pkg?: string) {
-    const setup = pkg && PACKAGE_NAME.test(pkg) ? setupCommand(pkg) : this.address.endsWith(known.path) ? known.setup : undefined;
+  /** `setup`: the command that updates the provider; one that names no package of its own is somebody else's to update. */
+  private behind(setup?: string) {
     return new ApiError(`${this.host} is older than this sf: ${setup ? `run ${setup}` : 'it has to be updated by whoever runs it'}.`, 'unsupported');
   }
 
@@ -157,7 +156,7 @@ export class Api {
     const { operations, package: pkg } = await this.discovery();
     const group = Object.entries(OPTIONAL).find(([, ops]) => (ops as readonly string[]).includes(op));
     const whole = REQUIRED.every((o) => operations.includes(o));
-    return group && whole && !group[1].some((o) => operations.includes(o)) ? new ApiError(`${this.host} has no ${group[0]}.`, 'unsupported') : this.behind(pkg);
+    return group && whole && !group[1].some((o) => operations.includes(o)) ? new ApiError(`${this.host} has no ${group[0]}.`, 'unsupported') : this.behind(pkg && PACKAGE_NAME.test(pkg) ? setupCommand(pkg) : undefined);
   }
 
   /** Whether the provider has it: the optional ones it can be without. */
@@ -188,7 +187,7 @@ export class Api {
       too_large: `That is too much for ${this.host} at once (${op}).`,
       busy: `${this.host} is busy. Try again in a while.`,
     } as Record<string, string>;
-    return r ? new ApiError(r.message ?? said[r.code], r.code, status, afterMs) : new ApiError(`${this.host} did not answer (${op}: HTTP ${status}).`, 'no_answer', status, afterMs);
+    return r ? new ApiError(r.message ? stripControl(r.message) : said[r.code], r.code, status, afterMs) : new ApiError(`${this.host} did not answer (${op}: HTTP ${status}).`, 'no_answer', status, afterMs);
   }
 
   /** `resend`: asking twice changes no more than asking once, so a connection that was closed just then is no failure (http.ts). */

@@ -2,6 +2,7 @@
 
 import 'server-only';
 import { cookies, headers } from 'next/headers';
+import { mayTry } from '@/edition/limit';
 import { fromHere } from './origin';
 import { call, SfError, siteOf } from './provider';
 import { accessIn, forget, keep, newChallenge, options, type SignIn } from './session';
@@ -16,13 +17,16 @@ export async function origin() {
 }
 const https = async () => (await headers()).get('x-forwarded-proto') !== 'http';
 
-/** Whether it worked. */
-export async function signIn(given: { email: string; code: string } | { code: string; verifier: string } | { ticket: string }): Promise<boolean> {
+/**
+ * Undefined once it worked. `refused`: what was given is no good. After `tries` (too many) and `down` (no answer) it
+ * may still work.
+ */
+export async function signIn(given: { email: string; code: string } | { code: string; verifier: string } | { ticket: string }): Promise<'refused' | 'tries' | 'down' | undefined> {
+  if (!(await mayTry(await headers()))) return 'tries';
   try {
     keep(await cookies(), await call<SignIn>('login_finish', given), await https());
-    return true;
   } catch (err) {
-    if (err instanceof SfError) return false;
+    if (err instanceof SfError) return err.code === 'busy' ? 'tries' : err.status >= 500 ? 'down' : 'refused';
     throw err;
   }
 }
@@ -33,6 +37,7 @@ export async function signIn(given: { email: string; code: string } | { code: st
  */
 export async function start(given: { email: string } | { with: string }, next: string): Promise<{ url?: string; error?: SfError }> {
   if (!fromHere(await headers())) return { error: new SfError('This came from another site.', 403, 'denied') };
+  if (!(await mayTry(await headers()))) return { error: new SfError('Too many tries.', 429, 'tries') };
   const { verifier, challenge } = newChallenge();
   const redirect = `${siteOf(await origin())}/auth/callback?next=${encodeURIComponent(next)}`;
   try {

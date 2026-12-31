@@ -234,9 +234,18 @@ test('a provider that is too old for this sf says so, with what updates it', asy
   }) as typeof fetch);
   await assert.rejects(pairIn(older('https://old.example.test', { package: 'session-foundry-provider-acme' }), newPairingCode()), /^Error: old\.example\.test is older than this sf: run sf setup --provider acme\.$/);
   // Somebody else's to update, and one that has no API at all.
-  await assert.rejects(pairIn(older('https://older.example.test', { package: undefined }), newPairingCode()), /it has to be updated by whoever runs it\.$/);
+  for (const at of ['https://older.example.test', 'https://api.example.test/functions/v1/sf-api']) {
+    await assert.rejects(pairIn(older(at, { package: undefined }), newPairingCode()), /it has to be updated by whoever runs it\.$/);
+  }
   const none = new Api({ address: 'https://abc.supabase.co/functions/v1/sf-api' }, (async () => new Response('{"message":"Requested function was not found"}', { status: 404 })) as typeof fetch);
   await assert.rejects(pairIn(none, newPairingCode()), /older than this sf: run sf setup --provider supabase\.$/);
+});
+
+test('what a provider says reaches the terminal without its control codes', async () => {
+  const cloud = fakeSupabase();
+  const api = new Api({ address: 'https://sf.example.test' }, (async (url: any, init: any) => (String(url).endsWith('session-foundry.json') ? cloud.impl(url, init)
+    : Response.json({ code: 'invalid', message: 'No\x1b[2J\x1b]0;x\x07 such code.' }, { status: 400 }))) as typeof fetch);
+  await assert.rejects(api.step('login_start', { email: 'dev@example.test' }), (err: Error) => err.message === 'No such code.');
 });
 
 test('an interrupted login leaves the current provider signed in, even after refreshing', async () => {

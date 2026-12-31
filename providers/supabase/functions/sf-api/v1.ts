@@ -9,8 +9,12 @@ interface Env {
   url: string;
   /** The project's own domain, where it has one: sf and the web app send a sign-in only to the site they were given. */
   site?: string;
+  /** Set up by whoever runs it, not by the people who use it: discovery then names no package, so that none of them is told to update it. */
+  hosted?: boolean;
   anonKey: string;
   serviceKey?: string;
+  /** Where the request that is being answered came from. */
+  from?: string;
   embed?: (text: string) => Promise<number[]>;
   /** sf's redactor, over every string in a JSON value. */
   redact?: (value: unknown) => Promise<any>;
@@ -82,17 +86,31 @@ const siteOf = (env: Env) => env.site ?? env.url;
 
 function discovery(env: Env) {
   return {
-    api: 1, provider: 'supabase', package: 'session-foundry-provider-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
+    api: 1, provider: 'supabase', ...(!env.hosted && { package: 'session-foundry-provider-supabase' }), version: VERSION.startsWith('{') ? 'unknown' : VERSION,
     base: `${siteOf(env)}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DOOR, ...DIRECT],
     routes: [{ base: `${siteOf(env)}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
   };
 }
 
+/**
+ * Who is asking, by address. Supabase's own servers write both, whatever the caller sent under these names: the
+ * first is theirs alone, and in the second they add theirs at the end.
+ */
+const callerOf = (h: Headers) => h.get('cf-connecting-ip') ?? h.get('x-forwarded-for')?.split(',').pop()?.trim() ?? undefined;
+
+/**
+ * Auth counts tries by address, and all of these reach it from this function's: without the caller's, one person
+ * trying again and again would use up everyone's. It believes one only with a secret key of the new kind, and once
+ * the project allows it (forwardAddresses in provision.ts); otherwise it counts as before.
+ */
+const signingIn = (env: Env): Record<string, string> =>
+  env.from && env.serviceKey?.startsWith('sb_secret_') ? { apikey: env.serviceKey, 'sb-forwarded-for': env.from } : { apikey: env.anonKey };
+
 /** A call to Supabase Auth: its answer, or undefined where it refuses. That it is busy or doesn't work is no refusal. */
 async function auth(env: Env, path: string, o: { body?: Json; authz?: string; refused?: (words: string) => boolean } = {}): Promise<any> {
   const res = await fetch(`${env.url}/auth/v1/${path}`, {
     method: path === 'user' ? 'GET' : 'POST',
-    headers: { apikey: env.anonKey, 'content-type': 'application/json', ...(o.authz && { authorization: o.authz }) },
+    headers: { ...(o.authz ? { apikey: env.anonKey, authorization: o.authz } : signingIn(env)), 'content-type': 'application/json' },
     body: o.body && JSON.stringify(o.body),
   });
   const text = await res.text();
@@ -268,7 +286,8 @@ async function live(env: Env, given: Json, authz: string): Promise<Json> {
   };
 }
 
-async function run(req: Request, env: Env, op: string, o: Way): Promise<Response> {
+async function run(req: Request, project: Env, op: string, o: Way): Promise<Response> {
+  const env = { ...project, from: callerOf(req.headers) };
   if (req.method !== 'POST' || ![HERE, DOOR, DIRECT].some((ops) => ops.includes(op))) throw new No('unsupported', `This provider has no ${op}.`);
   const raw = new Uint8Array(await req.arrayBuffer());
   const most = DOOR.includes(op) ? MAX_DOOR : MAX_REQUEST;

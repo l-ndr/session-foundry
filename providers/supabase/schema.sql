@@ -4187,7 +4187,7 @@ begin
       then 'this token was made without it (sf trust token --action)' else 'a team admin can grant it (sf team grant)' end));
   end if;
   return jsonb_build_object('owner', owner, 'names', to_jsonb(array(
-    select f.name from unnest(public.sf_call_files(s, $1 ->> 'what')) with ordinality f(name, i) where names is null or f.name = any (names) order by f.i)));
+    select f.name from unnest(public.sf_call_files(s, $1 ->> 'what')) with ordinality f(name, i) where (names is null or f.name = any (names)) and f.name ~ '^[A-Za-z0-9_][A-Za-z0-9_.-]*$' order by f.i)));
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;

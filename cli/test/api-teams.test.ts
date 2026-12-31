@@ -182,6 +182,11 @@ test('an upload writes only what it names, so the state that was saved meanwhile
   assert.equal(ask('ann', 'ls', { ids: ['ann-2'] }).sessions[0].chunks, 'p1.["b"]');
 });
 
+test('a record that names files as sf never does leads to none of them', { skip }, () => {
+  ask('ben', 'store_write', { sessions: [session('ben', 'ben-files', { chunks: 'p1.["0-a.gz","../../other/0-b.gz","a/b",".."]' })] });
+  assert.deepEqual(ask('ben', 'files_get', { session_id: 'ben-files', what: 'transcript' }).names, ['0-a.gz']);
+});
+
 test('one session the database can\'t take keeps no other from being saved', { skip }, () => {
   const [good, bad, worse] = ['ann-good', 'ann-bad', '../ann'].map((s) => session('ann', s));
   bad.messages[0].seq = 'two' as any;
