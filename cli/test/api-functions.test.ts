@@ -14,7 +14,7 @@ if (pg) {
   const db: Database = {
     sql: async (text) => pg.sql(text),
     async call(fn, body, claims, headers) {
-      const got = pg.tryAs(String(claims.sub), `select set_config('request.headers', ${lit(JSON.stringify(headers))}, true) \\g /dev/null\nselect public.${fn}(${lit(body)}::jsonb)::text;\nselect current_setting('response.status', true)`, claims);
+      const got = pg.tryAs(String(claims.sub), `select set_config('request.headers', ${lit(JSON.stringify(headers))}, true) \\g /dev/null\nselect ${fn.startsWith('sf_api_') ? `public.${fn}(${lit(body)}::jsonb)::text` : `to_json(public.${fn}())::text`};\nselect current_setting('response.status', true)`, claims);
       if (got.error === undefined) return { out: got.out.split('\n')[0], status: got.out.split('\n')[1] };
       return { message: /^.*?ERROR: {2}(.*)$/m.exec(got.error)?.[1] ?? got.error, detail: /^DETAIL: {2}(.*)$/m.exec(got.error)?.[1] };
     },

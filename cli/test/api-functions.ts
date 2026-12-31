@@ -15,7 +15,7 @@ import { handle } from '../../setup/supabase/functions/sf-api/index.js';
 export interface Database {
   /** As its owner; what the last statement gives first, as text. */
   sql(text: string): Promise<string>;
-  /** One function as a signed-in person: its answer with the status it set, or the error's message and detail. */
+  /** One function as a signed-in person, those of the API with the body: its answer with the status it set, or the error's message and detail. */
   call(fn: string, body: string, claims: Record<string, unknown>, headers: object): Promise<{ out?: string; status?: string; message?: string; detail?: string }>;
 }
 
@@ -26,7 +26,7 @@ export const inPglite = (db: Awaited<ReturnType<typeof openDb>>): Database => ({
     db.transaction(async (tx) => {
       await tx.query(`select set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)`, [JSON.stringify(claims), JSON.stringify(headers)]);
       await tx.exec('set local role authenticated');
-      const { rows: [{ out }] } = await tx.query<{ out: string }>(`select public.${fn}($1::jsonb)::text as out`, [body]);
+      const { rows: [{ out }] } = await fn.startsWith('sf_api_') ? await tx.query<{ out: string }>(`select public.${fn}($1::jsonb)::text as out`, [body]) : await tx.query<{ out: string }>(`select to_json(public.${fn}())::text as out`);
       return { out, status: (await tx.query<{ s: string }>(`select current_setting('response.status', true) as s`)).rows[0].s };
     }).catch((err) => ({ message: err.message, detail: err.detail })),
 });
@@ -42,7 +42,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
   const renew = new Map<string, Known>();
   const issue = (person: (typeof people)[number], session: string, seconds = 3600) => {
     // A JWT as far as anyone reads it: whose sign-in it is.
-    const access_token = `e30.${Buffer.from(JSON.stringify({ sub: person.id, session_id: session })).toString('base64url')}.${randomUUID()}`;
+    const access_token = `e30.${Buffer.from(JSON.stringify({ sub: person.id, session_id: session, exp: Math.floor(Date.now() / 1000) + seconds })).toString('base64url')}.${randomUUID()}`;
     const refresh_token = randomUUID();
     const known = { person, session, until: Date.now() + seconds * 1000 };
     access.set(access_token, known);

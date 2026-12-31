@@ -538,6 +538,17 @@ export function contract(name: string, open: () => Promise<Provider>) {
     assert.deepEqual((await ask('team', {})).teams, []);
   });
 
+  it('says where to listen for updates, if it has them', async () => {
+    if (!found.operations.includes('live')) return;
+    const all = await ask('live', { machine: here, replies: true, screen: 'one', moved: true });
+    for (const t of ['machine', 'replies', 'screen', 'moved']) assert.ok(all.topics[t], t);
+    assert.match(all.url, /^wss?:\/\//);
+    assert.ok(Date.parse(all.expires) > Date.now());
+    assert.equal(new Set(Object.values(all.topics)).size, Object.keys(all.topics).length, 'each is one of its own');
+    assert.deepEqual(Object.keys((await ask('live', { replies: true })).topics), ['replies'], 'only what was asked for');
+    assert.notEqual((await ask('live', { moved: true }, p.second)).topics.moved, all.topics.moved);
+  });
+
   it('answers the web app\'s pages, if it does', async () => {
     if (!found.operations.includes('app_now')) return;
     await ask('store_write', { sessions: [session('page', { messages: [said(0, 'hi'), said(1, 'hello')] })] });
