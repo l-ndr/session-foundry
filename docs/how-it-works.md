@@ -424,6 +424,8 @@ it needs.
    "Email OTP length" to 10 and "Email OTP expiration" to 600 seconds. Supabase
    limits guesses at a code by the address they come from, not by the account,
    so the code's length is what protects it, and the link in the email with it.
+   Then, under Authentication, Rate Limits, turn on "Enable IP address
+   forwarding", or everyone's tries count as one person's.
 
 4. On the first machine, sign in with an emailed code. On the free plan the email has a
    link instead: copy it without opening it, and paste it where sf asks.

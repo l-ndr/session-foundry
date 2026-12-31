@@ -1,5 +1,5 @@
 import { ask, bold, byPerson, dim, loadProvider } from 'session-foundry/provider';
-import { accessToken, AGAIN, databaseSql, emailCodes, firstCode, forgetToken, listProjects, managementQuery, provision, SETUP_VERSION, signInCode, writeByHand, type Fetch } from './provision.js';
+import { accessToken, AGAIN, databaseSql, emailCodes, firstCode, forgetToken, forwardAddresses, listProjects, managementQuery, provision, SETUP_VERSION, signInCode, writeByHand, type Fetch } from './provision.js';
 
 /**
  * sf setup --provider supabase: makes a Supabase project ready for sf, and brings one up to date
@@ -99,6 +99,9 @@ export async function setUp(o: Options, fetchImpl: Fetch = fetch, person = byPer
 
     out(`Setting up ${new URL(url).hostname}...`);
     await provision(ref, token, databaseSql(url, email), out, fetchImpl);
+    if (!(await forwardAddresses(ref, token, fetchImpl))) {
+      out(dim(`Supabase did not take one setting, without which one person trying to sign in again and again could use up everyone's tries. Turn on "Enable IP address forwarding" yourself at https://supabase.com/dashboard/project/${ref}/auth/rate-limits.`));
+    }
     // Only at the start: later on, how people sign in and the wording of the emails are the owner's.
     if (fresh) {
       // Apart from the templates, which some plans refuse: the link in an email is made from the code too.

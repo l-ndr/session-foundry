@@ -134,8 +134,8 @@ export async function localCommand(command: string, input: object, token: string
 /** The bytes behind a link the provider gave. The link is enough by itself, so it gets no token. */
 export async function linked(link: { url: string; headers?: Record<string, string> }): Promise<Buffer> {
   siteOf(link.url);
-  // As it is stored: it is compressed already, and nothing on the way should undo or redo that.
-  const res = await fetch(link.url, { cache: 'no-store', redirect: 'error', headers: { ...link.headers, 'accept-encoding': 'identity' } });
+  // As it is stored: it is compressed already, and nothing on the way should undo or redo that. The time is for all of it.
+  const res = await fetch(link.url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(120_000), headers: { ...link.headers, 'accept-encoding': 'identity' } });
   if (!res.ok) throw new Error('not in the cloud');
   return Buffer.from(await res.arrayBuffer());
 }

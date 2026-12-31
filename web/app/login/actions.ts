@@ -21,7 +21,7 @@ export async function signInWith(form: FormData) {
   const other = String(form.get('provider'));
   if (!WITH.includes(other)) redirect(back(next, 'error=provider'));
   const { url, error } = await start({ with: other }, next);
-  if (error || !url) redirect(back(next, error?.code === 'unsupported' ? 'error=provider' : 'error=oauth'));
+  if (error || !url) redirect(back(next, error?.code === 'unsupported' ? 'error=provider' : error?.code === 'tries' ? 'error=tries' : 'error=oauth'));
   redirect(url);
 }
 
@@ -31,7 +31,7 @@ export async function sendCode(form: FormData) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) redirect(back(next, 'error=email'));
   if (!DEMO) {
     const { error } = await start({ email }, next);
-    if (error) redirect(back(next, error.code === 'busy' ? 'error=slow' : error.status >= 500 ? 'error=down' : 'error=send'));
+    if (error) redirect(back(next, error.code === 'tries' ? 'error=tries' : error.code === 'busy' ? 'error=slow' : error.status >= 500 ? 'error=down' : 'error=send'));
   }
   // The address waits in a short-lived cookie, not the URL, for the code step.
   (await cookies()).set(EMAIL_COOKIE, email, { httpOnly: true, secure: (await origin()).startsWith('https:'), sameSite: 'lax', maxAge: 900, path: '/login' });
@@ -47,7 +47,7 @@ export async function verifyCode(form: FormData) {
   if (!/^\d{6,10}$/.test(token)) redirect(back(next, 'step=code&error=code'));
   if (!DEMO) {
     const failed = await signIn({ email, code: token });
-    if (failed) redirect(back(next, `step=code&error=${failed === 'down' ? 'down' : 'code'}`));
+    if (failed) redirect(back(next, `step=code&error=${failed === 'refused' ? 'code' : failed}`));
   }
   jar.delete({ name: EMAIL_COOKIE, path: '/login' });
   redirect(next);

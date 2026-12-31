@@ -11,16 +11,20 @@ const real = globalThis.fetch;
 after(() => void (globalThis.fetch = real));
 type Asked = { path: string; body: any; authz: string | null };
 let asked: Asked[] = [];
+/** The headers of each of those. */
+let sent: Headers[] = [];
 let answers: Record<string, (a: Asked) => { status?: number; body?: unknown; headers?: Record<string, string> }> = {};
 const user = { id: 'u1', email: 'first@example.test' };
 const session = { access_token: 'at', refresh_token: 'rt', expires_at: 2_000_000_000, user };
 beforeEach(() => {
   asked = [];
+  sent = [];
   answers = {};
   globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
     const path = url.replace('http://sb.test', '');
     const a = { path, body: init.body ? JSON.parse(String(init.body)) : undefined, authz: new Headers(init.headers).get('authorization') };
     asked.push(a);
+    sent.push(new Headers(init.headers));
     const said = answers[Object.keys(answers).find((k) => path.startsWith(k)) ?? '']?.(a) ?? { status: 404, body: {} };
     return new Response(said.body === undefined ? null : JSON.stringify(said.body), { status: said.status ?? 200, headers: said.headers });
   }) as typeof fetch;
@@ -62,6 +66,21 @@ test('a project with a domain of its own gives out that one everywhere, and asks
     assert.ok(asked.length > 4 && asked.every((a) => a.path.startsWith('/')), 'the function asks at the first address');
   }
   assert.deepEqual(['https://sf.example/', 'https://sf.example/a/b', 'http://sf.example', 'sf.example', '', undefined].map(ownSite), ['https://sf.example', 'https://sf.example', ...Array(4).fill(undefined)]);
+});
+
+test('Auth counts tries by who tries, where the project has a key that it believes that from', async () => {
+  answers['/auth/v1/'] = () => ({ body: session });
+  const serviceKey = ['sb', 'secret', 'made-up'].join('_');
+  const given = async (more: object, headers: Record<string, string>, op = 'login_renew') => {
+    sent = [];
+    await handle(new Request(`http://fn.test/sf-api/v1/${op}`, { method: 'POST', headers, body: '{"renew_token":"rt"}' }), { ...env, ...more });
+    return sent.map((h) => [h.get('apikey'), h.get('sb-forwarded-for')]);
+  };
+  assert.deepEqual(await given({ serviceKey }, { 'cf-connecting-ip': '192.0.2.1', 'x-forwarded-for': '203.0.113.9' }), [[serviceKey, '192.0.2.1']]);
+  assert.deepEqual(await given({ serviceKey }, { 'x-forwarded-for': '203.0.113.9, 192.0.2.1' }), [[serviceKey, '192.0.2.1']], 'not what the caller put in front');
+  assert.deepEqual(await given({ serviceKey }, {}), [['public', null]]);
+  assert.deepEqual(await given({}, { 'cf-connecting-ip': '192.0.2.1' }), [['public', null]], 'an older key would be refused');
+  assert.deepEqual(await given({ serviceKey }, { 'cf-connecting-ip': '192.0.2.1', authorization: 'Bearer x.e30.' }, 'logout'), [['public', null]], 'with a sign-in it stays the person\'s');
 });
 
 test('an email that may not sign in is told so, and too many tries are busy', async () => {

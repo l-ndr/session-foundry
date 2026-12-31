@@ -16,6 +16,7 @@ const ERRORS: Record<string, string> = {
   email: 'That does not look like an email address.',
   send: 'We could not send a code to that address. Only an invited address can sign in.',
   down: 'Your provider did not answer. Try again in a minute.',
+  tries: 'Too many tries. Wait a minute, then try again.',
   slow: 'No more codes can be sent for now. The last one you got may still work; if not, try again in an hour.',
   code: 'That code is not right, or it has expired. Check the latest email.',
   expired: 'That took too long. Enter your email again.',

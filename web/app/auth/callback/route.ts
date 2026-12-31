@@ -34,5 +34,5 @@ export async function GET(req: NextRequest) {
     failed = await signIn({ ticket });
     if (!failed) redirect(to);
   }
-  redirect(`/login?error=${failed === 'down' ? failed : whyNot(url.searchParams, Boolean(verifier))}`);
+  redirect(`/login?error=${failed && failed !== 'refused' ? failed : whyNot(url.searchParams, Boolean(verifier))}`);
 }
