@@ -180,7 +180,7 @@ export const EXPIRY_MS = {
   upgrade: 24 * 3600_000,
   // No longer than the others: SeenIds forgets a command an hour after the longest of them.
   team: 24 * 3600_000,
-  // The app's request waits for it (WAIT_MS in sf-api).
+  // The app's request waits for it (WAIT_MS at the provider).
   tool: 60_000,
 } as const;
 /** Tolerated clock difference between machines. */

@@ -98,7 +98,7 @@ export function teamName(r: Pick<NamedRow, 'id' | 'name'>): string {
 
 /**
  * The name of every machine this sign-in reads, yours and teammates', by id. "web" is where the
- * database keeps the sessions saved through sf-api: no machine, so it has no key to sign with, and
+ * database keeps the sessions saved by chats: no machine, so it has no key to sign with, and
  * is told by its platform.
  */
 export const machineNames = async (api: Pick<Api, 'all'>, keys: Keys): Promise<Map<string, string>> => (await machinesSeen(api, keys)).names;

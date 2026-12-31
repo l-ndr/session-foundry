@@ -1,16 +1,15 @@
 import { unstable_rethrow } from 'next/navigation';
 import { cache } from 'react';
 import { DEMO, demoActivity, demoShown } from '@/lib/demo';
-import { supabase } from '@/lib/supabase';
 import { Icon, type IconName } from './icons';
 import { Keep } from './keep';
 import { stateOf } from '@/lib/format';
-import { sf, SfError, unanswered, type Session, type Shown } from '@/lib/sf';
+import { ask, sf, SfError, type Session, type Shown } from '@/lib/sf';
 
 // Pieces every dashboard page uses.
 
 /**
- * A page that reads. When a read fails it gives no page, only what went wrong: in sf-api's own words when it
+ * A page that reads. When a read fails it gives no page, only what went wrong: in the provider's own words when it
  * gave any (SfError), and otherwise in a sentence that is always true, with the rest in the server's log. The
  * page that is open then stays as it is (keep.tsx). Leaving for the sign-in page is not a failure, and goes on.
  */
@@ -24,20 +23,13 @@ export const kept = <P,>(Page: (props: P) => Promise<React.ReactNode>) => async 
   }
 };
 
-/** What a database function gives. One that failed: its own words, unless nothing answered. */
-async function read<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
-  const { data, error, status } = await (await supabase()).rpc(fn, args);
-  if (error) throw status && status < 500 ? new Error(error.message) : unanswered();
-  return data;
-}
-
-/** The database selects active and recent sessions before fetching their details. */
+/** The provider selects active and recent sessions before fetching their details. */
 async function dashboard(team?: string, project?: string): Promise<Session[]> {
   if (DEMO) {
     const { sessions } = await sf('ls', { n: 100 });
     return sessions.filter((s) => team ? s.team === team && (!project || s.project === project) : !s.owner);
   }
-  return read('app_now', { team_name: team ?? null, project_name: project || null });
+  return (await ask('app_now', { ...(team && { team }), ...(project && { project }) })).sessions;
 }
 
 export const personal = cache(() => dashboard());
@@ -45,13 +37,16 @@ export const teamSessions = dashboard;
 
 /** All that a session's page shows of it, in one read, or null when there is none this person may see. */
 export const shownSession = cache(async (session: string, before?: number): Promise<Shown | null> =>
-  DEMO ? demoShown(session) : read('app_session', { session, before: before ?? null }));
+  DEMO ? demoShown(session) : ask<Shown>('app_session', { id: session, ...(before && { before }) }).catch((err) => {
+    if (err instanceof SfError && err.status === 404) return null;
+    throw err;
+  }));
 
 type Activity = { count: number; recent: Pick<Session, 'id' | 'agent' | 'state' | 'title' | 'updated_at'>[] };
 
 export async function machineActivity(): Promise<Record<string, Activity>> {
   if (DEMO) return demoActivity();
-  return read('app_machine_activity');
+  return ask('app_activity');
 }
 
 /** Waits on the person who is signed in, not on a teammate. */

@@ -49,7 +49,7 @@ after(async () => {
 });
 
 const post = async (route: string, body: unknown = {}, token = local.session().access_token) => {
-  const res = await fetch(`${local.url}/functions/v1/${route}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const res = await fetch(`${local.url}/${route}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
   return { status: res.status, body: await res.json() as any };
 };
 const until = async <T>(what: string, look: () => Promise<T | undefined | false | null>): Promise<T> => {
@@ -59,8 +59,9 @@ const until = async <T>(what: string, look: () => Promise<T | undefined | false 
   }
   throw new Error(`never: ${what}\n${logs.join('\n')}`);
 };
-const status = async (id: string) => (await post('sf-api/status', { id })).body.session;
-const said = async (id: string) => (await post('sf-api/show', { id })).body.messages.map((m: any) => m.text);
+const tool = async (name: string, args: unknown = {}) => (await post('api/v1/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body.result.structuredContent ?? {};
+const status = async (id: string) => (await tool('status', { id })).session ?? {};
+const said = async (id: string) => ((await tool('show', { id })).messages ?? []).map((m: any) => m.text);
 
 test('nothing answers before sf local runs, and that says what to run', () => {
   assert.match(String(nothing), /^sf local is not running\. Start it .*: sf local$/);
@@ -72,7 +73,7 @@ test('an agent started here gets this machine\'s own sf, not the one of sf local
 });
 
 test('only the page and the agents that hold its token run anything', async () => {
-  for (const token of ['', 'x', local.session().refresh_token]) assert.equal((await post('sf-local/new', {}, token)).status, 401);
+  for (const token of ['', 'x', local.session().renew_token]) assert.equal((await post('sf-local/new', {}, token)).status, 401);
   for (const [command, why] of [['upgrade', /no upgrade/], ['constructor', /no constructor/], ['new', /agent is required/]] as const) {
     const r = await post(`sf-local/${command}`);
     assert.equal(r.status, 400);
@@ -99,7 +100,7 @@ test('a session is started, approved, written to, stopped, deleted and brought b
   assert.deepEqual([asks.what, asks.text], ['approval', 'Bash: rm -rf build']);
   // What it asks comes by itself, its title with the next upload.
   assert.equal(await until('its title', async () => (await status(id)).title), 'please RUN_TOOL', 'not the name sf finds it by');
-  const now = await (await fetch(`${local.url}/rest/v1/rpc/app_now`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${local.session().access_token}` }, body: JSON.stringify({ team_name: null, project_name: null }) })).json() as any;
+  const now = (await post('api/v1/app_now')).body.sessions;
   assert.equal(now[0].waiting.request, asks.request, 'on the list of what is going on too');
 
   assert.equal((await post('sf-local/approve', { id, request: 'other' })).status, 400, 'only what was shown is allowed');
@@ -115,12 +116,12 @@ test('a session is started, approved, written to, stopped, deleted and brought b
   assert.equal((await post('sf-local/rm', { id })).body.trashed, true, 'at once, though it was written to a moment ago');
   assert.equal(existsSync(file), false);
   assert.ok(existsSync(path.join(own, 'trash')), 'in the trash of sf itself');
-  assert.deepEqual((await post('sf-api/ls')).body.sessions, []);
+  assert.deepEqual((await tool('ls')).sessions, []);
   const [gone] = (await post('sf-local/restore')).body;
   assert.equal(gone.title, 'please RUN_TOOL');
   assert.equal((await post('sf-local/restore', { id: gone.id })).status, 200);
   assert.ok(existsSync(file));
-  assert.equal((await post('sf-api/ls')).body.sessions.length, 1);
+  assert.equal((await tool('ls')).sessions.length, 1);
 });
 
 test('sf mcp --local, as any agent starts it, has the sessions of this computer', async () => {

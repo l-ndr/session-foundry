@@ -2,7 +2,7 @@
 // In a checkout it builds it when Rust is installed; otherwise (and in an
 // installed package, which has no Rust sources) it downloads the one GitHub
 // built for this version, over https, or with gh for a fork that is private. It also puts the
-// redactor for the sf-api Edge Function (redact/, WebAssembly) next to that function, for sf-setup to deploy. --if-missing: only what this version doesn't have yet.
+// redactor for a provider (redact/, WebAssembly) there, which one that takes chats deploys with its API. --if-missing: only what this version doesn't have yet.
 // --all: the published programs for every system, for the npm package (prepack in package.json).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ const TARGETS = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win3
 const run = (cmd, args) => spawnSync(cmd, args, { cwd: here, stdio: 'inherit' });
 const version = readFileSync(path.join(here, 'Cargo.toml'), 'utf8').match(/^version = "(.+)"/m)[1];
 const WASM = 'wasm32-unknown-unknown';
-const wasmJs = path.join(here, '..', '..', 'setup', 'supabase', 'functions', 'sf-api', 'redact.wasm.js');
+const wasmJs = path.join(here, 'bin', 'redact.wasm.js');
 // Use the same repository that the package advertises, including in a fork.
 const pkg = JSON.parse(readFileSync(path.join(here, '../../package.json'), 'utf8'));
 const REPO = new URL(pkg.repository.url).pathname.slice(1).replace(/\.git$/, '');
@@ -111,7 +111,7 @@ function writeRedactor(from) {
   writeFileSync(wasmJs, `// ${version}, made by npm run native from cli/native/redact\nexport default '${readFileSync(from).toString('base64')}';\n`);
 }
 
-/** The same redactor for the sf-api Edge Function, as a module: base64, since a deployed function has no other files. */
+/** The same redactor for a provider's server, as a module: base64, since what is deployed there may have no other files. */
 async function redactor() {
   const dir = path.join(here, 'redact');
   // Rust alone can't build it: it needs the wasm target, which few have.
@@ -120,7 +120,7 @@ async function redactor() {
   let tmp;
   if (!root || !existsSync(root) || !build(dir, ['--target', WASM])) {
     const got = await download(['sf-redact.wasm']);
-    if (got.error) fail(`Could not build or download the redactor of sf-api (${got.error}). Run: rustup target add ${WASM}, then this again.`);
+    if (got.error) fail(`Could not build or download the redactor for a provider (${got.error}). Run: rustup target add ${WASM}, then this again.`);
     tmp = got.tmp;
     from = path.join(tmp, 'sf-redact.wasm');
   }

@@ -1257,15 +1257,24 @@
       },
       "LoginStartIn": {
         "type": "object",
-        "description": "Sends the person a one-time code. An address that may not sign in is denied.",
-        "required": [ "email" ],
-        "properties": { "email": { "type": "string" } }
+        "description": "Sends the person a one-time code. An address that may not sign in is denied. For a page, that a browser comes back to: `redirect` is the page's address and `challenge` its PKCE challenge (S256). With `with` (google, github, ...) in place of an email, the answer is the address to send the person to; a provider without that way in answers unsupported.",
+        "properties": {
+          "email": { "type": "string" },
+          "with": { "type": "string" },
+          "redirect": { "type": "string" },
+          "challenge": { "type": "string" }
+        }
       },
-      "LoginStartOut": { "type": "object", "properties": {} },
+      "LoginStartOut": { "type": "object", "properties": { "url": { "type": "string" } } },
       "LoginFinishIn": {
         "type": "object",
-        "description": "With `email`, `code` is what the person typed: the code, or the link the email had in its place. With `ticket`, what pair_claim gave.",
-        "properties": { "email": { "type": "string" }, "code": { "type": "string" }, "ticket": { "type": "string" } }
+        "description": "With `email`, `code` is what the person typed: the code, or the link the email had in its place. With `ticket`, what pair_claim gave. With `verifier`, `code` is what came back to the page.",
+        "properties": {
+          "email": { "type": "string" },
+          "code": { "type": "string" },
+          "ticket": { "type": "string" },
+          "verifier": { "type": "string" }
+        }
       },
       "SignIn": {
         "type": "object",
@@ -1523,7 +1532,8 @@
             "items": { "type": "string" },
             "description": "Only these fields of each, besides its id."
           },
-          "limit": { "type": "integer" },
+          "limit": { "type": "integer", "description": "This many over all parts of the answer." },
+          "page": { "type": "integer", "description": "This many in one part at most, for a list that is shown a page at a time." },
           "next": { "$ref": "#/components/schemas/Next" }
         }
       },
@@ -1839,6 +1849,8 @@
           "after": { "type": "integer" },
           "before": { "type": "integer" },
           "last": { "type": "integer", "description": "Only the newest so many events of each session. 0: none, but `seq` says where they are." },
+          "browser": { "$ref": "#/components/schemas/Id", "description": "Alone: the commands that this browser sent after `since`, oldest first." },
+          "since": { "$ref": "#/components/schemas/Time" },
           "next": { "$ref": "#/components/schemas/Next" }
         }
       },
@@ -1970,11 +1982,12 @@
       },
       "LiveIn": {
         "type": "object",
-        "description": "What to be told of: commands for a machine, replies for the caller, or one screen's own channel.",
+        "description": "What to be told of: commands for a machine, replies for the caller, one screen's own channel, or that sessions moved. That last has a topic more for each team, `moved:<team>`: what comes there names no session.",
         "properties": {
           "machine": { "$ref": "#/components/schemas/Id" },
           "replies": { "type": "boolean" },
-          "screen": { "type": "string" }
+          "screen": { "type": "string" },
+          "moved": { "type": "boolean" }
         }
       },
       "LiveOut": {
@@ -2079,7 +2092,11 @@
         }
       },
       "TrustRmOut": { "type": "object", "properties": {} },
-      "TeamIn": { "type": "object", "properties": { "team": { "type": "string" }, "unused_days": { "type": "integer" } } },
+      "TeamIn": {
+        "type": "object",
+        "description": "`unused_days` answers { unused } instead: who has a role and used nothing for so long. `access` answers { folders, access, depends, more }: who may see, read and steer what is in each of the team's folders.",
+        "properties": { "team": { "type": "string" }, "unused_days": { "type": "integer" }, "access": { "type": "boolean" } }
+      },
       "TeamInviteIn": {
         "type": "object",
         "required": [ "team", "email", "machine" ],

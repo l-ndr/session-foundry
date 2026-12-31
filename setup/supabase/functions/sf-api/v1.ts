@@ -26,7 +26,7 @@ const DIRECT = [
   'team', 'team_invite', 'team_join', 'team_put_team', 'team_put_project', 'team_put_session', 'team_put_group', 'team_put_role',
   'team_put_policy', 'team_put_machine', 'team_grant', 'team_rm_team', 'team_rm_member', 'team_rm_group', 'team_rm_role',
   'team_rm_project', 'team_rm_policy', 'team_check', 'team_log',
-  'skills', 'skills_show', 'skills_rm', 'skills_restore',
+  'skills', 'skills_show', 'skills_rm', 'skills_restore', 'app_now', 'app_session', 'app_activity',
 ];
 const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save'];
 /** The agents' door, which index.ts answers. An agent's program may send more at once than sf does. */
@@ -103,6 +103,8 @@ const signIn = (s: Json, user = s.user) => ({
   person: { id: user.id, ...(user.email && { email: user.email }) },
 });
 
+/** Ways to sign in that Supabase Auth has under another name: those it does not know itself. */
+const OTHERS: Record<string, string> = { claude: 'custom:claude' };
 const verify = (env: Env, body: Json) => auth(env, 'verify', { body });
 const words = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -117,6 +119,8 @@ async function finish(env: Env, given: Json): Promise<Json> {
     // <type>.<hash>, from pair_claim.
     const dot = ticket.indexOf('.');
     s = dot > 0 && (await verify(env, { type: ticket.slice(0, dot), token_hash: ticket.slice(dot + 1) }));
+  } else if (words(given.verifier)) {
+    s = await auth(env, 'token?grant_type=pkce', { body: { auth_code: code, code_verifier: words(given.verifier) } });
   } else if (/^https?:\/\//i.test(code)) {
     const link = URL.canParse(code) ? new URL(code) : undefined;
     const after = new URLSearchParams(link?.hash.slice(1));
@@ -185,8 +189,9 @@ async function claim(env: Env, given: Json): Promise<Json> {
 }
 
 /** The database function of that name, as the caller. Its answer goes back as it is, with the status it gave. */
-function database(env: Env, op: string, body: string, authz: string, trace: string | null): Promise<Response> {
-  return fetch(`${env.url}/rest/v1/rpc/sf_api_${op}`, {
+const database = (env: Env, op: string, body: string, authz: string, trace: string | null) => rpc(env, `sf_api_${op}`, body, authz, trace);
+function rpc(env: Env, fn: string, body: string, authz: string, trace: string | null): Promise<Response> {
+  return fetch(`${env.url}/rest/v1/rpc/${fn}`, {
     method: 'POST', body,
     headers: { apikey: env.anonKey, authorization: authz, 'content-type': 'application/json', ...(trace && { traceparent: trace }) },
   });
@@ -236,7 +241,7 @@ async function files(env: Env, op: string, given: Json, may: Json, authz: string
  * Supabase Realtime. The ticket is the caller's own sign-in: whether it may join a topic is for the policies on
  * realtime.messages to say (schema.sql); that it is a sign-in at all, the database has said (run).
  */
-function live(env: Env, given: Json, authz: string): Json {
+async function live(env: Env, given: Json, authz: string): Promise<Json> {
   const ticket = authz.slice('Bearer '.length);
   let who: Json;
   try {
@@ -244,6 +249,8 @@ function live(env: Env, given: Json, authz: string): Json {
   } catch {
     throw new Error('live: the access token is no JWT');
   }
+  // The person's own channel, and one for each team they are in: the database lists those it lets them listen to.
+  const moved: string[] = given.moved ? await rpc(env, 'app_topics', '{}', authz, null).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`app_topics: ${r.status}`)))) ?? [] : [];
   return {
     url: `${env.url.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
     ticket, expires: new Date(who.exp * 1000).toISOString(),
@@ -251,6 +258,7 @@ function live(env: Env, given: Json, authz: string): Json {
       ...(given.machine && { machine: `realtime:sf:${given.machine}` }),
       ...(given.replies && { replies: `realtime:sf-replies:${who.sub}` }),
       ...(given.screen && { screen: `realtime:sf-screen:${who.sub}:${given.screen}` }),
+      ...Object.fromEntries(moved.map((t) => [t.startsWith('app-team:') ? `moved:${t.slice('app-team:'.length)}` : 'moved', `realtime:${t}`])),
     },
   };
 }
@@ -271,9 +279,19 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
 
   if (op === 'login_start') {
     const email = words(given.email);
+    // Back to a page: Auth sends the browser there with a code that only who has the challenge's verifier can use.
+    const [redirect, challenge] = [words(given.redirect), words(given.challenge)];
+    if (given.with !== undefined || redirect) {
+      if (!URL.canParse(redirect) || !/^[\w-]{43}$/.test(challenge)) throw new No('invalid', 'Coming back to a page takes its address and a PKCE challenge.');
+    }
+    if (given.with !== undefined) {
+      if (!/^[a-z0-9_-]+$/.test(words(given.with))) throw new No('invalid', 'That is no way to sign in.');
+      const to = new URLSearchParams({ provider: OTHERS[given.with] ?? given.with, redirect_to: redirect, code_challenge: challenge, code_challenge_method: 's256' });
+      return Response.json({ url: `${env.url}/auth/v1/authorize?${to}` });
+    }
     if (!email) throw new No('invalid', 'Give the email to send a code to.');
     // The database lets only some emails make an account (sf_guard_signup), and Auth calls that a failure of its own.
-    const sent = await auth(env, 'otp', { body: { email, create_user: true }, refused: (said) => /Database error saving new user/i.test(said) });
+    const sent = await auth(env, redirect ? `otp?redirect_to=${encodeURIComponent(redirect)}` : 'otp', { body: { email, create_user: true, ...(redirect && { code_challenge: challenge, code_challenge_method: 's256' }) }, refused: (said) => /Database error saving new user/i.test(said) });
     if (!sent) throw new No('denied', `${email} has no account here and may not make one. Check the address, or ask whoever runs this to let it in: sf-setup --email, or an invitation to a team.`);
     return Response.json({});
   }
@@ -298,7 +316,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   if (op === 'logout') return await end(Boolean(given.others)), Response.json({});
   if (op === 'live') {
     const known = await database(env, 'ls', '{"ids":[]}', authz, null);
-    return known.ok ? Response.json(live(env, given, authz)) : new Response(await known.text(), { status: known.status, headers: { 'content-type': 'application/json' } });
+    return known.ok ? Response.json(await live(env, given, authz)) : new Response(await known.text(), { status: known.status, headers: { 'content-type': 'application/json' } });
   }
   if (DOOR.includes(op) || op === 'trust_token') return Response.json(await o.door(op, given, lasting || authz));
   if (lasting) given = FOR_TOKENS[op](given);

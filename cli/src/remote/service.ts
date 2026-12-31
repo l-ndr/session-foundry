@@ -17,7 +17,7 @@ import { connectServer } from './codex-server.js';
 import type { Nudges } from './realtime.js';
 import { Pipe, serve } from './screen.js';
 import { commandLine, runCommand } from '../mcp.js';
-import { APP_TOOLS } from '../../../setup/supabase/functions/sf-api/tools.js';
+import { APP_TOOLS } from '../../../api/tools.js';
 import { letInBy, openBrowserCommand, sealBrowserEvent, sealBrowserResult } from './browser.js';
 import { TranscriptFollower } from './follow.js';
 import { loadSealKey, teamName, trustedMachines, type DeviceKey, type SealKey, type TrustedMachine } from './device.js';

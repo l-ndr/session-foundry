@@ -18,6 +18,5 @@ cli/native/target/
 cli/native/redact/target/
 cli/native/bin/
 cli/native/THIRD_PARTY_LICENSES.txt
-setup/supabase/functions/sf-api/redact.wasm.js
 /setup/supabase/.temp/
 /setup/supabase/.branches/

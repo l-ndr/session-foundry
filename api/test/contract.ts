@@ -238,6 +238,9 @@ export function contract(name: string, open: () => Promise<Provider>) {
     } while (next);
     assert.deepEqual([...got].sort(), all.map((s) => s.record.id), 'each once');
     assert.equal((await ask('ls', { account: run, limit: 3 })).sessions.length, 3);
+    const first = await ask('ls', { account: run, order: 'updated', page: 2 });
+    const second = await ask('ls', { account: run, order: 'updated', page: 2, next: first.next });
+    assert.equal(new Set([...first.sessions, ...second.sessions].map((s) => s.id)).size, 4, 'a page at a time, and the list goes on');
     assert.deepEqual((await ask('ls', { account: run, not_machine: here })).sessions, []);
     assert.deepEqual((await ask('ls', { ids: [id('one')], agent: 'codex' })).sessions, [], 'every filter has to fit');
   });
@@ -473,6 +476,13 @@ export function contract(name: string, open: () => Promise<Provider>) {
     const { browsers } = await ask('trust', { browser: one });
     assert.deepEqual(browsers.map((b) => [b.id, b.name, b.machine_id, b.sig]), [[one, 'Safari on Mac', here, sig]]);
     assert.deepEqual((await ask('trust', {}, p.second)).browsers, []);
+    const sent = [randomUUID(), randomUUID()];
+    for (const c of sent) await ask('commands_send', { id: c, target_machine: here, sender_browser: one, body: 'sealed', sig: '' });
+    await ask('commands_send', { id: randomUUID(), target_machine: here, sender_browser: two, body: 'sealed', sig: '' });
+    const mine = await ask('replies', { browser: one, since: MADE });
+    assert.deepEqual([mine.commands.map((c) => [c.id, c.status]), mine.events], [sent.map((c) => [c, 'queued']), []]);
+    assert.deepEqual((await ask('replies', { browser: one, since: new Date(Date.now() + 3600_000).toISOString() })).commands, []);
+    assert.deepEqual((await ask('replies', { browser: one }, p.second)).commands, []);
     await ask('trust_rm', { kind: 'browser', id: one }, p.second);
     assert.equal((await ask('trust', {})).browsers.length, 2, 'nobody removes another\'s');
     await ask('trust_rm', { kind: 'browser', id: one });
@@ -526,6 +536,17 @@ export function contract(name: string, open: () => Promise<Provider>) {
     for (const [op, name] of [['team_rm_group', 'devs'], ['team_rm_role', 'reader'], ['team_rm_policy', 'none'], ['team_rm_project', 'pay'], ['team_rm_member', p.second.person.email!]] as const) await ask(op, { ...a, name });
     await ask('team_rm_team', a);
     assert.deepEqual((await ask('team', {})).teams, []);
+  });
+
+  it('answers the web app\'s pages, if it does', async () => {
+    if (!found.operations.includes('app_now')) return;
+    await ask('store_write', { sessions: [session('page', { messages: [said(0, 'hi'), said(1, 'hello')] })] });
+    assert.ok((await ask('app_now', {})).sessions.some((s) => s.id === id('page')));
+    const page: any = await ask('app_session', { id: id('page'), limit: 1 });
+    assert.deepEqual([page.session.id, page.messages.length], [id('page'), 1]);
+    assert.ok((await ask('app_activity', {}))[here]);
+    assert.equal(await refused('app_session', { id: id('page') }, p.second), 'not_found');
+    assert.ok(!(await ask('app_now', {}, p.second)).sessions.some((s) => s.id === id('page')));
   });
 
   it('keeps skills with the versions before, if it has them', async () => {

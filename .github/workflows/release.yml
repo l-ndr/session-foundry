@@ -43,7 +43,7 @@ jobs:
         run: |
           node --input-type=module -e '
             import { writeFileSync } from "node:fs";
-            import wasm from "./setup/supabase/functions/sf-api/redact.wasm.js";
+            import wasm from "./cli/native/bin/redact.wasm.js";
             writeFileSync(process.argv[1], Buffer.from(wasm, "base64"));' "$RUNNER_TEMP/sf-redact.wasm"
           for file in cli/native/bin/*/sf-check* "$RUNNER_TEMP/sf-redact.wasm"; do
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \

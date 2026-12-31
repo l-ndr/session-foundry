@@ -3475,11 +3475,11 @@ end $$;
 
 -- One answer's worth of rows: `docs` in order, one more than fits by number if there are more, and for each
 -- the key it can be gone on from. `next` also says how many were given, since `wanted` counts over all parts.
-create or replace function public.sf_call_page(what text, docs jsonb[], keys jsonb[], given integer, wanted integer) returns jsonb
+create or replace function public.sf_call_page(what text, docs jsonb[], keys jsonb[], given integer, wanted integer, part integer default 1000) returns jsonb
 language sql immutable set search_path = '' as $$
   with r as (
     select d.doc, d.i, sum(octet_length(d.doc::text) + 2) over (order by d.i) as size from unnest(docs) with ordinality d(doc, i)
-  ), fit as (select r.doc, r.i from r where r.i <= least(1000, wanted - given) and (r.i = 1 or r.size <= 950000)),
+  ), fit as (select r.doc, r.i from r where r.i <= least(1000, part, wanted - given) and (r.i = 1 or r.size <= 950000)),
   n as (select count(*)::integer as n from fit)
   select jsonb_build_object(what, coalesce((select jsonb_agg(fit.doc order by fit.i) from fit), '[]'))
     || case when n.n < cardinality(docs) and given + n.n < wanted then jsonb_build_object('next', jsonb_build_array(given + n.n, keys[n.n])::text) else '{}' end
@@ -3689,8 +3689,8 @@ begin
     ', ' || ranked || '::text', coalesce(ranked || ' desc, s.id desc', '(s.id || '''')'), case when ($1 ->> 'deleted')::boolean then 'not' else '' end, fit)
   into docs, keys
   using $1, public.sf_call_list($1 -> 'ids'), public.sf_call_list($1 -> 'machines')::uuid[], public.sf_call_list($1 -> 'states'), (select auth.uid()), at,
-    least(1000, wanted - given) + 1;
-  return public.sf_call_page('sessions', coalesce(docs, '{}'), keys, given, wanted);
+    least(1000, greatest(coalesce(($1 ->> 'page')::integer, 1000), 1), wanted - given) + 1;
+  return public.sf_call_page('sessions', coalesce(docs, '{}'), keys, given, wanted, greatest(coalesce(($1 ->> 'page')::integer, 1000), 1));
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;
@@ -4061,6 +4061,15 @@ begin
   perform public.sf_call_start($1);
   at := ($1 ->> 'next')::jsonb;
   given := coalesce((at ->> 0)::integer, 0);
+  if $1 ->> 'browser' is not null then
+    -- Its own alone: the policy shows no other person's, and what it sent only it can read.
+    select array_agg(x.doc order by x.created_at, x.id), array_agg(jsonb_build_array(x.created_at, x.id) order by x.created_at, x.id) into docs, keys from (
+      select c.created_at, c.id, jsonb_strip_nulls(to_jsonb(c) - array['owner_id', 'updated_at']) as doc from public.sf_commands c
+      where c.owner_id = me and c.sender_browser = ($1 ->> 'browser')::uuid and c.created_at > coalesce(($1 ->> 'since')::timestamptz, '-infinity')
+        and (at is null or (c.created_at, c.id) > ((at -> 1 ->> 0)::timestamptz, (at -> 1 ->> 1)::uuid))
+      order by c.created_at, c.id limit 1001) x;
+    return jsonb_build_object('events', '[]'::jsonb) || public.sf_call_page('commands', coalesce(docs, '{}'), keys, given, public.sf_call_wanted('{}'));
+  end if;
   names := public.sf_call_list($1 -> 'sessions');
   asked := public.sf_call_list($1 -> 'commands');
   mine := ($1 ->> 'reader_machine')::uuid;
@@ -4282,7 +4291,7 @@ do $do$
 declare op record;
 begin
   for op in select * from (values
-    ('team', $$case when q ->> 'unused_days' is null then public.sf_permission_ls(t) else jsonb_build_object('unused', public.sf_permission_unused(t, (q ->> 'unused_days')::integer)) end$$),
+    ('team', $$case when (q ->> 'access')::boolean then public.app_team_access(t) when q ->> 'unused_days' is null then public.sf_permission_ls(t) else jsonb_build_object('unused', public.sf_permission_unused(t, (q ->> 'unused_days')::integer)) end$$),
     ('team_invite', $$public.sf_permission_member(t, q ->> 'email', m)$$),
     ('team_join', $$public.sf_permission_member(t, 'me', m)$$),
     ('team_put_team', $$public.sf_permission_team(t, m, q ->> 'base', null, q ->> 'domain')$$),
@@ -4413,6 +4422,38 @@ language plpgsql security invoker set search_path = '' as $$
 begin
   perform public.sf_call_start($1);
   return public.sf_call_skill($1, false);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Pages for the web app (optional group): each is one of the app_ functions below.
+create or replace function public.sf_api_app_now(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return jsonb_build_object('sessions', public.app_now($1 ->> 'team', $1 ->> 'project'));
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+create or replace function public.sf_api_app_session(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+declare shown jsonb;
+begin
+  perform public.sf_call_start($1);
+  shown := public.app_session($1 ->> 'id', public.sf_call_wanted($1, 20), ($1 ->> 'before')::integer);
+  if shown is null then perform public.sf_call_refuse('not_found', 'There is no such session.'); end if;
+  return shown;
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+create or replace function public.sf_api_app_activity(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.app_machine_activity();
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;

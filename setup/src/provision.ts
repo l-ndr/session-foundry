@@ -43,9 +43,13 @@ export function supabaseFile(...parts: string[]): string {
   return readFileSync(path.join(PACKAGE_ROOT, 'setup', 'supabase', ...parts), 'utf8');
 }
 
+/** The list of tools, which sf has too, is not in the function's folder here; where it runs, all its files are in one. */
 export function functionSource(slug: string): string {
-  return supabaseFile('functions', slug, 'index.ts');
+  return supabaseFile('functions', slug, 'index.ts').replace("'../../../../api/tools.ts'", "'./tools.ts'");
 }
+
+/** sf's redactor for sf-api (WebAssembly), which npm run native puts beside the native programs. */
+export const redactor = () => readFileSync(path.join(PACKAGE_ROOT, 'cli', 'native', 'bin', 'redact.wasm.js'), 'utf8');
 
 // A checkout may still have the previous release's generated module. Check the
 // version and the compiled interface without executing JavaScript from the file.
@@ -175,10 +179,11 @@ function functionForm(slug: string): FormData {
   form.append('file', new Blob([functionSource(slug)], { type: 'application/typescript' }), 'index.ts');
   if (slug === 'sf-api') {
     const version = String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version);
-    for (const f of ['tools.ts', 'v1.ts']) form.append('file', new Blob([supabaseFile('functions', slug, f).replace('{{version}}', version)], { type: 'application/typescript' }), f);
+    const own = { 'tools.ts': readFileSync(path.join(PACKAGE_ROOT, 'api', 'tools.ts'), 'utf8'), 'v1.ts': supabaseFile('functions', slug, 'v1.ts').replace('{{version}}', version) };
+    for (const [f, text] of Object.entries(own)) form.append('file', new Blob([text], { type: 'application/typescript' }), f);
     const name = 'redact.wasm.js';
     try {
-      const text = supabaseFile('functions', slug, name);
+      const text = redactor();
       checkRedactor(text);
       form.append('file', new Blob([text], { type: 'application/javascript' }), name);
     } catch {

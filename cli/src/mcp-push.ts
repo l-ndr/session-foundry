@@ -13,7 +13,7 @@
  * subscriptions, and what they would have said is in sf replies and sf inbox.
  */
 import { randomUUID } from 'node:crypto';
-import { toolResult } from '../../setup/supabase/functions/sf-api/tools.js';
+import { toolResult } from '../../api/tools.js';
 
 /** A JSON-RPC error the caller gets as it is. */
 class RpcError extends Error {

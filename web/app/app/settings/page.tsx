@@ -4,10 +4,9 @@ import { kept, PageHead } from '@/components/dash';
 import { Group, Row } from '@/components/rows';
 import { signOut } from '@/app/login/actions';
 import { DataSettings, PlanSettings } from '@/edition';
-import { listBrowsers } from '@/lib/browsers';
 import { ago } from '@/lib/format';
 import { me } from '@/lib/sf';
-import { listTokens } from '@/lib/tokens';
+import { access } from '@/lib/trust';
 import { dropBrowser, dropToken } from './actions';
 import { NewToken } from './new-token';
 
@@ -17,7 +16,8 @@ import { NewToken } from './new-token';
 export const metadata: Metadata = { title: 'Settings' };
 
 export default kept(async function Settings({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const [{ email }, tokens, browsers, asked] = await Promise.all([me(), listTokens(), listBrowsers(), searchParams]);
+  const [{ email }, may, asked] = await Promise.all([me(), access(), searchParams]);
+  const { browsers, tokens } = may ?? { browsers: [], tokens: [] };
   return (
     <>
       <PageHead title="Settings" />
@@ -28,7 +28,7 @@ export default kept(async function Settings({ searchParams }: { searchParams: Pr
 
       <PlanSettings {...asked} />
 
-      <Group name="Access" id="access">
+      {may && <Group name="Access" id="access">
         {browsers.filter((b) => !tokens.some((t) => t.app === b.id)).map((b) => (
           <Row key={b.id} name={b.name} text={`Browser that can write to your sessions and attach, added ${ago(b.created_at)}`}>
             <form action={dropBrowser}><input type="hidden" name="id" value={b.id} /><button className="button sm" aria-label={`Remove ${b.name}`}>Remove</button></form>
@@ -49,7 +49,7 @@ export default kept(async function Settings({ searchParams }: { searchParams: Pr
           <div><h3>New token</h3><p>For a script that reads your sessions. It stops working after 90 days unused. <Link href="/app/docs#api" className="link">How to use it</Link></p></div>
           <NewToken />
         </div>
-      </Group>
+      </Group>}
 
       <Group name="Your data">
         <Row name="Download" text="Download your sessions, messages, documents, skills and machines as JSON Lines. Whole transcripts, if you sync them, make it much larger.">

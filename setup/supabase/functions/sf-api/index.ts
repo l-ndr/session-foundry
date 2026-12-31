@@ -65,7 +65,7 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
-import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from './tools.ts';
+import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from '../../../../api/tools.ts';
 import { No, tooMany, v1, type Lasting } from './v1.ts';
 
 type Json = Record<string, any>;

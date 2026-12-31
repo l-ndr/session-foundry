@@ -1,6 +1,6 @@
 // Starts the web app on this computer: npm start. It needs no settings. The
-// Supabase project is the one sf is signed in to here, read from sf's own
-// file, and both values in it are public by design. It builds the app the first
+// provider is the one sf is signed in to here, whose address is in sf's own
+// file. It builds the app the first
 // time and after a change, and only this computer can open it: at 127.0.0.1, by
 // number, since where the name localhost means ::1 first, whatever listens there
 // would get the sign-in link.
@@ -29,17 +29,24 @@ function sfState() {
   return path.join(process.env.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'session-foundry');
 }
 
-function project() {
-  let saved = {};
-  try {
-    saved = JSON.parse(readFileSync(path.join(sfState(), 'supabase.json'), 'utf8'));
-  } catch {
-    // Not signed in here.
+/** Where the provider answers, as loadProvider in cli/src/sync/provider.ts finds it. */
+function provider() {
+  const read = (file) => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      return undefined; // not signed in here, or not that way
+    }
+  };
+  let address = process.env.SF_PROVIDER || read(path.join(sfState(), 'provider.json'))?.address;
+  if (!address) {
+    // A machine that signed in before providers had addresses.
+    const known = read(path.join(here, '..', 'cli', 'src', 'sync', 'known.json'));
+    const saved = known && read(path.join(sfState(), known.settings));
+    address = saved?.address ?? (saved?.url && saved.url.replace(/\/+$/, '') + known.path);
   }
-  const url = process.env.SF_SUPABASE_URL || saved.url;
-  const key = process.env.SF_SUPABASE_ANON_KEY || saved.anonKey;
-  if (!url || !key) stop('sf is not signed in on this computer. Run sf-setup for a new Supabase project, or sf login to join yours, then npm start again.\nTo look around with sample sessions: npm run demo');
-  return { NEXT_PUBLIC_SUPABASE_URL: url, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: key };
+  if (!address) stop('sf is not signed in on this computer. Run sf setup to set up a provider of your own, or sf login <address> to join one, then npm start again.\nTo look around with sample sessions: npm run demo');
+  return { SF_PROVIDER: address };
 }
 
 /** When the newest file of the app changed. */
@@ -50,11 +57,11 @@ function newest(at) {
 
 const bin = path.join(here, 'node_modules', 'next', 'dist', 'bin', 'next');
 if (!existsSync(bin)) stop('Run npm install in this folder first.');
-const settings = mode === 'demo' ? { SF_DEMO: process.env.SF_DEMO || '1' } : project();
+const settings = mode === 'demo' ? { SF_DEMO: process.env.SF_DEMO || '1' } : provider();
 const run = { cwd: here, stdio: 'inherit', env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', ...settings } };
 
 if (!mode) {
-  // The build has the project's address in it, so another project is another build.
+  // The build has the provider's address in it, so another provider is another build.
   const stamp = path.join(here, '.next', 'sf-start.json');
   const parts = ['app', 'components', 'edition', 'lib', 'public', 'next.config.ts', 'proxy.ts', 'package-lock.json'];
   const want = JSON.stringify([settings, Math.max(...parts.map((p) => newest(path.join(here, p))))]);

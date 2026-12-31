@@ -2,6 +2,8 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
+import { join, type Channel, type Live } from '@/lib/channel';
+import { ask } from '@/lib/live';
 
 /** With the channel open, a page is read without being told only this often: should a word have been lost. */
 const QUIET_MS = 5 * 60_000;
@@ -10,13 +12,13 @@ const QUIET_MS = 5 * 60_000;
 function gap(path: string, moved?: string[]) {
   const open = /^\/app\/s\/([^/]+)/.exec(path)?.[1];
   if (open && moved?.includes(decodeURIComponent(open))) return 4000;
-  // Without ids it is a teammate's, or the project's setup is older: it may be the one that is open.
+  // Without ids it is a teammate's: it may be the one that is open.
   return path === '/app' || path.startsWith('/app/team') || (open && !moved) ? 10_000 : 30_000;
 }
 
 /**
- * Keeps the page current. The database says when one of the person's sessions,
- * or their team's, moved (app_session_moved), and the page reads again: at once after a
+ * Keeps the page current. The provider says when one of the person's sessions,
+ * or their team's, moved (`live`), and the page reads again: at once after a
  * quiet while, and then with a gap, so that a burst is one read. Only the ids of the person's own
  * sessions go through that channel. Without it the page reads every so often. A tab nobody looks at reads
  * nothing until it is looked at again, and then only if something moved.
@@ -31,8 +33,6 @@ export function Refresh({ live, every = 60 }: { live: boolean; every?: number })
     let due = Infinity;
     let soon: ReturnType<typeof setTimeout> | undefined;
     let missed = false;
-    let topics: string[] = [];
-    const joined = new Set<string>();
     const read = () => {
       clearTimeout(soon);
       due = Infinity;
@@ -48,36 +48,38 @@ export function Refresh({ live, every = 60 }: { live: boolean; every?: number })
       clearTimeout(soon);
       soon = setTimeout(read, due - Date.now());
     };
-    const old = () => Date.now() - last > (topics.length && joined.size === topics.length ? QUIET_MS : every * 900);
+    const old = () => Date.now() - last > (channel ? QUIET_MS : every * 900);
     const look = () => { if (document.visibilityState === 'visible' && (missed || old())) read(); };
     const timer = setInterval(look, every * 1000);
     document.addEventListener('visibilitychange', look);
 
     let gone = false;
-    let close = () => {};
-    if (live) (async () => {
-      const { createBrowserClient } = await import('@supabase/ssr');
-      // The same client as lib/live.ts makes, so with the same cookies.
-      const db = createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { cookieOptions: { secure: location.protocol === 'https:' } });
-      const { data } = await db.rpc('app_topics');
-      if (gone || !Array.isArray(data)) return;
-      topics = data;
-      await db.realtime.setAuth();
-      if (gone) return;
-      for (const t of topics) {
-        db.channel(t, { config: { private: true } }).on('broadcast', { event: 'moved' }, ({ payload }) => moved(payload?.sessions)).subscribe((status) => {
-          if (status === 'SUBSCRIBED') {
-            joined.add(t);
-            if (missed) look();
-          } else if (joined.delete(t)) missed = true; // whatever moves until it is back goes unheard
+    let channel: Channel | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const listen = async (tries = 0): Promise<void> => {
+      const lost = () => {
+        channel = undefined;
+        missed = true; // whatever moves until it is back goes unheard
+        if (!gone) again = setTimeout(() => void listen(tries + 1), Math.min(5000 * 2 ** tries, QUIET_MS) * (0.5 + Math.random()));
+      };
+      try {
+        const got = await join(() => ask<Live>('live', { moved: true }), (event, payload) => void (event === 'moved' && moved(payload?.sessions)), () => {
+          tries = 0;
+          lost();
         });
+        if (gone) return got.close();
+        channel = got;
+        if (missed) look();
+      } catch {
+        lost(); // still read every so often
       }
-      close = () => void db.removeAllChannels();
-    })().catch(() => {}); // still read every so often
+    };
+    if (live) void listen();
 
     return () => {
       gone = true;
-      close();
+      channel?.close();
+      clearTimeout(again);
       clearInterval(timer);
       clearTimeout(soon);
       document.removeEventListener('visibilitychange', look);

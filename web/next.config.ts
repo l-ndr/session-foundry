@@ -1,21 +1,22 @@
 import type { NextConfig } from 'next';
 
 // What a page may load, where it may send, and who may show it. Scripts, styles and
-// images come from this site only, requests go to this site and the Supabase project
-// only, a form posts to this site only, and nobody can put the site in a frame (a
+// images come from this site only, requests go to this site
+// only, but for the provider's live updates (lib/channel.ts), which are on its own site, a form posts to this site only, and nobody can put the site in a frame (a
 // person could be led to press a button without seeing it). Next.js writes its own
 // scripts into the page, hence 'unsafe-inline': the policy does not stop a script that
 // got onto a page from running, or from sending the browser to another address.
 // A form that the site answers by sending the browser to another one counts as posted
 // there. So signing in with Google and the like (app/login) goes through the page's
 // scripts, and is refused where they are off.
-const supabase = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
+const provider = process.env.SF_PROVIDER;
+const live = provider && URL.canParse(provider) ? new URL(provider).origin.replace(/^http/, 'ws') : '';
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
-  `connect-src 'self' ${supabase} ${supabase.replace(/^http/, 'ws')}`.trim(),
+  `connect-src 'self' ${live}`.trim(),
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",

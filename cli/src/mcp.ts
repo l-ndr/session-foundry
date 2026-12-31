@@ -3,10 +3,10 @@
  * (claude mcp add sf -- sf mcp). One command, one tool: every tool has its
  * command's name (sf skills show is skills_show) and takes that command's
  * arguments and flags (a long flag's dashes are underscores); cli/test/commands.test.ts
- * checks it. The tools that only read what is in the cloud live in the sf-api
- * Edge Function (setup/supabase/functions/sf-api); this passes each JSON-RPC line to
+ * checks it. The tools that only read what is in the cloud are the
+ * provider's own (`mcp` in api/openapi.json); this passes each JSON-RPC line to
  * it with this machine's sign-in and writes the answer back. The ones in TOOLS
- * (tools.ts there, since an app that connects to sf-api has some of them too)
+ * (api/tools.ts, since an app that connects to the provider has some of them too)
  * need the machine: remote commands are signed by its device key and encrypted
  * with the content key, and what a session says is decrypted with it. Each
  * runs the command itself, with --json, so a tool can't do more, or anything
@@ -33,7 +33,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../setup/supabase/functions/sf-api/tools.js';
+import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../api/tools.js';
 import { Events, Tasks, type Need } from './mcp-push.js';
 import type { Api } from './sync/api.js';
 import { cliFile } from './util.js';
@@ -104,7 +104,7 @@ const MODERN = '2026-07-28';
 const LEGACY = '2025-11-25';
 const META = 'io.modelcontextprotocol/';
 
-/** What the chat needs to know to run the others, after what sf-api says of the tools. */
+/** What the chat needs to know to run the others, after what the provider says of the tools. */
 const CHAT =
   `${RUNNING} ` +
   'send, new, approve, deny, stop and upgrade return at once; the reply comes as the result of the task where your client takes tasks, else ask replies. ' +

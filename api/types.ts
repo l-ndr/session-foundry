@@ -57,11 +57,15 @@ export interface ApiError {
 
 // ---- Signing in ----
 
-/** Sends the person a one-time code. An address that may not sign in is denied. */
-export interface LoginStartIn { email: string }
-export interface LoginStartOut {}
-/** With `email`, `code` is what the person typed: the code, or the link the email had in its place. With `ticket`, what pair_claim gave. */
-export interface LoginFinishIn { email?: string; code?: string; ticket?: string }
+/**
+ * Sends the person a one-time code. An address that may not sign in is denied.
+ * For a page, that a browser comes back to: `redirect` is the page's address and `challenge` its PKCE challenge (S256).
+ * With `with` (google, github, ...) in place of an email, the answer is the address to send the person to.
+ */
+export interface LoginStartIn { email?: string; with?: string; redirect?: string; challenge?: string }
+export interface LoginStartOut { url?: string }
+/** With `email`, `code` is what the person typed: the code, or the link the email had in its place. With `ticket`, what pair_claim gave. With `verifier`, `code` is what came back to the page. */
+export interface LoginFinishIn { email?: string; code?: string; ticket?: string; verifier?: string }
 export interface SignIn {
   access_token: string;
   /** Works once: login_renew gives the next one. */
@@ -217,7 +221,10 @@ export interface LsIn {
   order?: 'id' | 'updated' | 'state';
   /** Only these fields of each, besides its id. */
   fields?: string[];
+  /** This many over all parts of the answer. */
   limit?: number;
+  /** This many in one part at most, for a list that is shown a page at a time. */
+  page?: number;
   next?: Next;
 }
 export interface LsOut { sessions: Session[]; next?: Next }
@@ -375,6 +382,9 @@ export interface RepliesIn {
   before?: number;
   /** Only the newest so many events of each session. 0: none, but `seq` says where they are. */
   last?: number;
+  /** Alone: the commands that this browser sent after `since`, oldest first. */
+  browser?: Id;
+  since?: Time;
   next?: Next;
 }
 /** Events are oldest first. `seq`, with `last: 0`: the newest one's, or 0, to ask for what comes `after` it. */
@@ -406,8 +416,11 @@ export interface FilesRmOut { kept: string[] }
 
 // ---- Live: to be told at once ----
 
-/** What to be told of: commands for a machine, replies for the caller, or one screen's own channel. */
-export interface LiveIn { machine?: Id; replies?: boolean; screen?: string }
+/**
+ * What to be told of: commands for a machine, replies for the caller, one screen's own channel, or that sessions moved. That
+ * last has a topic more for each team, `moved:<team>`: what comes there names no session.
+ */
+export interface LiveIn { machine?: Id; replies?: boolean; screen?: string; moved?: boolean }
 /**
  * A WebSocket's address, what lets its holder in, and the topic of each thing asked for, by its name in LiveIn.
  * sf makes no topic itself, and asks again before `expires`. The messages are LiveFrame.
@@ -449,8 +462,11 @@ export interface TrustRmOut {}
 
 // ---- Teams: the provider decides who may do what, and says why not ----
 
-/** `unused_days` answers { unused } instead: who has a role and used nothing for so long. */
-export interface TeamIn { team?: string; unused_days?: number }
+/**
+ * `unused_days` answers { unused } instead: who has a role and used nothing for so long. `access` answers { folders, access,
+ * depends, more }: who may see, read and steer what is in each of the team's folders.
+ */
+export interface TeamIn { team?: string; unused_days?: number; access?: boolean }
 export interface TeamInviteIn { team: string; email: string; machine: Id }
 export interface TeamJoinIn { team: string; machine: Id }
 export interface TeamPutTeamIn { team: string; machine: Id; base?: string; domain?: string }

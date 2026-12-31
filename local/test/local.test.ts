@@ -63,37 +63,44 @@ const ask = (route: string, o: { method?: string; body?: unknown; as?: string; p
     headers: { 'content-type': 'application/json', ...(o.as !== '' && { authorization: `Bearer ${o.as ?? token}` }), ...(o.prefer && { prefer: o.prefer }) },
     body: o.body === undefined ? undefined : JSON.stringify(o.body),
   });
-const api = async (op: string, body: unknown = {}) => (await ask(`/functions/v1/sf-api/${op}`, { body })).json() as Promise<any>;
+/** An operation of the API, as the uploader and the app ask it. */
+const call = async (op: string, body: unknown = {}) => (await ask(`/api/v1/${op}`, { body })).json() as Promise<any>;
+/** What an agent is told. */
+const tool = async (name: string, args: unknown = {}) => {
+  const { result } = await call('mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  assert.ok(!result.isError, JSON.stringify(result));
+  return result.structuredContent;
+};
 
 test('the uploader fills it, and the app reads it back with secrets removed', async () => {
   const r = await nativePush({});
   assert.deepEqual([r.sessions, r.failed, r.files], [1, [], 1]);
-  const { sessions } = await api('ls');
+  const { sessions } = await tool('ls');
   assert.equal(sessions.length, 1);
   const [s] = sessions;
   assert.match(s.title, /zebra/);
   assert.equal(s.attach, null, 'nothing here can attach');
   assert.equal(s.ref, id, 'a terminal knows it by the id of the agent');
-  const { messages, session } = await api('show', { id: s.id });
+  const { messages, session } = await tool('show', { id: s.id });
   assert.deepEqual(messages.map((m: any) => m.role), ['user', 'assistant']);
   // What sf-api asks the database before it shows a last message or a plan, and before it makes a token.
   assert.match(session.last_message, /docs\/plan\.md/);
   assert.deepEqual(await (await ask('/rest/v1/rpc/sf_readable_sessions', { body: { sessions: [s.id, 'none'] } })).json(), [{ id: s.id }]);
   assert.ok((await (await ask('/rest/v1/rpc/sf_actions', { body: {} })).json()).includes('sf:ListSessions'));
   assert.doesNotMatch(JSON.stringify(messages), new RegExp(secret));
-  assert.equal((await api('status', { id: s.id })).online, true);
-  assert.equal((await (await ask('/rest/v1/rpc/app_now', { body: { team_name: null, project_name: null } })).json())[0].ref, id);
-  const page = await (await ask('/rest/v1/rpc/app_session', { body: { session: s.id, before: null } })).json() as any;
+  assert.equal((await tool('status', { id: s.id })).online, true);
+  assert.equal((await call('app_now')).sessions[0].ref, id);
+  const page = await call('app_session', { id: s.id });
   assert.deepEqual([page.session.ref, page.session.attach, page.messages.length, page.files.length, page.more, page.online], [id, null, 2, 1, false, true]);
 
-  const found = await api('search', { text: 'zebra' });
+  const found = await tool('search', { text: 'zebra' });
   assert.deepEqual([found.mode, found.hits.map((h: any) => h.session.id)], ['keyword', [s.id]]);
-  assert.equal((await api('search', { text: 'walrus' })).hits.length, 0);
+  assert.equal((await tool('search', { text: 'walrus' })).hits.length, 0);
 
-  const [f] = (await api('files', { id: s.id })).files;
-  assert.match((await api('files', { id: s.id, path: f.path })).text, /Quokkas/);
-  const [{ name }] = await (await ask(`/rest/v1/sf_files?select=name&session_id=eq.${s.id}`)).json();
-  const [link] = (await api('storage_links', { id: s.id, file: name })).links;
+  const [f] = (await tool('files', { id: s.id })).files;
+  assert.match((await tool('files', { id: s.id, path: f.path })).text, /Quokkas/);
+  const [{ name }] = (await call('files', { session_id: s.id })).files;
+  const [{ url: link }] = (await call('files_get', { session_id: s.id, what: 'documents', names: [name] })).links;
   assert.equal((await fetch(link)).status, 200, 'the link is enough by itself');
   assert.equal((await fetch(link.replace(/.$/, (c: string) => (c === 'A' ? 'B' : 'A')))).status, 400);
   if (process.platform !== 'win32') assert.equal(statSync(files).mode & 0o077, 0);
@@ -103,20 +110,21 @@ test('a session that goes on is brought up to date, and one that did not is left
   assert.equal((await nativePush({})).sessions, 0);
   writeFileSync(transcript, readFileSync(transcript, 'utf8') + line('user', 'Now add the walrus') + line('assistant', [{ type: 'text', text: 'Added.' }]));
   assert.equal((await nativePush({})).sessions, 1);
-  assert.equal((await api('search', { text: 'walrus' })).hits.length, 1);
+  assert.equal((await tool('search', { text: 'walrus' })).hits.length, 1);
 });
 
 test('only with a token it signed, and only by its own address', async () => {
   const [head, body, sig] = token.split('.');
   const later = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), exp: 9e9 })).toString('base64url');
-  for (const as of ['', 'x', `${head}.${later}.${sig}`, local.session().refresh_token]) {
+  for (const as of ['', 'x', `${head}.${later}.${sig}`, local.session().renew_token]) {
     assert.equal((await ask('/rest/v1/sf_sessions?select=id', { as })).status, 401);
-    assert.equal((await ask('/functions/v1/sf-api/ls', { as, body: {} })).status, 401);
+    assert.equal((await ask('/api/v1/ls', { as, body: {} })).status, 401);
+    assert.equal((await ask('/api/v1/mcp', { as, body: {} })).status, 401);
     assert.equal((await ask('/storage/v1/object/sf-traces/a/b', { as })).status, 401);
     assert.equal((await ask('/auth/v1/user', { as })).status, 401);
   }
-  assert.equal((await ask('/auth/v1/verify', { as: '', body: { token_hash: 'guess', type: 'email' } })).status, 403);
-  assert.equal((await (await ask('/auth/v1/verify', { as: '', body: { token_hash: local.linkToken, type: 'email' } })).json()).token_type, 'bearer');
+  assert.equal((await ask('/api/v1/login_finish', { as: '', body: { ticket: 'guess' } })).status, 403);
+  assert.equal((await (await ask('/api/v1/login_finish', { as: '', body: { ticket: local.linkToken } })).json()).person.id, local.session().person.id);
   const other = await new Promise((ok, fail) => request({ port: local.port, host: '127.0.0.1', path: '/rest/v1/sf_sessions?select=id', headers: { host: `evil.example:${local.port}`, authorization: `Bearer ${token}` } }, (r) => ok(r.resume().statusCode)).on('error', fail).end());
   assert.equal(other, 404);
 });
@@ -124,7 +132,7 @@ test('only with a token it signed, and only by its own address', async () => {
 test('a file outside the folder has no name here', async () => {
   for (const name of ['..%2f..%2fstate%2fsf', '%2e%2e/%2e%2e/key', 'a', 'a/.key']) {
     assert.equal((await ask(`/storage/v1/object/sf-traces/${name}`)).status, 404, name);
-    assert.equal((await ask(`/storage/v1/object/sf-traces/${name}`, { body: { x: 1 } })).status, 404, name);
+    assert.ok((await ask(`/api/files/${name}?token=9999999999.x`)).status >= 400, name);
   }
 });
 
@@ -140,11 +148,12 @@ test('requests become SQL that takes values only as values', async () => {
   assert.equal((await ask('/rest/v1/sf_nothing?select=id')).status, 404);
   assert.equal((await ask('/rest/v1/rpc/sf_nothing', { body: {} })).status, 404);
   assert.equal((await ask('/rest/v1/sf_sessions?select=id&limit=1', { prefer: 'count=exact' })).headers.get('content-range'), '0-0/1');
+  assert.equal((await ask('/rest/v1/sf_sessions?id=eq.x', { method: 'DELETE' })).status, 405, 'it only reads');
   // The rules of the schema hold here too: this table has no policy.
   assert.equal((await ask('/rest/v1/sf_allowed_emails?select=email')).status, 403);
 });
 
-test('ls pages on past a session dated any time Postgres holds, and its cursor works in an address', async () => {
+test('ls pages on past a session dated any time Postgres holds', async () => {
   // A row is its owner's to write, so its time can be any of these. Dated by hand here, newest first.
   const times = ['infinity', '294276-12-31 23:59:59.999999+00', '10000-01-01 00:00:00+00', '2026-12-18 10:00:00.123456+00', '2026-12-18 10:00:00.123455+00',
     '2026-12-18 10:00:00.123455+00', '0044-03-15 00:00:00+00 BC', '-infinity'];
@@ -154,10 +163,7 @@ test('ls pages on past a session dated any time Postgres holds, and its cursor w
     const seen: string[] = [];
     const cursors: string[] = [];
     for (let before: string | undefined, pages = 0; pages < 20; pages++) {
-      // Every other page as an address has it, where a + would arrive as a space.
-      const res = pages % 2 ? await ask(`/functions/v1/sf-api/ls?account=odd&n=1${before ? `&before=${before}` : ''}`) : await ask('/functions/v1/sf-api/ls', { body: { account: 'odd', n: 1, before } });
-      assert.equal(res.status, 200, before);
-      const page = await res.json() as any;
+      const page = await tool('ls', { account: 'odd', n: 1, before });
       seen.push(...page.sessions.map((s: any) => s.id));
       if (!page.next) break;
       cursors.push((before = page.next as string));

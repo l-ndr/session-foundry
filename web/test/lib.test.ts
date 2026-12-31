@@ -176,20 +176,6 @@ test('the link from someone to their manager holds wherever either is dragged', 
   }
 });
 
-test('access lists include later pages and surface errors on those pages', async () => {
-  const { allRows } = await import('../lib/pages.ts');
-  const page = Array.from({ length: 1000 }, (_, i) => i);
-  const got = await allRows(async (from, to) => {
-    assert.equal(to, from + 999);
-    return { data: from === 0 ? page : [from], count: from === 0 ? 1001 : null, error: null };
-  });
-  assert.deepEqual(got, [...page, 1000]);
-  await assert.rejects(allRows(async (from) => ({ data: from ? [] : [1], count: 2, error: null })), /changed/);
-  await assert.rejects(allRows(async (from) => from === 0
-    ? { data: page, error: null }
-    : { data: null, error: { message: 'second page failed' } }), /second page failed/);
-});
-
 test('a card shows the question on its own only when the message ends in a short one', () => {
   assert.deepEqual(asked('All 412 tests pass. Should I keep that, or only change the test?'), { lead: 'All 412 tests pass.', ask: 'Should I keep that, or only change the test?' });
   assert.deepEqual(asked('Two ways: A or B. Which one?'), { lead: 'Two ways: A or B.', ask: 'Which one?' });

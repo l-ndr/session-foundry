@@ -1,9 +1,9 @@
 // The tools that need a machine of the user's: what each is called, takes and is
-// for. sf mcp runs them where it is (cli/src/mcp.ts). An app that connects to
-// sf-api from elsewhere (the Claude app) has the ones in APP_TOOLS, once a
-// machine let it in: sf-api passes each call on, and that machine runs the same
+// for. sf mcp runs them where it is (cli/src/mcp.ts). An app that connects to a
+// provider from elsewhere (the Claude app) has the ones in APP_TOOLS, once a
+// machine let it in: the provider passes each call on, and that machine runs the same
 // command (cli/src/remote/service.ts). Only what both have here, with no imports, since
-// the Edge Function and sf both load it.
+// a provider's server and sf both load it.
 
 export interface Input {
   type: 'string' | 'integer' | 'boolean';

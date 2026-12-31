@@ -59,7 +59,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             files=$(git diff --name-only HEAD^1 HEAD)
             echo "$files"
-            # sf's tests read web/lib: the format of a browser's commands and the setup version.
+            # sf's tests read web/lib: the format of a browser's commands.
             grep -qvE '^web/(app|components|edition|public|test)/|^docs/|^[A-Z_]+(\.md)?$' <<< "$files" || sf=false
             grep -qE '^web/|^\.github/workflows/ci\.yml$' <<< "$files" || web=false
           fi
@@ -80,9 +80,7 @@ jobs:
         if: steps.changed.outputs.sf == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            cli/native/bin
-            setup/supabase/functions/sf-api/redact.wasm.js
+          path: cli/native/bin
           key: native-${{ matrix.os }}-${{ hashFiles('cli/native/**') }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.changed.outputs.sf == 'true' && steps.native.outputs.cache-hit != 'true'
@@ -130,8 +128,7 @@ jobs:
         if: steps.changed.outputs.web == 'true'
         working-directory: web
         env:
-          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: example
+          SF_PROVIDER: https://provider.example
           NEXT_TELEMETRY_DISABLED: 1
         run: npm ci && npm test && npm run build
   passed:

@@ -69,11 +69,11 @@ export async function fakeProvider(): Promise<Fake> {
   const pick = (row: object, fields?: string[]) =>
     Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'owner' && (!fields || k === 'id' || fields.includes(k))));
   /** One answer's worth of rows, from where `next` says. */
-  const page = <T>(rows: T[], next?: string, limit = Infinity): { rows: T[]; next?: string } => {
+  const page = <T>(rows: T[], next?: string, limit = Infinity, part = MAX_ROWS): { rows: T[]; next?: string } => {
     const from = Number(next ?? 0);
     const out: T[] = [];
     let bytes = 0;
-    for (const r of rows.slice(from, Math.min(from + MAX_ROWS, limit))) {
+    for (const r of rows.slice(from, Math.min(from + MAX_ROWS, from + part, limit))) {
       bytes += Buffer.byteLength(JSON.stringify(r));
       if (out.length && bytes > MAX_ANSWER * 0.9) break;
       out.push(r);
@@ -161,7 +161,7 @@ export async function fakeProvider(): Promise<Fake> {
         && (!q.stored || s.chunks || s.prune_chunks));
       const by = { id: undefined, updated: 'updated_at', state: 'state_at' }[q.order ?? 'id'] as 'updated_at' | 'state_at' | undefined;
       rows.sort((a, b) => (by ? (b[by] ?? '').localeCompare(a[by] ?? '') : 0) || (a.id < b.id ? -1 : 1));
-      const p = page(rows.map((s) => pick(s, q.fields) as unknown as Session), q.next, q.limit);
+      const p = page(rows.map((s) => pick(s, q.fields) as unknown as Session), q.next, q.limit, q.page);
       return { sessions: p.rows, ...(p.next && { next: p.next }) };
     },
     sessions_save: ({ sessions: list }, who) => each(list, (s) => void set(mine(sessions.get(s.id), who, 'session'), s)),

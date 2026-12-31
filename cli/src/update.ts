@@ -198,7 +198,7 @@ const REGISTRY = 'https://registry.npmjs.org';
  * package the provider itself names, and told nothing else. One that names none is not for its people to update.
  * Without an answer nothing is said.
  */
-export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl: typeof fetch = fetchWithin(5000, 5000, 0)): Promise<{ label: string; fix: string } | undefined> {
+export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl: typeof fetch = fetchWithin(5000, 0)): Promise<{ label: string; fix: string } | undefined> {
   if (!pkg || !PACKAGE_NAME.test(pkg) || !/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) return undefined;
   const about = async (v: string): Promise<{ version?: unknown; deprecated?: unknown } | undefined> => {
     try {

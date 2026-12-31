@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { OPS } from '../../setup/supabase/functions/sf-api/index.js';
 import { onScreen } from '../src/cli/common.js';
-import { TOOLS } from '../../setup/supabase/functions/sf-api/tools.js';
+import { TOOLS } from '../../api/tools.js';
 import { commandLine, localTools, runCommand } from '../src/mcp.js';
 import { cliFile, shellQuote } from '../src/util.js';
 

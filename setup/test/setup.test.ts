@@ -14,7 +14,7 @@ process.env.SF_CREDSTORE = 'file';
 const home = (process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home'));
 delete process.env.SUPABASE_ACCESS_TOKEN;
 
-const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, printedSql, provision, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
+const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, printedSql, provision, redactor, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
 const { projectUrl, setUp } = await import('../src/setup.js');
 const { getSecret, setSecret } = await import('../../cli/src/sync/credstore.js');
 const { saveProvider } = await import('../../cli/src/sync/provider.js');
@@ -67,7 +67,7 @@ const withToken = async <T>(run: () => Promise<T>): Promise<T> => {
 };
 
 test('setup checks the generated redactor version, module and exports', () => {
-  const text = supabaseFile('functions', 'sf-api', 'redact.wasm.js');
+  const text = redactor();
   checkRedactor(text);
   assert.throws(() => checkRedactor(text.replace(/^.*?,/, '// 0.0.0,')), /Expected the redactor/);
   assert.throws(() => checkRedactor(text.slice(0, -20)));
@@ -286,12 +286,10 @@ test("the access token comes from the environment, sf's credential store, or the
   assert.equal(await accessToken(false), kept);
 });
 
-test('the parts meet only in Supabase: sf uses nothing of sf-setup but the list of its own tools, and the web app works with the setup in this repository', () => {
-  const web = /NEEDS_SETUP = (\d+)/.exec(readFileSync(path.join(PACKAGE_ROOT, 'web', 'lib', 'setup.ts'), 'utf8'))!;
-  assert.ok(Number(web[1]) <= SETUP_VERSION);
+test('sf uses nothing of a provider', () => {
   const src = path.join(PACKAGE_ROOT, 'cli', 'src');
   for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.ts'))) {
-    assert.doesNotMatch(readFileSync(path.join(src, f), 'utf8'), /(from|import\()\s*'[^']*\/setup\/(src|supabase)\/(?!functions\/sf-api\/tools\.js')/, f);
+    assert.doesNotMatch(readFileSync(path.join(src, f), 'utf8'), /(from|import\()\s*'[^']*\/setup\//, f);
   }
 });
 

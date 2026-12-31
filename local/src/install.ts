@@ -80,7 +80,7 @@ export async function webApp(root: string): Promise<string> {
   const dir = await once(root, 'web', hashOf(WEB, WEB_PARTS), async (dir) => {
     for (const f of WEB_PARTS) cpSync(path.join(WEB, f), path.join(dir, f), { recursive: true });
     await install(dir);
-    const env = { ...process.env, SF_LOCAL_URL: 'build', NEXT_TELEMETRY_DISABLED: '1', NEXT_PUBLIC_SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '', NODE_ENV: 'production' };
+    const env = { ...process.env, SF_LOCAL_URL: 'build', NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production' };
     await run('Building the web app', process.execPath, [path.join('node_modules', 'next', 'dist', 'bin', 'next'), 'build'], dir, env as NodeJS.ProcessEnv);
     const built = path.join(dir, '.next', 'standalone');
     // Next.js leaves these two for a file server; there is none here.

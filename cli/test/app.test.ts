@@ -16,7 +16,7 @@ process.env.SF_STATE_DIR = path.join(tmp, 'state');
 process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
-const { APP_TOOLS, TOOLS } = await import('../../setup/supabase/functions/sf-api/tools.js');
+const { APP_TOOLS, TOOLS } = await import('../../api/tools.js');
 const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
 const { browserKey, createBrowserPairing } = await import('../src/remote/browser.js');
 const { ensureDeviceKey, loadDeviceKey } = await import('../src/remote/device.js');

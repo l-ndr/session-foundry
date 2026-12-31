@@ -104,7 +104,7 @@ test("the web app's code signs a machine in, without a key", async () => {
   const code = newCode();
   const fake = fakePairing([]);
   const row = await codeRow(code);
-  fake.rows.push({ id: row.p_id, auth_hash: row.p_auth_hash });
+  fake.rows.push({ ...row });
   const api = new Api({ address: 'https://sf.example.test' }, fake.fetchImpl);
   assert.deepEqual(await pairIn(api, ` ${code.toLowerCase()} `), { email: 'me@example.test' });
   await assert.rejects(pairIn(api, code), /wrong, used/, 'once');

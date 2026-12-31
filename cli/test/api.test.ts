@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { brotliCompressSync } from 'node:zlib';
 import { handle, OPS } from '../../setup/supabase/functions/sf-api/index.js';
 import { mcpBridge } from '../src/mcp.js';
-import { TOOLS } from '../../setup/supabase/functions/sf-api/tools.js';
+import { TOOLS } from '../../api/tools.js';
 import { shortHash } from '../src/util.js';
 import { fakeSupabase } from './fake-supabase.js';
 

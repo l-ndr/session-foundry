@@ -12,7 +12,7 @@
  * copied into the agents' skill folders, so other sessions never see them.
  */
 import type { Skill } from '../../../api/types.js';
-import { checkSkill, SKILL_NAME } from '../../../setup/supabase/functions/sf-api/tools.js';
+import { checkSkill, SKILL_NAME } from '../../../api/tools.js';
 import { ApiError, type Api } from './api.js';
 import { redactText } from './redact.js';
 

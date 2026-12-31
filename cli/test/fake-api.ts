@@ -63,10 +63,10 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
       ? tables.sf_files.filter((f) => f.session_id === q.session_id).map((f) => f.name)
       : JSON.parse(session(q.session_id).chunks?.slice(3) ?? '[]'));
     const whose = (r: any, w: string) => w === 'all' || mine(r) === (w === 'mine');
-    const page = (rows: any[], q: { limit?: number; next?: string }) => {
+    const page = (rows: any[], q: { limit?: number; page?: number; next?: string }) => {
       const from = Number(q.next ?? 0);
       const end = Math.min(rows.length, q.limit ?? Infinity);
-      const to = Math.min(from + maxRows, end);
+      const to = Math.min(from + maxRows, from + (q.page ?? Infinity), end);
       return { rows: rows.slice(from, to), more: to < end ? { next: String(to) } : {} };
     };
     const pick = (r: any, fields?: string[]) => (fields ? Object.fromEntries(Object.entries(r).filter(([k]) => k === 'id' || fields.includes(k))) : r);

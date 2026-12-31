@@ -1,23 +1,31 @@
 // Reaching a session from this page: a message to it, or its agent's own screen,
-// live, from the machine it runs on. The page puts a command in the person's own Supabase
-// project and meets the machine on a private Realtime channel, both under their
+// live, from the machine it runs on. The page puts a command where the machine looks for them (this server passes it to
+// the provider, relay.ts) and meets the machine on a live channel (channel.ts), both under the person's
 // sign-in and both encrypted (wire.ts). The key that makes a machine listen is this
 // browser's own, from sf trust browser. It stays in the browser's
 // storage and never goes to the site.
 
-import { createBrowserClient } from '@supabase/ssr';
-import { allRows } from './pages.ts';
+import { join, type Channel, type Live } from './channel.ts';
 import { appKey, cleanCode, codeSecrets, newScreen, openAsk, openEvent, openResult, Pipe, sealCommand, unwrapKey, type Me, type Target } from './wire.ts';
 
-// When the page renews the sign-in itself, its cookie stays one that only goes over https, where the page does (lib/supabase.ts).
-const db = () => createBrowserClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, { cookieOptions: { secure: location.protocol === 'https:' } });
+/** The provider's words for a person, and whether there was an answer at all. */
+class Failed extends Error {
+  readonly answered: boolean;
+  constructor(message: string, answered: boolean) {
+    super(message);
+    this.answered = answered;
+  }
+}
+/** One operation of the provider's, by way of this app's own server. */
+export async function ask<T = any>(op: string, input: object): Promise<T> {
+  const res = await fetch(`/ask/${op}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }).catch(() => undefined);
+  const body = await res?.json().catch(() => undefined);
+  if (res?.ok && body) return body;
+  throw new Failed(body?.message ?? "Your sessions can't be reached.", Boolean(res && body && res.status < 500));
+}
 const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
-async function user(): Promise<string> {
-  const { data } = await db().auth.getSession();
-  if (!data.session) throw new Error('You are signed out. Sign in again.');
-  return data.session.user.id;
-}
+const user = async (): Promise<string> => (await ask('access', {})).user.id;
 
 /** This browser's keys, one for each person who signs in here. */
 async function store<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -37,9 +45,7 @@ export async function whoAmI(): Promise<Me | undefined> {
   const id = await user();
   const me = await store<Me | undefined>('readonly', (s) => s.get(id));
   if (!me) return undefined;
-  const { data, error } = await db().from('sf_browsers').select('id').eq('id', me.id);
-  if (error) throw new Error(error.message);
-  if (data.length) return me;
+  if ((await ask('trust', { browser: me.id })).browsers.length) return me;
   await store('readwrite', (s) => s.delete(id));
   return undefined;
 }
@@ -57,10 +63,10 @@ async function claim(typed: string, name: string, app = false) {
   const code = cleanCode(typed);
   if (!code) throw new Error('A code looks like XXXX-XXXX-XXXX.');
   const { id, auth, wrap } = await codeSecrets(code, app);
-  const { data, error } = await db().rpc('app_browser_claim', { p_id: id, p_auth: auth, p_name: name });
-  if (error) throw new Error(error.message);
-  if (!data?.length) throw new Error('That code is wrong, used or more than 10 minutes old. Run the command again for a new one.');
-  return { wrap, id: data[0].id as string, wrapped: data[0].wrapped_key as string };
+  const got = await ask('pair_claim', { id, auth, name }).catch((err: Failed) => {
+    throw err.answered ? new Error('That code is wrong, used or more than 10 minutes old. Run the command again for a new one.') : err;
+  });
+  return { wrap, id: got.browser as string, wrapped: got.wrapped_key as string };
 }
 
 /** Lets this browser in, with the code from sf trust browser. */
@@ -72,7 +78,7 @@ export async function letIn(typed: string): Promise<Me> {
   return me;
 }
 
-/** Lets an app in, with the code from sf trust app: what sf-api needs to make its token (sessionfoundry.ai's page that connects one). */
+/** Lets an app in, with the code from sf trust app: what the provider needs to make its token (sessionfoundry.ai's page that connects one). */
 export async function letInApp(typed: string, name: string): Promise<{ id: string; key: string }> {
   const { wrap, id, wrapped } = await claim(typed, name, true);
   return { id, key: await appKey(wrap, wrapped, id) };
@@ -80,26 +86,24 @@ export async function letInApp(typed: string, name: string): Promise<{ id: strin
 
 /** Where a session runs and how its machine names it. */
 export async function whereIs(session: string): Promise<Target> {
-  const { data, error } = await db().from('sf_sessions').select('machine_id,agent,account,native_id').eq('id', session);
-  if (error || !data?.length) throw new Error(error?.message ?? 'That session is gone.');
-  return { session, machine: data[0].machine_id, agent: data[0].agent, account: data[0].account, nativeId: data[0].native_id };
+  const [s] = (await ask('ls', { ids: [session], fields: ['machine_id', 'agent', 'account', 'native_id'] })).sessions;
+  if (!s) throw new Error('That session is gone.');
+  return { session, machine: s.machine_id, agent: s.agent, account: s.account, nativeId: s.native_id };
 }
 
-/** Puts a command in. With `id` it is one that may be there already, from a try whose answer never came back. */
+/** Puts a command in. With `id` it is one that may be there already, from a try whose answer never came back; then it stays the one. */
 async function send(me: Me, t: Target | Pick<Target, 'machine'>, what: Parameters<typeof sealCommand>[2], id?: string): Promise<string> {
   const row = await sealCommand(me, t, what, id);
-  const { error, status } = await db().from('sf_commands').insert(row);
-  // 23505: the table has that id. Then the earlier try got there, and this one must not add a second.
-  if (error && !(id && error.code === '23505')) throw new Error(status ? error.message : "Supabase can't be reached.");
+  await ask('commands_send', row);
   return row.id;
 }
 
 /** What the machine said to a command, once it has. Without `text`, its answer is not one this browser can read. */
 async function answer(me: Me, id: string): Promise<{ done: boolean; text?: string } | undefined> {
-  const { data } = await db().from('sf_commands').select('id,target_machine,status,result').eq('id', id);
-  const row = data?.[0];
+  // A dropped connection: asked again.
+  const row = await ask('replies', { commands: [id] }).then((r) => r.commands[0], () => undefined);
   if (!row || row.status === 'queued') return undefined;
-  return { done: row.status === 'done', text: await openResult(me, row) };
+  return { done: row.status === 'done', text: await openResult(me, { ...row, result: row.result ?? null }) };
 }
 const UNREAD = 'its answer could not be read (sf upgrade, there)';
 
@@ -134,22 +138,23 @@ export async function outcome(me: Me, id: string): Promise<Pick<Sent, 'state' | 
 
 /** Takes back a message its machine has not picked up. False if it was too late. */
 export async function takeBack(id: string): Promise<boolean> {
-  const { data, error } = await db().from('sf_commands').delete().eq('id', id).eq('status', 'queued').select('id');
-  if (error) throw new Error(error.message);
-  return data.length > 0;
+  return (await ask('commands_done', { id, status: 'withdrawn' })).changed;
 }
 
 /** What this browser sent the session in the last day, oldest first. The rows are encrypted with its key, so only it can read them back. */
 export async function sentTo(me: Me, t: Target): Promise<Sent[]> {
   const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-  // Every row of the day, a page at a time: an open screen adds one a minute (attached, below), and the messages are among them.
-  const rows = await allRows<{ id: string; target_machine: string; body: string; status: string; result: string | null; created_at: string }>((from, to, options) =>
-    db().from('sf_commands').select('id,target_machine,body,status,result,created_at', options).eq('sender_browser', me.id).eq('target_machine', t.machine)
-      .gt('created_at', since).order('created_at').order('id').range(from, to));
+  // Every one of the day: an open screen adds one a minute (attached, below), and the messages are among them.
+  const rows: { id: string; target_machine: string; body: string; status: string; result?: string | null; created_at: string }[] = [];
+  for (let next: string | undefined; ;) {
+    const got = await ask('replies', { browser: me.id, since, ...(next && { next }) });
+    rows.push(...got.commands.filter((c: { target_machine: string }) => c.target_machine === t.machine));
+    if (!(next = got.next)) break;
+  }
   const all = await Promise.all(rows.map(async (row): Promise<Sent | undefined> => {
     const ask = await openAsk(me, row);
     if (ask?.kind !== 'send' || ask.session !== t.session) return undefined;
-    const says = row.status === 'queued' ? undefined : await openResult(me, row);
+    const says = row.status === 'queued' ? undefined : await openResult(me, { ...row, result: row.result ?? null });
     return { id: row.id, text: ask.text, at: Date.parse(row.created_at), state: row.status === 'queued' ? 'waiting' : row.status === 'done' ? 'taken' : 'refused', says };
   }));
   return all.filter((x) => x !== undefined);
@@ -188,8 +193,7 @@ export function notShown<N extends Pick<Sent, 'text' | 'at'> & { state: string }
  */
 export async function openScreen(me: Me, t: Target, size: { cols: number; rows: number; move?: true }, on: { output: (d: Uint8Array) => void; end: (why: string) => void }, signal: AbortSignal): Promise<Pipe> {
   const s = await newScreen();
-  await db().realtime.setAuth();
-  const channel = db().channel(`sf-screen:${await user()}:${s.channel}`, { config: { private: true, broadcast: { self: false } } });
+  let channel: Channel | undefined;
   let ready = false;
   let ended: string | undefined;
   let heard = () => {};
@@ -199,7 +203,7 @@ export async function openScreen(me: Me, t: Target, size: { cols: number; rows: 
   const viewer = crypto.randomUUID();
   const attached = (leave?: boolean) => void send(me, t, { kind: 'attach', viewer, ...(leave && { leave }) }).catch(() => {});
   let opened = false;
-  const pipe = new Pipe(s.key, (d) => void channel.send({ type: 'broadcast', event: 'f', payload: { d } }), {
+  const pipe = new Pipe(s.key, (d) => channel?.send('f', { d }), {
     ready: () => {
       ready = true;
       heard();
@@ -211,19 +215,13 @@ export async function openScreen(me: Me, t: Target, size: { cols: number; rows: 
       if (lease) attached(true);
       clearInterval(lease);
       // Its last frame goes out first.
-      setTimeout(() => void db().removeChannel(channel), 300);
+      setTimeout(() => channel?.close(), 300);
       if (opened) on.end(why);
     },
   });
   let id: string | undefined;
   try {
-    await new Promise<void>((ok, no) => {
-      channel.on('broadcast', { event: 'f' }, (m) => pipe.take(m.payload?.d)).subscribe((status) => {
-        if (status === 'SUBSCRIBED') return ok();
-        no(new Error("Supabase Realtime can't be reached."));
-        pipe.end('the connection was lost', true);
-      });
-    });
+    channel = await join(() => ask<Live>('live', { screen: s.channel }), (event, payload) => void (event === 'f' && pipe.take(payload?.d)), () => pipe.end('the connection was lost', true));
     id = await send(me, t, { kind: 'screen', channel: s.channel, key: s.raw, mode: 'pty', ...size });
     // The screen comes on the channel; its row says only why there is none.
     for (const until = Date.now() + ANSWER_MS; !ready; await Promise.race([something, wait(1000)])) {
@@ -258,7 +256,7 @@ export interface Account { agent: string; account: string; state: 'signed-in' | 
 export interface SignIn { login: string; url: string; code?: string; paste: boolean }
 
 /** Asks a machine for something and waits for what it says. */
-async function ask(me: Me, machine: string, what: Parameters<typeof sealCommand>[2], signal: AbortSignal): Promise<string> {
+async function askMachine(me: Me, machine: string, what: Parameters<typeof sealCommand>[2], signal: AbortSignal): Promise<string> {
   const id = await send(me, { machine }, what);
   for (const until = Date.now() + ANSWER_MS; !signal.aborted && Date.now() < until; await wait(1000)) {
     const a = await answer(me, id);
@@ -271,16 +269,16 @@ async function ask(me: Me, machine: string, what: Parameters<typeof sealCommand>
   throw new Error("The machine didn't answer. It may be asleep or offline.");
 }
 
-export const accounts = async (me: Me, machine: string, signal: AbortSignal): Promise<Account[]> => JSON.parse(await ask(me, machine, { kind: 'accounts' }, signal));
+export const accounts = async (me: Me, machine: string, signal: AbortSignal): Promise<Account[]> => JSON.parse(await askMachine(me, machine, { kind: 'accounts' }, signal));
 
 export async function signIn(me: Me, machine: string, a: Account, signal: AbortSignal): Promise<SignIn> {
-  const s: SignIn = JSON.parse(await ask(me, machine, { kind: 'login', agent: a.agent, account: a.account }, signal));
+  const s: SignIn = JSON.parse(await askMachine(me, machine, { kind: 'login', agent: a.agent, account: a.account }, signal));
   if (!s.url.startsWith('https://')) throw new Error('The machine gave no link that can be opened.');
   return s;
 }
 
 /** Passes on the code Claude's page showed. Whether it was right comes as the sign-in's end. */
-export const giveCode = (me: Me, machine: string, a: Account, code: string, signal: AbortSignal) => ask(me, machine, { kind: 'login-code', agent: a.agent, account: a.account, code }, signal);
+export const giveCode = (me: Me, machine: string, a: Account, code: string, signal: AbortSignal) => askMachine(me, machine, { kind: 'login-code', agent: a.agent, account: a.account, code }, signal);
 
 /** The machine ends a sign-in nobody finished after 15 minutes, and says so. */
 const SIGN_IN_MS = 16 * 60_000;
@@ -289,8 +287,8 @@ const SIGN_IN_MS = 16 * 60_000;
 export async function signedIn(me: Me, s: SignIn, signal: AbortSignal): Promise<void> {
   for (const until = Date.now() + SIGN_IN_MS; !signal.aborted && Date.now() < until; await wait(2000)) {
     // A dropped connection: asked again.
-    const { data } = await db().from('sf_live').select('id,session_id,machine_id,body').eq('session_id', s.login);
-    for (const row of data ?? []) {
+    const { events } = await ask('replies', { sessions: [s.login] }).catch(() => ({ events: [] }));
+    for (const row of events) {
       const ev = await openEvent(me, row);
       if (ev?.k === 'done') return;
       if (ev) throw new Error(ev.text);

@@ -18,7 +18,7 @@ const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const sk = await import('../src/sync/skills.js');
 const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
-const { checkSkill, parseSkill } = await import('../../setup/supabase/functions/sf-api/tools.js');
+const { checkSkill, parseSkill } = await import('../../api/tools.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { cloudEvents, handle, loadRedactor, parts, REDACT_VERSION } from '../../setup/supabase/functions/sf-api/index.js';
-import { supabaseFile } from '../../setup/src/provision.js';
+import { redactor as built } from '../../setup/src/provision.js';
 import { redact as native } from '../src/sync/redact.js';
 import { nativeCheck } from '../src/sync/daemon.js';
 import { fakeSupabase } from './fake-supabase.js';
@@ -13,7 +13,7 @@ import { fakeSupabase } from './fake-supabase.js';
 
 const fake = fakeSupabase();
 globalThis.fetch = fake.impl;
-const wasm = Buffer.from(/'(.+)'/.exec(supabaseFile('functions', 'sf-api', 'redact.wasm.js'))![1], 'base64');
+const wasm = Buffer.from(/'(.+)'/.exec(built())![1], 'base64');
 const redactor = await loadRedactor(new Uint8Array(wasm));
 const env = { url: 'http://sb.test', anonKey: 'anon', serviceKey: 'service', redact: async (v: unknown) => redactor(v) };
 const post = (route: string, body: unknown, auth: string, e: object = env, type = 'application/json') =>

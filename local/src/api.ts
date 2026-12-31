@@ -10,7 +10,7 @@ import type { Db } from './db.js';
 
 export const DISCOVERY = '/.well-known/session-foundry.json';
 const BASE = '/api/v1/';
-const OPERATIONS: readonly Operation[] = [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['tools for agents']];
+const OPERATIONS: readonly Operation[] = [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['pages for the web app'], ...OPTIONAL['tools for agents']];
 const AGENTS: readonly Operation[] = OPTIONAL['tools for agents'];
 
 /** What an access token says, as auth.jwt() reads it in the database. */
@@ -37,7 +37,9 @@ export class Api {
   /** `changed`: something was written that this computer acts on, by the operation that wrote it. */
   constructor(private db: Db, private signIns: SignIns, private files: Files, private version: string, private changed: (op: Operation) => void,
     /** What agents ask, which is sf-api's to answer: the same function that runs on Supabase. */
-    private agents: (op: Operation, raw: string, token: string) => Promise<Said>) {}
+    private agents: (op: Operation, raw: string, token: string) => Promise<Said>,
+    /** Adds what only this computer knows of the sessions on a page. */
+    private here: (body: unknown) => Promise<void>) {}
 
   /** The answer to a request, or undefined for one that is for something else here. */
   async answer(url: string, method: string | undefined, path: string, headers: IncomingHttpHeaders, body: AsyncIterable<Buffer>): Promise<Said | undefined> {
@@ -95,6 +97,7 @@ export class Api {
     if (said.status === 200) {
       if (op === 'machines_rm') await this.signIns.end(who!, true);
       this.changed(op);
+      if (op.startsWith('app_')) await this.here(said.body);
       if (op.startsWith('files_')) said.body = await this.fileLinks(op, given, said.body);
     }
     return said;

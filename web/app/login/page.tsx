@@ -15,6 +15,7 @@ const ERRORS: Record<string, string> = {
   provider: 'That sign-in is not available.',
   email: 'That does not look like an email address.',
   send: 'We could not send a code to that address. Only an invited address can sign in.',
+  down: 'Your provider did not answer. Try again in a minute.',
   slow: 'No more codes can be sent for now. The last one you got may still work; if not, try again in an hour.',
   code: 'That code is not right, or it has expired. Check the latest email.',
   expired: 'That took too long. Enter your email again.',
@@ -39,7 +40,7 @@ const OPTIONS = [
   { id: 'claude', label: 'Continue with Claude', mark: <AgentMark agent="claude" className="claude-mark" /> },
 ];
 
-// Only what is switched on in Supabase Auth is offered (SIGN_IN_WITH); an emailed code always works.
+// Only what is switched on at the provider is offered (SIGN_IN_WITH); an emailed code always works.
 const offered = () => (DEMO ? OPTIONS : OPTIONS.filter((o) => (process.env.SIGN_IN_WITH ?? '').split(',').some((p) => p.trim() === o.id)));
 
 export default async function Login({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {

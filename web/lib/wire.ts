@@ -2,7 +2,7 @@
 // machine's side is in cli/src/remote/browser.ts (letting a browser in, its
 // commands and their answers) and cli/src/remote/screen.ts (the live screen);
 // cli/test/browser.test.ts runs the two against each other. Only bytes here: no
-// React and no Supabase.
+// React and no server.
 
 const text = new TextEncoder();
 const read = new TextDecoder();
@@ -55,7 +55,7 @@ export async function codeSecrets(c: string, app = false): Promise<{ id: string;
 /** This browser's own key, out of what the machine left for it. */
 export const unwrapKey = async (wrap: CryptoKey, wrapped: string, browser: string) => aes(await open(wrap, unb64(wrapped), `sf-browser-key:${browser}`));
 
-/** The same for an app's, as text: it goes to sf-api, which keeps it locked with the app's token. */
+/** The same for an app's, as text: it goes to the provider, which keeps it locked with the app's token. */
 export const appKey = async (wrap: CryptoKey, wrapped: string, app: string) => b64(await open(wrap, unb64(wrapped), `sf-browser-key:${app}`));
 
 // ---- Commands ----

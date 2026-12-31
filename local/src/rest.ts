@@ -1,7 +1,6 @@
 /**
- * The part of Supabase's REST API (PostgREST) that sf's uploader, sf-api and
- * the web app use, as SQL for the database of sf local. Every request runs in a
- * transaction as the person here, under the schema's row-level security. Names
+ * The part of Supabase's REST API (PostgREST) that sf-api uses to answer agents: rows of a table, and calls of a
+ * function, as SQL for the database of sf local. Every request runs in a transaction as the person here, under the schema's row-level security. Names
  * go into the SQL only when they look like names; values are always parameters.
  */
 import type { Db, Sql } from './db.js';
@@ -58,7 +57,7 @@ const inside = (s: string) => {
 const unquote = (s: string) => (/^".*"$/s.test(s) ? s.slice(1, -1).replace(/\\(.)/gs, '$1') : s);
 
 const COMPARE: Record<string, string> = { eq: '=', neq: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' };
-const NOT_FILTERS = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns']);
+const NOT_FILTERS = new Set(['select', 'order', 'limit', 'offset']);
 
 /** One request's SQL: its parameters, and the types of the columns it may name. */
 class Query {
@@ -120,7 +119,7 @@ class Query {
 const unquoteEnd = (test: string) => test.replace(/^((?:not\.)?[a-z]+\.)(".*")$/s, (_, op, v) => op + unquote(v));
 
 export class Rest {
-  private tables = new Map<string, { types: Map<string, string>; key: string[] }>();
+  private tables = new Map<string, Map<string, string>>();
   constructor(private db: Db) {}
 
   async handle(a: Asked): Promise<Answer> {
@@ -141,43 +140,20 @@ export class Rest {
     const known = this.tables.get(table);
     if (known) return known;
     const { rows } = await tx.query(
-      `select a.attname as name, format_type(a.atttypid, a.atttypmod) as type, coalesce(a.attnum = any (i.indkey), false) as key
+      `select a.attname as name, format_type(a.atttypid, a.atttypmod) as type
        from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-       left join pg_index i on i.indrelid = c.oid and i.indisprimary
        where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname = $1`, [table]);
     if (!rows.length) throw new Bad(`Could not find the table ${table}`, 404, 'PGRST205');
-    const found = { types: new Map<string, string>(rows.map((r) => [r.name, r.type])), key: rows.filter((r) => r.key).map((r) => r.name) };
+    const found = new Map<string, string>(rows.map((r) => [r.name, r.type]));
     this.tables.set(table, found);
     return found;
   }
 
   private async table(tx: Sql, a: Asked): Promise<Answer> {
-    const { types, key } = await this.describe(tx, a.target);
+    const types = await this.describe(tx, a.target);
     const t = `public.${name(a.target)}`;
     const q = new Query('t', types);
-    if (a.method === 'GET' || a.method === 'HEAD') return this.read(tx, a, q, `${t} t`);
-
-    const columns = [...new Set([a.body ?? {}].flat().flatMap((r) => Object.keys(r)))];
-    columns.forEach((c) => q.column(c));
-    const back = a.prefer.includes('return=representation') ? ' returning to_jsonb(t) as row' : '';
-    const done = async (sql: string, status: number): Promise<Answer> => {
-      const { rows } = await tx.query(sql, q.params);
-      return back ? { status, body: rows.map((r) => r.row) } : { status: status === 201 ? 201 : 204 };
-    };
-    if (a.method === 'POST') {
-      if (!columns.length) return { status: 201, ...(back && { body: [] }) };
-      const names = columns.map(name).join(', ');
-      const rest = columns.filter((c) => !key.includes(c));
-      const merge = a.prefer.includes('resolution=merge-duplicates') && rest.length;
-      const same = merge ? ` on conflict (${key.map(name).join(', ')}) do update set ${rest.map((c) => `${name(c)} = excluded.${name(c)}`).join(', ')}`
-        : a.prefer.includes('resolution=') ? ' on conflict do nothing' : '';
-      return done(`insert into ${t} as t (${names}) select ${names} from json_populate_recordset(null::${t}, ${q.param(JSON.stringify([a.body].flat()))}::json)${same}${back}`, 201);
-    }
-    if (a.method === 'PATCH' && columns.length) {
-      const from = `json_populate_record(null::${t}, ${q.param(JSON.stringify(a.body))}::json) as n`;
-      return done(`update ${t} as t set ${columns.map((c) => `${name(c)} = n.${name(c)}`).join(', ')} from ${from}${q.where(a.query)}${back}`, 200);
-    }
-    if (a.method === 'DELETE') return done(`delete from ${t} as t${q.where(a.query)}${back}`, 200);
+    if (a.method === 'GET') return this.read(tx, a, q, `${t} t`);
     throw new Bad(`${a.method} is not something sf local does`, 405);
   }
 
@@ -189,7 +165,7 @@ export class Rest {
     if (!a.prefer.includes('count=exact')) return { status: 200, body: rows };
     const { rows: [{ n }] } = await tx.query(`select count(*)::int as n from ${from}${where}`, q.params);
     const at = Number(a.query.get('offset') ?? 0);
-    return { status: 200, body: a.method === 'HEAD' ? undefined : rows, headers: { 'content-range': `${rows.length ? `${at}-${at + rows.length - 1}` : '*'}/${n}` } };
+    return { status: 200, body: rows, headers: { 'content-range': `${rows.length ? `${at}-${at + rows.length - 1}` : '*'}/${n}` } };
   }
 
   private async call(tx: Sql, a: Asked): Promise<Answer> {

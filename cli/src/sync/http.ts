@@ -21,13 +21,9 @@ import type { Fetch } from './api.js';
  * and what a provider sends often has a limit or a price.
  */
 
+/** A provider answers within 10 seconds, or says it is busy (api/openapi.json). */
 const QUICK_MS = 15_000;
-// Edge Functions may run 150 s (Supabase's own limit), so a little longer than that.
-const SLOW_MS = 160_000;
 const REST_MS = 30_000;
-
-/** What answers only when its work is done: an Edge Function, and a change to stored files. */
-const slow = (url: URL, method: string) => (url.pathname.startsWith('/functions/v1/') && !url.pathname.startsWith('/functions/v1/sf-api/v1/')) || (url.pathname.startsWith('/storage/v1/') && method !== 'GET');
 
 const agents = {
   'http:': new http.Agent({ keepAlive: true, maxSockets: 2 }),
@@ -35,24 +31,23 @@ const agents = {
 };
 
 /** A fetch with these limits, and its own memory of whether the provider answers. */
-export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fetch {
+export function fetchWithin(quickMs: number, restMs: number): Fetch {
   /** Requests with no answer yet, which end when the provider is found not to answer. */
   const waiting = new Set<http.ClientRequest>();
   let restUntil = 0;
-  const noAnswer = (host: string, ms: number) => new Error(`${host} did not answer in ${Math.round(ms / 1000)} seconds`);
+  const noAnswer = (host: string) => new Error(`${host} did not answer in ${Math.round(quickMs / 1000)} seconds`);
 
   return ((input: string | URL, init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; resend?: boolean } = {}) => {
     const url = new URL(input);
     const method = init.method ?? 'GET';
     const body = init.body === undefined ? undefined : Buffer.from(init.body as Uint8Array);
-    const patient = slow(url, method);
     const giveUp = (req: http.ClientRequest) => {
       restUntil = Date.now() + restMs;
-      for (const r of waiting.add(req)) r.destroy(noAnswer(url.host, quickMs));
+      for (const r of waiting.add(req)) r.destroy(noAnswer(url.host));
     };
     const attempt = (retried: boolean): Promise<unknown> =>
       new Promise((resolve, reject) => {
-        if (Date.now() < restUntil) return reject(noAnswer(url.host, quickMs));
+        if (Date.now() < restUntil) return reject(noAnswer(url.host));
         const secure = url.protocol === 'https:';
         const req = (secure ? https : http).request(
           url,
@@ -85,16 +80,14 @@ export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fe
         waiting.add(req);
         req.on('close', () => waiting.delete(req));
         req.on('socket', (socket) => {
-          // Sent on a connection that is there: what is patient now waits only for its own answer.
-          const sent = () => void (patient && waiting.delete(req));
-          if (!socket.connecting) return sent();
+          if (!socket.connecting) return;
           // Node's own limit starts with the connection, which dropped packets never make.
           const late = setTimeout(() => giveUp(req), quickMs);
-          socket.once(secure ? 'secureConnect' : 'connect', () => (clearTimeout(late), sent()));
+          socket.once(secure ? 'secureConnect' : 'connect', () => clearTimeout(late));
           socket.once('close', () => clearTimeout(late));
         });
         // The time without a byte either way, so a long download or a slow line is no failure.
-        req.setTimeout(patient ? slowMs : quickMs, () => (patient ? req.destroy(noAnswer(url.host, slowMs)) : giveUp(req)));
+        req.setTimeout(quickMs, () => giveUp(req));
         req.on('error', (err: NodeJS.ErrnoException) => {
           // The server closed an idle connection just as it was used again. Only what changes nothing the second time is safe to repeat.
           if (!retried && (method === 'GET' || init.resend) && req.reusedSocket && err.code === 'ECONNRESET') attempt(true).then(resolve, reject);
@@ -106,4 +99,4 @@ export function fetchWithin(quickMs: number, slowMs: number, restMs: number): Fe
   }) as unknown as Fetch;
 }
 
-export const lightFetch = fetchWithin(QUICK_MS, SLOW_MS, REST_MS);
+export const lightFetch = fetchWithin(QUICK_MS, REST_MS);

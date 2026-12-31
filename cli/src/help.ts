@@ -294,7 +294,7 @@ For agents:
                               give an agent here sf's commands as tools, over stdio, with this machine's
                               sign-in (claude mcp add sf -- sf mcp; codex mcp add sf -- sf mcp). Each tool
                               is the command of the same name, with the same inputs. The ones that only
-                              read are the sf-api Edge Function's too, for scripts (docs/agents.md)
+                              read are the provider's too, for scripts (docs/agents.md)
        --manager              also the saved skills, for the one session that manages the others
        --local                this computer's sessions alone, with no account, while sf local runs
                               (claude mcp add sf-local -- sf mcp --local)

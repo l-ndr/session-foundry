@@ -3,7 +3,7 @@ name = "sf-redact"
 version = "2.26.0"
 edition = "2021"
 publish = false
-description = "The redactor of sf-check (../src/redact.rs) as WebAssembly, for the sf-api Edge Function."
+description = "The redactor of sf-check (../src/redact.rs) as WebAssembly, for a provider's server."
 
 [lib]
 crate-type = ["cdylib"]

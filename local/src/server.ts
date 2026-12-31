@@ -1,7 +1,7 @@
 /**
- * The server of sf local: the sf API (api.ts), and beside it what the uploader and the web app still take for a
- * Supabase project: sign-in, REST (rest.ts), Storage as files in a folder, and sf-api itself, the same function
- * Supabase runs. Only programs on this computer reach it, and only with a token
+ * The server of sf local: the sf API (api.ts), its files in a folder, and what the page's buttons do. For agents it
+ * runs sf-api itself, the function that answers them on Supabase, which reads the database as it does there: by
+ * REST (rest.ts), and a file as Storage gives it. Only programs on this computer reach it, and only with a token
  * it signed: other people with an account here can't read the sessions through it.
  */
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -17,11 +17,10 @@ import { USER, type Db } from './db.js';
 import type { Machine } from './machine.js';
 import { Rest, type Answer } from './rest.js';
 
-/** Its form tells supabase-js that it is no JWT; it opens nothing by itself. */
-export const PUBLIC_KEY = 'sb_publishable_sf_local';
 /** Where a file is reached with a link from the API. */
 const LINKS = '/api/files/';
-const BUCKET = 'sf-traces';
+/** Where sf-api reads one. */
+const STORED = '/storage/v1/object/sf-traces/';
 const HOUR = 3600;
 
 export interface Local {
@@ -31,8 +30,8 @@ export interface Local {
   machine?: Machine;
   /** Signs a browser in; it works while sf local runs. */
   linkToken: string;
-  /** A sign-in for the uploader, as Supabase gives one. */
-  session(): { access_token: string; refresh_token: string; expires_in: number; expires_at: number; token_type: string; user: object };
+  /** The uploader's sign-in, which is there from the start. */
+  session(): SignIn;
   /** A sign-in of the API; each is one of its own, which ends alone. */
   signIn(person?: { id: string; email: string }, seconds?: number): Promise<SignIn>;
   close(): Promise<void>;
@@ -48,7 +47,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
   const serviceKey = `sb_secret_${randomBytes(24).toString('base64url')}`;
   const linkToken = randomBytes(24).toString('base64url');
   const sign = (text: string) => createHmac('sha256', o.secret).update(text).digest('base64url');
-  const token = (use: string, seconds: number, person = USER, signIn = USER.id) => {
+  const token = (use: string, seconds: number, person: { id: string; email: string }, signIn: string) => {
     const head = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ use, sub: person.id, email: person.email, role: 'authenticated', aud: 'authenticated', session_id: signIn, iat: now(), exp: now() + seconds })}`;
     return `${head}.${sign(head)}`;
   };
@@ -85,9 +84,8 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     })),
     rm: async (names) => void (await Promise.all(names.map((n) => fileOf(n)).map((f) => f && rm(f, { force: true })))),
   }, String(JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version), (op) => self.machine?.wrote(op === 'commands_send' ? 'sf_commands' : op === 'live_send' ? 'sf_live' : ''),
-    (op, raw, token) => agents(`v1/${op}`, 'POST', `Bearer ${token}`, raw));
-  const user = { id: USER.id, email: USER.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: new Date(0).toISOString() };
-  const session = () => ({ access_token: token('access', HOUR), refresh_token: token('refresh', 365 * 24 * HOUR), expires_in: HOUR, expires_at: now() + HOUR, token_type: 'bearer', user });
+    (op, raw, token) => agents(`v1/${op}`, 'POST', `Bearer ${token}`, raw), (body) => here(body));
+  const session = () => issue(USER, USER.id);
 
   const no = (message: string, status: number): Answer => ({ status, body: { message, statusCode: String(status) } });
 
@@ -98,36 +96,6 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
   };
   const linkSig = (name: string, until: string) => sign(`file ${name} ${until}`);
 
-  async function storage(req: IncomingMessage, url: URL, raw: Buffer, bearer: string | undefined): Promise<Answer> {
-    const route = url.pathname.slice('/storage/v1/object/'.length);
-    const mine = (bearer && claims(bearer, 'access')) || req.headers.apikey === serviceKey;
-    if (route.startsWith(`sign/${BUCKET}/`)) {
-      const name = route.slice(`sign/${BUCKET}/`.length);
-      const file = fileOf(name);
-      if (!file) return no('Object not found', 404);
-      if (req.method === 'POST') {
-        if (!mine) return no('Unauthorized', 401);
-        const until = String(now() + 60);
-        return { status: 200, body: { signedURL: `/object/sign/${BUCKET}/${name}?token=${until}.${linkSig(name, until)}` } };
-      }
-      const [until, sig = ''] = (url.searchParams.get('token') ?? '').split('.');
-      return same(sig, linkSig(name, until)) && Number(until) > now() ? read(file) : no('That link has expired', 400);
-    }
-    if (!mine) return no('Unauthorized', 401);
-    if (req.method === 'DELETE' && route === BUCKET) {
-      const files = (JSON.parse(raw.toString()).prefixes as string[]).map(fileOf);
-      await Promise.all(files.map((f) => f && rm(f, { force: true })));
-      return { status: 200, body: [] };
-    }
-    // supabase-js asks for authenticated/<bucket>/<name>, sf for <bucket>/<name>.
-    const plain = route.replace(/^authenticated\//, '');
-    const file = plain.startsWith(`${BUCKET}/`) ? fileOf(plain.slice(BUCKET.length + 1)) : undefined;
-    if (!file) return no('Object not found', 404);
-    if (req.method === 'GET') return read(file);
-    if (req.method !== 'POST') return no('Not something sf local does', 405);
-    await put(file, raw);
-    return { status: 200, body: { Key: plain } };
-  }
   /** A link the API gave: it says by itself what it is good for and how long. */
   async function linked(req: IncomingMessage, url: URL, raw: Buffer): Promise<Answer> {
     const name = url.pathname.slice(LINKS.length);
@@ -148,14 +116,6 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     const data = await readFile(file).catch(() => undefined);
     return data ? { status: 200, body: data } : no('Object not found', 404);
   };
-
-  function auth(route: string, query: URLSearchParams, body: any, bearer: string | undefined): Answer {
-    if (route === 'verify') return typeof body?.token_hash === 'string' && same(body.token_hash, linkToken) ? { status: 200, body: session() } : no('That link is from an earlier sf local', 403);
-    if (route === 'token' && query.get('grant_type') === 'refresh_token') return claims(body?.refresh_token, 'refresh') ? { status: 200, body: session() } : no('Invalid refresh token', 400);
-    if (route === 'user') return claims(bearer, 'access') ? { status: 200, body: user } : no('Not signed in', 401);
-    if (route === 'logout') return { status: 204 };
-    return no('sf local signs in only through the link it shows', 400);
-  }
 
   /**
    * Sessions as this computer's terminal knows them: by the agent's own id, since
@@ -187,7 +147,7 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
   async function agents(route: string, method: string | undefined, authorization = '', body?: string): Promise<Said> {
     const res = await handle(
       new Request(`${self.url}/sf-api/${route}`, { method, headers: { authorization, 'content-type': 'application/json' }, body }),
-      { url: self.url, anonKey: PUBLIC_KEY, serviceKey, redact: async (value) => (await import('../../cli/src/sync/redact.js')).redact([value])[0] },
+      { url: self.url, anonKey: '', serviceKey, redact: async (value) => (await import('../../cli/src/sync/redact.js')).redact([value])[0] },
     );
     const out = await res.json().catch(() => undefined);
     await here(out);
@@ -198,25 +158,20 @@ export async function serve(db: Db, o: { files: string; secret: string; port?: n
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? '')?.[1];
     const [, area, , ...parts] = url.pathname.split('/');
     if (url.pathname.startsWith(LINKS)) return linked(req, url, raw);
-    if (area === 'storage') return storage(req, url, raw, bearer);
+    const who = claims(bearer, 'access');
+    if (url.pathname.startsWith(STORED)) {
+      if (!who && req.headers.apikey !== serviceKey) return no('Unauthorized', 401);
+      const file = fileOf(url.pathname.slice(STORED.length));
+      return file ? read(file) : no('Object not found', 404);
+    }
+    if (!who) return no('Not signed in', 401);
+    if (url.pathname === '/auth/v1/user') return { status: 200, body: { id: who.sub, email: who.email } };
     const body = raw.length ? JSON.parse(raw.toString()) : undefined;
-    if (area === 'auth') return auth(parts.join('/'), url.searchParams, body, bearer);
-    if (area === 'rest') {
-      const who = claims(bearer, 'access');
-      if (!who) return no('Not signed in', 401);
-      const out = await rest.handle({ method: req.method ?? 'GET', target: parts.join('/'), query: url.searchParams, body, prefer: String(req.headers.prefer ?? ''), claims: who });
-      if (req.method === 'POST' && out.status < 300) self.machine?.wrote(parts[0]);
-      if (['rpc/app_now', 'rpc/app_session'].includes(parts.join('/'))) await here(out.body);
-      return out;
-    }
-    if (area === 'functions' && parts[0] === 'sf-api') {
-      return agents(`${parts.slice(1).join('/')}${url.search}`, req.method, req.headers.authorization, raw.length ? raw.toString() : undefined);
-    }
-    if (area === 'functions' && parts[0] === 'sf-local') {
-      if (!claims(bearer, 'access')) return no('Not signed in', 401);
+    if (area === 'rest') return rest.handle({ method: req.method ?? 'GET', target: parts.join('/'), query: url.searchParams, body, prefer: String(req.headers.prefer ?? ''), claims: who });
+    if (area === 'sf-local') {
       if (req.method !== 'POST' || !self.machine) return no('Not found', 404);
       // A command that fails says why, for the person at the page.
-      return self.machine.act(parts[1], body ?? {}).then((out) => ({ status: 200, body: out ?? {} }), (err: Error) => ({ status: 400, body: { error: err.message } }));
+      return self.machine.act(decodeURIComponent(url.pathname.slice('/sf-local/'.length)), body ?? {}).then((out) => ({ status: 200, body: out ?? {} }), (err: Error) => ({ status: 400, body: { error: err.message } }));
     }
     return no('Not found', 404);
   }

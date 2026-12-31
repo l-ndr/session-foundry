@@ -31,7 +31,7 @@ export function Failed({ why, again, trying }: { why: string; again: () => void;
   );
 }
 
-/** sf-api's words are not always a sentence. */
+/** The provider's words are not always a sentence. */
 const sentence = (why: string) => (/[.!?]$/.test(why) ? why : `${why}.`);
 
 /** The page, or with `failed` (why it could not be read) the one read before, if it is this address's. */

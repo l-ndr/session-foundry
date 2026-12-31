@@ -1,11 +1,11 @@
 /**
  * sf local: the web app with this computer's sessions, without an account
- * anywhere. It starts a database in this process (db.ts) behind what looks like
- * a Supabase project (server.ts), has sf's own uploader fill it, as it fills a real one, and
+ * anywhere. It starts a database in this process (db.ts) behind a provider
+ * of its own (server.ts), has sf's own uploader fill it, as it fills a real one, and
  * opens the app on it. Everything is in the folder `local` of sf's state and stops with Ctrl-C.
  *
- * It has a state folder of its own in there, so it knows nothing of the Supabase
- * project this machine may sync with, and changes nothing about that sync.
+ * It has a state folder of its own in there, so it knows nothing of the
+ * provider this machine may sync with, and changes nothing about that sync.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -21,7 +21,7 @@ import { sfStateDir, stripControl, writePrivate } from '../../cli/src/util.js';
 import { openDb, USER, type Db } from './db.js';
 import { databasePackage, webApp, webAppIsReady } from './install.js';
 import { enter } from './reach.js';
-import { PUBLIC_KEY, serve, type Local } from './server.js';
+import { serve, type Local } from './server.js';
 
 /** Between looks for what changed: the app reads again as often (refresh.tsx). */
 const AGAIN_MS = 15_000;
@@ -55,8 +55,8 @@ async function appPort(): Promise<number> {
 }
 
 /**
- * The stand-in for a Supabase project, on the port it had before. The uploader
- * tells projects apart by address, and with another one it reads every session again.
+ * The provider, on the port it had before. The uploader
+ * tells providers apart by address, and with another one it reads every session again.
  */
 export async function project(db: Db, files: string): Promise<Local> {
   const saved = loadProvider();
@@ -76,8 +76,8 @@ export async function project(db: Db, files: string): Promise<Local> {
   );
   saveProvider({ address: local.url, email: USER.email, machineId, machineName: machineName(), loginAt: saved?.loginAt ?? new Date().toISOString() });
   const s = local.session();
-  setSecret('refresh-token', s.refresh_token);
-  setSecret('access-token', `${s.expires_at} ${s.access_token}`);
+  setSecret('refresh-token', s.renew_token);
+  setSecret('access-token', `${Date.parse(s.expires) / 1000} ${s.access_token}`);
   return local;
 }
 
@@ -98,7 +98,7 @@ async function startApp(server: string, local: Local, port: number): Promise<Chi
   const app = spawn(process.execPath, ['--import', withUs, server], {
     cwd: path.dirname(server),
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', PORT: String(port), HOSTNAME: '127.0.0.1', SF_LOCAL_URL: local.url, SF_LOCAL_KEY: PUBLIC_KEY },
+    env: { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', PORT: String(port), HOSTNAME: '127.0.0.1', SF_LOCAL_URL: local.url },
   });
   for (const s of [app.stdout!, app.stderr!]) s.on('data', (d) => (said = (said + d).slice(-2000)));
   for (let i = 0; i < 300; i++) {
@@ -187,7 +187,7 @@ export async function local(): Promise<void> {
     let line = 'Reading your sessions...';
     // By number: the app listens on 127.0.0.1 alone, and where the name localhost means ::1 first, whatever
     // listens there would get the link.
-    const link = `http://127.0.0.1:${port}/auth/callback?token_hash=${stand.linkToken}&type=email`;
+    const link = `http://127.0.0.1:${port}/auth/callback?ticket=${stand.linkToken}`;
     const ready = built.then((server) => startApp(server, stand!, port)).then((child) => {
       app = child;
       app.on('exit', () => {

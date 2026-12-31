@@ -252,7 +252,7 @@ test('a provider that takes the connection and never answers is given up on once
   const none = (s: number) => `${new URL(at).host} did not answer in ${s} seconds`;
   try {
     const quick = 600;
-    const ask = fetchWithin(quick, 20_000, 700);
+    const ask = fetchWithin(quick, 700);
     // Five at once, on the two connections there are: the three that wait their turn end with the first two.
     const five = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((x) => ended(ask(`${at}/rest/v1/${x}`))));
     assert.deepEqual(five.map((r) => r.how), Array(5).fill(none(1)));
@@ -271,9 +271,9 @@ test('a provider that takes the connection and never answers is given up on once
     const later = await ended(ask(`${at}/rest/v1/g`));
     assert.ok(later.how === none(1) && later.ms >= quick - 50, JSON.stringify(later));
     assert.equal(await settled(), before + 1);
-    // No connection in time is no answer either, for what may take long too: here one that never becomes https.
-    const patient = fetchWithin(300, 20_000, 700);
-    const never = await ended(patient(`${at.replace('http:', 'https:')}/functions/v1/sf-api/ls`, { method: 'POST', body: '{}' }));
+    // No connection in time is no answer either: here one that never becomes https.
+    const secure = fetchWithin(300, 700);
+    const never = await ended(secure(`${at.replace('http:', 'https:')}/functions/v1/sf-api/ls`, { method: 'POST', body: '{}' }));
     assert.ok(never.how === none(0) && never.ms < 5000, JSON.stringify(never));
   } finally {
     hole.close();
@@ -291,7 +291,7 @@ test('answers are asked for compressed, and read either way', async () => {
   });
   const at = `http://127.0.0.1:${await port(server)}`;
   try {
-    const ask = fetchWithin(5000, 5000, 100);
+    const ask = fetchWithin(5000, 100);
     assert.equal(await (await ask(`${at}/zip`)).text(), rows);
     assert.ok(sent < rows.length / 5, `${sent} of ${rows.length} bytes`);
     assert.equal(await (await ask(`${at}/plain`)).text(), rows);
@@ -301,38 +301,23 @@ test('answers are asked for compressed, and read either way', async () => {
   }
 });
 
-test('what may take long is waited for, and a slow line is no failure; half an answer is', async () => {
-  const takes = 900;
+test('a slow line is no failure; half an answer is', async () => {
   const server = createServer((req, res) => {
     const what = req.url!.split('/').at(-1);
-    if (what === 'slow') return void setTimeout(() => res.end('{}'), takes);
-    if (what === 'never') return;
     res.writeHead(200);
     if (what === 'half') return void res.write('{"half":');
     // A byte now and then, for longer than the limit in all.
     if (what !== 'dripping') return void res.end('{}');
     let sent = 0;
-    const drip = setInterval(() => (++sent < 8 ? res.write('x') : (clearInterval(drip), res.end())), takes / 8);
+    const drip = setInterval(() => (++sent < 8 ? res.write('x') : (clearInterval(drip), res.end())), 110);
   });
   const at = `http://127.0.0.1:${await port(server)}`;
   const none = (s: number) => `${new URL(at).host} did not answer in ${s} seconds`;
   try {
-    const ask = fetchWithin(600, 20_000, 700);
-    // An Edge Function and a change to stored files answer when their work is done.
-    const [fn, dripping] = await Promise.all([ended(ask(`${at}/functions/v1/slow`, { method: 'POST', body: '{}' })), ended(ask(`${at}/rest/v1/dripping`))]);
-    assert.deepEqual([fn.how, dripping.how], [200, 200]);
-    assert.ok(fn.ms >= takes - 50 && dripping.ms >= 600, JSON.stringify([fn, dripping]));
-    // A read that stops halfway is given up on, and what waits on its own work beside it is left to finish.
-    const [files, half] = await Promise.all([ended(ask(`${at}/storage/v1/object/slow`, { method: 'DELETE', body: '{}' })), ended(ask(`${at}/rest/v1/half`))]);
-    assert.deepEqual([files.how, half.how], [200, none(1)]);
-    // The same wait for a read is too long.
-    const read = await ended(fetchWithin(300, 20_000, 700)(`${at}/rest/v1/slow`));
-    assert.ok(read.how === none(0) && read.ms < takes, JSON.stringify(read));
-    // An Edge Function that never answers ends too, later, and says nothing about the rest of Supabase.
-    const long = fetchWithin(300, 700, 5000);
-    const never = await ended(long(`${at}/functions/v1/never`, { method: 'POST', body: '{}' }));
-    assert.ok(never.how === none(1) && never.ms >= 650, JSON.stringify(never));
-    assert.equal((await ended(long(`${at}/rest/v1/now`))).how, 200);
+    const ask = fetchWithin(600, 700);
+    const dripping = await ended(ask(`${at}/dripping`));
+    assert.ok(dripping.how === 200 && dripping.ms >= 600, JSON.stringify(dripping));
+    assert.equal((await ended(ask(`${at}/half`))).how, none(1));
   } finally {
     server.closeAllConnections();
     server.close();

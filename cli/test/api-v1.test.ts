@@ -33,7 +33,7 @@ const ask = async (op: string, body: unknown, token?: string, more = {}) => {
 
 test('discovery lists every required operation, and never a direct way to one that needs Auth', async () => {
   const found: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), env)).json();
-  assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...Object.entries(OPTIONAL).flatMap(([group, ops]) => (group === 'pages for the web app' ? [] : ops))].sort());
+  assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...Object.entries(OPTIONAL).flatMap(([, ops]) => ops)].sort());
   const [way] = found.routes;
   for (const op of ['machines_rm', 'store_search', 'logout', 'login_start', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save', 'mcp']) assert.ok(!way.operations.includes(op), op);
   assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
@@ -70,6 +70,24 @@ test('signing in with a code, with either kind of link, and with a ticket', asyn
   answers['/auth/v1/verify'] = () => ({ status: 403, body: { msg: 'Token has expired or is invalid' } });
   const no = await ask('login_finish', { email: user.email, code: '1' });
   assert.deepEqual([no.status, no.body.code], [403, 'denied']);
+});
+
+test('a page signs in with Google and the like, or by the link of an email, and only with its own verifier', async () => {
+  const challenge = 'c'.repeat(43);
+  const redirect = 'http://127.0.0.1:3000/auth/callback?next=%2Fapp';
+  const to = new URL((await ask('login_start', { with: 'google', redirect, challenge })).body.url);
+  assert.equal(to.origin + to.pathname, 'http://sb.test/auth/v1/authorize');
+  assert.deepEqual(Object.fromEntries(to.searchParams), { provider: 'google', redirect_to: redirect, code_challenge: challenge, code_challenge_method: 's256' });
+  assert.equal(new URL((await ask('login_start', { with: 'claude', redirect, challenge })).body.url).searchParams.get('provider'), 'custom:claude');
+  for (const bad of [{ with: 'google' }, { with: 'google', redirect }, { with: 'a&b', redirect, challenge }, { email: user.email, redirect }]) assert.equal((await ask('login_start', bad)).body.code, 'invalid');
+  assert.equal(asked.length, 0, 'the person goes there, not this function');
+  answers['/auth/v1/otp'] = () => ({ body: {} });
+  assert.deepEqual((await ask('login_start', { email: user.email, redirect, challenge })).body, {});
+  assert.deepEqual(asked.pop(), { path: `/auth/v1/otp?redirect_to=${encodeURIComponent(redirect)}`, authz: null, body: { email: user.email, create_user: true, code_challenge: challenge, code_challenge_method: 's256' } });
+  answers['/auth/v1/token?grant_type=pkce'] = (a) => (a.body.code_verifier === 'mine' ? { body: session } : { status: 400, body: {} });
+  assert.equal((await ask('login_finish', { code: 'back', verifier: 'mine' })).body.access_token, 'at');
+  assert.deepEqual(asked.pop()!.body, { auth_code: 'back', code_verifier: 'mine' });
+  assert.equal((await ask('login_finish', { code: 'back', verifier: 'guess' })).body.code, 'denied');
 });
 
 test('a renewal that Auth refuses is signed out, and one it could not do is not', async () => {
@@ -141,6 +159,8 @@ test('live gives the topics by name, and the sign-in it was asked with as the ti
     url: 'ws://sb.test/realtime/v1/websocket?apikey=public&vsn=1.0.0', ticket: jwt, expires: '2033-05-18T03:33:20.000Z',
     topics: { machine: 'realtime:sf:m1', replies: 'realtime:sf-replies:u1', screen: 'realtime:sf-screen:u1:s1' },
   });
+  answers['/rest/v1/rpc/app_topics'] = (a) => (assert.equal(a.authz, `Bearer ${jwt}`), { body: ['app:u1', 'app-team:t1', 'app-team:t2'] });
+  assert.deepEqual((await ask('live', { moved: true }, jwt)).body.topics, { moved: 'realtime:app:u1', 'moved:t1': 'realtime:app-team:t1', 'moved:t2': 'realtime:app-team:t2' });
 });
 
 test('the calls a minute that a project allows count here too', async () => {

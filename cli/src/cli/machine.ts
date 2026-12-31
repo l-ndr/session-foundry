@@ -21,7 +21,7 @@ import { record, remember, replies } from '../remote/replies.js';
 import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, readStdin, onScreen } from './common.js';
 import { everySession, findSession } from './sessions.js';
 import { remoteFor, printReplies, queuedFollow, pickup } from './remote.js';
-import { parseSkill } from '../../../setup/supabase/functions/sf-api/tools.js';
+import { parseSkill } from '../../../api/tools.js';
 
 /**
  * sf sync allow: whole transcripts of these sessions go up, whatever sf sync
