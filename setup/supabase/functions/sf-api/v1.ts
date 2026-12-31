@@ -21,8 +21,27 @@ const DIRECT = [
   'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies',
 ];
 const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search'];
-/** What a long-lived token may ask: it may be where others can read it, so it reads sessions and changes nothing. */
-const FOR_TOKENS = ['machines', 'ls', 'access', 'store_read', 'store_search'];
+/**
+ * What a long-lived token may ask: exactly what the operations in index.ts give it. It may be where others can read
+ * it, so it changes nothing here, and doesn't see keys, the trash, the steps between messages or who is in a team.
+ */
+const FOR_TOKENS: Record<string, (given: Json) => Json> = {
+  machines: (given) => ({ ...given, whose: 'mine', fields: only(given.fields, ['name', 'platform', 'last_seen', 'cpus', 'load1', 'mem_free_pct']) }),
+  ls: (given) => {
+    if (given.deleted) throw new No('denied', 'A token does not see the trash.');
+    return { ...given, fields: only(given.fields, TOKEN_SESSION) };
+  },
+  store_read: (given) => {
+    if (given.what !== 'messages') throw new No('denied', 'A token reads the messages of a session. Read the rest on a machine signed in to sf.');
+    return given;
+  },
+  store_search: (given) => given,
+};
+const TOKEN_SESSION = [
+  'owner_id', 'team_id', 'project', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'state', 'state_at',
+  'progress', 'progress_at', 'line_count', 'created_at', 'updated_at', 'synced_at',
+];
+const only = (asked: unknown, may: string[]) => (Array.isArray(asked) ? asked.filter((f) => may.includes(f)) : may);
 const MAX_REQUEST = 2_000_000;
 
 const STATUS = { invalid: 400, signed_out: 401, denied: 403, too_large: 413, busy: 429, unsupported: 501 };
@@ -36,8 +55,8 @@ class No extends Error {
 function discovery(env: Env) {
   return {
     api: 1, provider: 'supabase', package: 'session-foundry-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
-    base: `${env.url}/functions/v1/sf-api/v1`, operations: [...HERE, ...DIRECT],
-    routes: [{ base: `${env.url}/rest/v1/rpc`, prefix: 'sf_api_', headers: { apikey: env.anonKey }, operations: DIRECT }],
+    base: `${env.url}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DIRECT],
+    routes: [{ base: `${env.url}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
   };
 }
 
@@ -96,6 +115,22 @@ async function finish(env: Env, given: Json): Promise<Json> {
   return signIn(s);
 }
 
+/** A record holds some of what was said (its last message, its plan): not for a token that may list a session and not read it. */
+async function unsaid(env: Env, listed: Json, authz: string): Promise<Json> {
+  const ids = listed.sessions.filter((s: Json) => s.meta || s.progress).map((s: Json) => s.id);
+  if (!ids.length) return listed;
+  const said = await database(env, 'access', JSON.stringify({ sessions: ids }), authz, null);
+  if (!said.ok) throw new Error(`access: ${said.status}`);
+  const may = new Set((await said.json()).sessions);
+  for (const s of listed.sessions.filter((x: Json) => !may.has(x.id))) {
+    delete s.progress;
+    if (!s.meta) continue;
+    const { lastMessage: _, ...meta } = JSON.parse(s.meta.slice('p1.'.length));
+    s.meta = `p1.${JSON.stringify(meta)}`;
+  }
+  return listed;
+}
+
 /** The database function of that name, as the caller. Its answer goes back as it is, with the status it gave. */
 function database(env: Env, op: string, body: string, authz: string, trace: string | null): Promise<Response> {
   return fetch(`${env.url}/rest/v1/rpc/sf_api_${op}`, {
@@ -134,7 +169,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
 
   const token = /^Bearer (.+)$/i.exec(req.headers.get('authorization') ?? '')?.[1];
   const lasting = token && (await o.lasting(token));
-  if (lasting && !FOR_TOKENS.includes(op)) throw new No('denied', 'A token only reads sessions. Do this on a machine signed in to sf.');
+  if (lasting && !Object.hasOwn(FOR_TOKENS, op)) throw new No('denied', 'A token only reads sessions. Do this on a machine signed in to sf.');
   const authz = lasting ? lasting.auth : token && lasting === undefined ? `Bearer ${token}` : undefined;
   if (!authz) throw new No('signed_out', 'Not signed in. Run sf login.');
   await o.count(authz);
@@ -143,7 +178,8 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     if (!(await auth(env, `logout?scope=${others ? 'others' : 'local'}`, { authz }))) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
   };
   if (op === 'logout') return await end(Boolean(given.others)), Response.json({});
-  let body = text;
+  if (lasting) given = FOR_TOKENS[op](given);
+  let body = lasting ? JSON.stringify(given) : text;
   if (op === 'store_search') {
     // Words in quotes are looked for as they are, and a search without a vector still finds words.
     const vector = typeof given.text === 'string' && !given.text.includes('"') ? await env.embed?.(given.text).catch(() => undefined) : undefined;
@@ -152,6 +188,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
   const said = await database(env, op, body, authz, req.headers.get('traceparent'));
   // Marked first, then signed out: if ending the others fails, the same call again does both.
   if (op === 'machines_rm' && said.ok) await end(true);
+  if (lasting && op === 'ls' && said.ok) return Response.json(await unsaid(env, await said.json(), authz));
   const headers = new Headers({ 'content-type': 'application/json' });
   const after = said.headers.get('retry-after');
   if (after) headers.set('retry-after', after);

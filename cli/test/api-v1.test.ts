@@ -36,7 +36,7 @@ test('discovery lists every required operation, and never a direct way to one th
   assert.deepEqual([...found.operations].sort(), [...REQUIRED].sort());
   const [way] = found.routes;
   for (const op of ['machines_rm', 'store_search', 'logout', 'login_start']) assert.ok(!way.operations.includes(op), op);
-  assert.deepEqual([way.base, way.prefix, way.headers], ['http://sb.test/rest/v1/rpc', 'sf_api_', { apikey: 'public' }]);
+  assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
 });
 
 test('an email that may not sign in is told so, and too many tries are busy', async () => {
@@ -107,12 +107,27 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   const token = `sft_${'x'.repeat(43)}`;
   answers['/rest/v1/sf_tokens'] = (a) => ({ body: a.path.includes(createHash('sha256').update(token).digest('hex')) ? [{ id: 't', owner_id: 'u1', access_token: 'its-own', expires_at: '2099-01-01T00:00:00Z', last_used_at: new Date().toISOString() }] : [] });
   answers['/rest/v1/rpc/'] = () => ({ body: { sessions: [] } });
-  assert.equal((await ask('ls', {}, token)).status, 200);
+  assert.equal((await ask('ls', { fields: ['meta', 'chunks'] }, token)).status, 200);
   assert.equal(asked.at(-1)!.authz, 'Bearer its-own');
+  assert.deepEqual(asked.at(-1)!.body.fields, ['meta']);
+  // What the operations it has today do not show it either: keys, others' machines, the trash, the steps in between.
+  await ask('machines', { whose: 'all', fields: ['name', 'accounts', 'device_key'] }, token);
+  assert.deepEqual(asked.at(-1)!.body, { whose: 'mine', fields: ['name'] });
+  await ask('machines', {}, token);
+  assert.ok(!asked.at(-1)!.body.fields.includes('accounts'));
+  assert.equal((await ask('ls', { deleted: true }, token)).body.code, 'denied');
+  assert.equal((await ask('store_read', { id: 's', what: 'steps' }, token)).body.code, 'denied');
+  assert.equal((await ask('store_read', { id: 's', what: 'messages' }, token)).status, 200);
   asked = [];
-  const may = ['access', 'ls', 'machines', 'store_read', 'store_search', 'login_start', 'login_finish', 'login_renew'];
+  const may = ['ls', 'machines', 'store_read', 'store_search', 'login_start', 'login_finish', 'login_renew'];
   for (const op of REQUIRED.filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
   assert.ok(asked.every((a) => a.path.startsWith('/rest/v1/sf_tokens')));
+  // One that may list a session and not read it gets no word of what was said there.
+  const meta = `p1.${JSON.stringify({ title: 'A', lastMessage: 'said' })}`;
+  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: { sessions: [{ id: 'read', meta, progress: 'p1.{}' }, { id: 'listed', meta, progress: 'p1.{}' }] } });
+  answers['/rest/v1/rpc/sf_api_access'] = () => ({ body: { user: { id: 'u1' }, people: {}, teams: {}, sessions: ['read'] } });
+  delete answers['/rest/v1/rpc/'];
+  assert.deepEqual((await ask('ls', {}, token)).body.sessions, [{ id: 'read', meta, progress: 'p1.{}' }, { id: 'listed', meta: 'p1.{"title":"A"}' }]);
   assert.equal((await ask('ls', {}, 'sft_unknown')).body.code, 'signed_out');
 });
 

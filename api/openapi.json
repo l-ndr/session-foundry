@@ -1188,7 +1188,10 @@
             "description": "The package that sets this provider up, for messages about updating it."
           },
           "version": { "type": "string", "description": "That package's version." },
-          "base": { "type": "string", "description": "Answers every operation in `operations`. On the site of the address." },
+          "base": {
+            "type": "string",
+            "description": "Answers every operation in `operations`: the call goes to `base` with the operation's name put right after it, exactly as it is written. So it ends in / or in what stands before the name, such as .../rpc/sf_api_. On the site of the address."
+          },
           "operations": { "type": "array", "items": { "type": "string" } },
           "routes": {
             "type": "array",
@@ -1201,8 +1204,7 @@
         "type": "object",
         "required": [ "base", "operations" ],
         "properties": {
-          "base": { "type": "string", "description": "On the site of the address too: sf sends its token nowhere else." },
-          "prefix": { "type": "string", "description": "Put before the operation's name, where this way calls it by a longer one: <base>/<prefix><operation>." },
+          "base": { "type": "string", "description": "As the base above, and on the site of the address too: sf sends its token nowhere else." },
           "headers": {
             "type": "object",
             "additionalProperties": { "type": "string" },

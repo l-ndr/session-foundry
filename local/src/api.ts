@@ -9,7 +9,7 @@ import type { ApiError, Discovery, LoginFinishIn, LoginRenewIn, LogoutIn, Operat
 import type { Db } from './db.js';
 
 export const DISCOVERY = '/.well-known/session-foundry.json';
-const BASE = '/api/v1';
+const BASE = '/api/v1/';
 
 /** What an access token says, as auth.jwt() reads it in the database. */
 export interface Claims { sub: string; session_id: string; email: string; [k: string]: unknown }
@@ -35,9 +35,9 @@ export class Api {
       const found: Discovery = { api: API, provider: 'local', package: 'session-foundry', version: this.version, base: url + BASE, operations: [...REQUIRED] };
       return { status: 200, body: found };
     }
-    if (!path.startsWith(`${BASE}/`)) return undefined;
+    if (!path.startsWith(BASE)) return undefined;
     const trace = headers.traceparent;
-    const said = await this.run(method, path.slice(BASE.length + 1), headers, body);
+    const said = await this.run(method, path.slice(BASE.length), headers, body);
     return { ...said, headers: { ...said.headers, ...(typeof trace === 'string' && { traceparent: trace }) } };
   }
 

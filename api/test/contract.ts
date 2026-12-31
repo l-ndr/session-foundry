@@ -41,7 +41,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
   /** One call as sf makes it, by the way discovery gives for it. */
   async function raw(op: string, body: string, token?: string, headers: Record<string, string> = {}) {
     const way = found.routes?.find((r) => r.operations.includes(op));
-    return fetch(`${way?.base ?? found.base}/${way?.prefix ?? ''}${op}`, {
+    return fetch(`${way?.base ?? found.base}${op}`, {
       method: 'POST', redirect: 'manual', body,
       headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip', ...way?.headers, ...(token && { authorization: `Bearer ${token}` }), ...headers },
     });
@@ -106,6 +106,10 @@ export function contract(name: string, open: () => Promise<Provider>) {
   it('says what it is, with every required operation and only whole groups', async () => {
     assert.deepEqual(misfits(found, named('Discovery')), []);
     assert.equal(found.api, API);
+    for (const { base } of [found, ...(found.routes ?? [])]) {
+      assert.match(base, /[/_]$/, 'the name of an operation comes right after it');
+      assert.equal(new URL(base).origin, new URL(p.address).origin, 'the token goes to the site of the address alone');
+    }
     assert.deepEqual(REQUIRED.filter((op) => !found.operations.includes(op)), []);
     assert.deepEqual(missing(found.operations).filter((g) => !g.none), []);
     const known: string[] = [...REQUIRED, ...Object.values(OPTIONAL).flat()];
@@ -128,7 +132,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
     assert.equal((await raw('ls', '{', at)).status, 400);
     assert.equal((await refusal(await raw('beat', '{}', at))).code, 'invalid');
     assert.equal((await refusal(await raw('beat', JSON.stringify({ machine: here, pad: 'x'.repeat(MAX_REQUEST) }), at))).code, 'too_large');
-    assert.equal((await refusal(await fetch(`${found.base}/no_such_operation`, { method: 'POST', body: '{}', headers: { authorization: `Bearer ${at}` } }))).code, 'unsupported');
+    assert.equal((await refusal(await fetch(`${found.base}no_such_operation`, { method: 'POST', body: '{}', headers: { authorization: `Bearer ${at}` } }))).code, 'unsupported');
     assert.equal(await refused('store_write', { sessions: Array.from({ length: 51 }, (_, i) => session(`many-${i}`)) }), 'invalid');
   });
 

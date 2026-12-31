@@ -31,17 +31,18 @@ export interface Discovery {
   package: string;
   /** That package's version. */
   version: string;
-  /** Answers every operation in `operations`. On the site of the address. */
+  /**
+   * Answers every operation in `operations`: the call goes to `base` with the operation's name put right after it, so
+   * it ends in / or in what stands before the name (.../rpc/sf_api_). On the site of the address.
+   */
   base: string;
   operations: string[];
   /** Shorter ways to some of the operations. */
   routes?: Route[];
 }
 export interface Route {
-  /** On the site of the address too: sf sends its token nowhere else. */
+  /** As the base above, and on the site of the address too: sf sends its token nowhere else. */
   base: string;
-  /** Put before the operation's name, where this way calls it by a longer one: <base>/<prefix><operation>. */
-  prefix?: string;
   /** Sent with each call that goes this way, such as a public key. */
   headers?: Record<string, string>;
   operations: string[];

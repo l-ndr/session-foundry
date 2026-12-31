@@ -262,7 +262,7 @@ export async function fakeProvider(): Promise<Fake> {
     for await (const part of req) if ((size += part.length) <= MAX_REQUEST) parts.push(part);
     const [, op] = /^\/api\/(\w+)$/.exec(req.url ?? '') ?? [];
     if (req.method === 'GET' && req.url === '/.well-known/session-foundry.json') {
-      return say(200, { api: API, provider: 'fake', package: 'session-foundry-fake', version: '0.0.0', base: `${address}/api`, operations: REQUIRED });
+      return say(200, { api: API, provider: 'fake', package: 'session-foundry-fake', version: '0.0.0', base: `${address}/api/`, operations: REQUIRED });
     }
     try {
       if (size > MAX_REQUEST) no('too_large', 'The request is over 2 MB. Send it in parts.');
