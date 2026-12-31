@@ -60,7 +60,7 @@
     "@electric-sql/pglite": "0.6.4",
     "@electric-sql/pglite-pgvector": "0.2.0",
     "@types/node": "^22.0.0",
-    "marked": "18.4.2",
+    "marked": "18.4.4",
     "typescript": "^7.1.2"
   }
 }
