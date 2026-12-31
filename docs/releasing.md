@@ -6,7 +6,7 @@ For maintainers. Four things are published, each once per version:
 | --- | --- | --- |
 | The npm package `session-foundry` | `v0.4.0` | You push the tag (`release.yml`) |
 | An add-on, such as `session-foundry-whatsapp` | `whatsapp-v0.1.1` | You push the tag (`addon.yml`) |
-| A provider, such as `session-foundry-supabase` | `provider-supabase-v0.1.0` | You push the tag (`provider.yml`) |
+| A provider, such as `session-foundry-provider-supabase` | `provider-supabase-v0.1.0` | You push the tag (`provider.yml`) |
 | The native program `sf-check` | `native-v2.21.2` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
 
 The npm package brings the native program from its own release, so that one comes first.
@@ -102,16 +102,16 @@ A provider in `providers/` has its own version and package too, and can be relea
 `provider.yml` checks the tag, makes the package (`node providers/pack.mjs <name>`), tries it, makes the GitHub
 release and hands the package to npm. The redactor in a package comes from the native program's release, so that one goes first.
 A security fix is a new version, and the one before is marked with the reason, which `sf doctor` then shows:
-`npm deprecate session-foundry-<name>@<version> "<reason>"`.
+`npm deprecate session-foundry-provider-<name>@<version> "<reason>"`.
 
 **The short name runs only what this workflow built** at that tag, so a version published by hand can't be used by it. The
 package has to exist before npm trusts the workflow, so put an empty version there by hand first, and then
 release the real one with a tag:
 
 ```sh
-mkdir /tmp/empty && cd /tmp/empty && npm init -y && npm pkg set name=session-foundry-<name> version=0.0.0
+mkdir /tmp/empty && cd /tmp/empty && npm init -y && npm pkg set name=session-foundry-provider-<name> version=0.0.0
 npm login && npm publish --access public
-npx -y npm@11.21 trust github session-foundry-<name> --file provider.yml --repo l-ndr/session-foundry --env npm --allow-stage-publish
+npx -y npm@11.21 trust github session-foundry-provider-<name> --file provider.yml --repo l-ndr/session-foundry --env npm --allow-stage-publish
 ```
 
 Then allow the tags `provider-*` in the `npm` environment, and add them to the ruleset for `v*`. Set the package's publishing access as sf's.

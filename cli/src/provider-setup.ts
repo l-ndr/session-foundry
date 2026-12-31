@@ -14,9 +14,9 @@ import { VERSION } from './help.js';
  * sf setup --provider <which>: installs a provider's package in sf's state folder and runs the setup program that the
  * package names, which gets sf's own code as session-foundry/provider. Which one:
  *
- * - a short name is one of sf's own, session-foundry-<name>, and runs only if sf's repository built it (provenance.ts);
- *   in a clone it is made from the clone (providers/<name>);
- * - a full package name (session-foundry-<name> or @<scope>/<name>) or a folder is anyone's.
+ * - a short name is one of sf's own, session-foundry-provider-<name>, and runs only if sf's repository built it
+ *   (provenance.ts); in a clone it is made from the clone (providers/<name>);
+ * - a full package name (session-foundry-provider-<name> or @<scope>/<name>) or a folder is anyone's.
  *
  * It is someone's program, so sf says what it is and asks, for each new version; nothing of it runs before.
  */
@@ -67,7 +67,7 @@ export const installedProviders = (): Installed[] => (existsSync(home()) ? readd
 
 export function sourceOf(which: string): Source {
   if (/^(@[^/]+\/|session-foundry-)[^/\\]+$/.test(which) && PACKAGE_NAME.test(which)) return { kind: 'npm', pkg: which };
-  if (/^[a-z0-9][a-z0-9-]*$/.test(which)) return { kind: 'own', pkg: `session-foundry-${which}` };
+  if (/^[a-z0-9][a-z0-9-]*$/.test(which)) return { kind: 'own', pkg: `session-foundry-provider-${which}` };
   const folder = path.resolve(which.replace(/^~(?=$|[\\/])/, homeDir()));
   if (!existsSync(path.join(folder, 'package.json'))) throw new Error(`No provider "${safe(which)}": give the short name of one of sf's own (docs/providers.md), a package's full name, or a folder with a package.json.`);
   return { kind: 'folder', folder };
@@ -76,7 +76,7 @@ export function sourceOf(which: string): Source {
 /** The workflow of sf's own repository that releases its providers, at the tag of this version. */
 export function releaseOf(pkg: string, version: string): string {
   const repository = String(json(PACKAGE_ROOT, 'package.json').repository.url).replace(/^git\+/, '').replace(/\.git$/, '');
-  return `${repository}/.github/workflows/provider.yml@refs/tags/provider-${pkg.replace(/^session-foundry-/, '')}-v${version}`;
+  return `${repository}/.github/workflows/provider.yml@refs/tags/provider-${pkg.replace(/^session-foundry-provider-/, '')}-v${version}`;
 }
 
 /** What there is to install now; undefined where npm doesn't answer. A folder is packed into `into`. */

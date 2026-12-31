@@ -1,5 +1,5 @@
 {
-  "name": "session-foundry-supabase",
+  "name": "session-foundry-provider-supabase",
   "version": "0.1.0",
   "description": "Session Foundry on a Supabase project of your own: sf setup --provider supabase.",
   "license": "MIT",

@@ -23,7 +23,7 @@ runs a new version. These two names run only what this repository built
 ([how sf checks that](../SECURITY.md#what-you-install)). Anyone else's provider goes by its full name or a folder, for you to trust or not:
 
 ```sh
-sf setup --provider session-foundry-example
+sf setup --provider session-foundry-provider-example
 sf setup --provider @example/sf-provider
 sf setup --provider ./my-provider
 ```
@@ -47,12 +47,12 @@ SF_API_PROVIDER=<file> node --test dist/api/test/contract.test.js
 
 ### The setup package
 
-Only for a provider that people set up themselves. It is an npm package named `session-foundry-<name>` or
+Only for a provider that people set up themselves. It is an npm package named `session-foundry-provider-<name>` or
 `@<scope>/<name>`, whose `package.json` names the program to run:
 
 ```json
 {
-  "name": "session-foundry-example",
+  "name": "session-foundry-provider-example",
   "version": "1.0.0",
   "type": "module",
   "session-foundry": { "setup": "setup.js" },

@@ -891,6 +891,16 @@ try {
     child.kill();
   })));
   process.stdout.write(results.join('\n') + '\n');
-  if (!process.env.KEEP) fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
-  else process.stdout.write(`kept ${home}\n`);
+  // A hook that the agents left running can still write a file there. Node's own retries only try the emptied folder
+  // again, so what is new in it stays: start over instead.
+  for (let left = 20; !process.env.KEEP; left--) {
+    try {
+      fs.rmSync(home, { recursive: true, force: true });
+      break;
+    } catch (err) {
+      if (!left) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  if (process.env.KEEP) process.stdout.write(`kept ${home}\n`);
 }

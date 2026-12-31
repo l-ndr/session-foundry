@@ -1,11 +1,11 @@
 {
-  "name": "session-foundry-local",
+  "name": "session-foundry-provider-local",
   "version": "0.1.0",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
-      "name": "session-foundry-local",
+      "name": "session-foundry-provider-local",
       "version": "0.1.0",
       "license": "MIT",
       "dependencies": {

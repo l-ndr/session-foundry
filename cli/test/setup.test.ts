@@ -172,11 +172,11 @@ test('npm says whether a provider has a newer version or must not be used any mo
     assert.equal(init, undefined, 'nothing is said of who asks');
     return Response.json(String(url).endsWith('/latest') ? { version: latest } : now);
   }) as typeof fetch;
-  const at = (version: string) => ({ package: 'session-foundry-acme', version });
+  const at = (version: string) => ({ package: 'session-foundry-provider-acme', version });
   assert.equal(await providerUpdate(at('2.1.0'), npm({})), undefined);
-  assert.deepEqual(asked, ['https://registry.npmjs.org/session-foundry-acme/latest', 'https://registry.npmjs.org/session-foundry-acme/2.1.0']);
-  assert.deepEqual(await providerUpdate(at('2.0.9'), npm({})), { label: 'Your provider runs session-foundry-acme 2.0.9, and 2.1.0 is out', fix: 'Run sf setup --provider acme in a terminal, on one machine' });
-  assert.equal((await providerUpdate(at('2.0.9'), npm({ deprecated: 'Anyone could read files.\x1b[2J' })))!.label, 'Your provider runs session-foundry-acme 2.0.9, which must not be used any more: Anyone could read files.');
+  assert.deepEqual(asked, ['https://registry.npmjs.org/session-foundry-provider-acme/latest', 'https://registry.npmjs.org/session-foundry-provider-acme/2.1.0']);
+  assert.deepEqual(await providerUpdate(at('2.0.9'), npm({})), { label: 'Your provider runs session-foundry-provider-acme 2.0.9, and 2.1.0 is out', fix: 'Run sf setup --provider acme in a terminal, on one machine' });
+  assert.equal((await providerUpdate(at('2.0.9'), npm({ deprecated: 'Anyone could read files.\x1b[2J' })))!.label, 'Your provider runs session-foundry-provider-acme 2.0.9, which must not be used any more: Anyone could read files.');
   assert.match((await providerUpdate({ package: '@acme/sf', version: '1.0.0' }, npm({})))!.fix, /--provider @acme\/sf /);
   // One that people don't set up themselves names no package. A name that is none, or a version, is never asked about.
   asked.length = 0;
