@@ -239,7 +239,8 @@ export async function fakeProvider(): Promise<Fake> {
   };
 
   const run = (op: string, raw: string, token: string | undefined): unknown => {
-    if (!Object.hasOwn(answers, op)) no('unsupported', `This provider has no ${op}.`);
+    const answer = Object.hasOwn(answers, op) && (answers as Record<string, (b: unknown, who: Caller) => unknown>)[op];
+    if (typeof answer !== 'function') return no('unsupported', `This provider has no ${op}.`);
     const [id, s] = [...signIns].find(([, x]) => x.access === token) ?? [];
     if (!s && !OPEN.includes(op as Operation)) no('signed_out', 'This sign-in has ended. Run sf login.');
     let body: any;
@@ -250,7 +251,7 @@ export async function fakeProvider(): Promise<Fake> {
     }
     const wrong = misfits(body, shapes(op).in);
     if (wrong.length) no('invalid', `${wrong.slice(0, 3).join('; ')}.`);
-    return (answers as Record<string, (b: unknown, who: Caller) => unknown>)[op](body, { person: s?.person ?? { id: '' }, signIn: id ?? '' });
+    return answer(body, { person: s?.person ?? { id: '' }, signIn: id ?? '' });
   };
 
   const server = createServer(async (req, res) => {
@@ -273,7 +274,8 @@ export async function fakeProvider(): Promise<Fake> {
       say(200, run(op ?? '', Buffer.concat(parts).toString(), /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]));
     } catch (err) {
       if (err instanceof Refused) return say(STATUS[err.code], { code: err.code, message: err.message });
-      say(500, { message: (err as Error).stack });
+      console.error(err);
+      say(500, { message: 'The fake provider failed: see what it printed.' });
     }
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

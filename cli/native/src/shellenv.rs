@@ -104,13 +104,12 @@ mod tests {
 
     /// A stand-in shell: `body` runs in place of the start-up files and of --print-env.
     fn shell(name: &str, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        let file = std::env::temp_dir().join(format!("sf-shell-{name}-{}", std::process::id()));
-        use std::io::Write;
-        let mut script = std::fs::File::create_new(&file).unwrap();
-        writeln!(script, "#!/bin/sh\n{body}").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-        file.to_string_lossy().into_owned()
+        let file = std::env::temp_dir().join(format!("sf-shell-{name}-{}", std::process::id())).to_string_lossy().into_owned();
+        // Written by another program: a file this one has open to write is also open in whatever the other tests start
+        // just then, and Linux doesn't run a program that is open to write.
+        let write = r##"set -C; printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""##;
+        assert!(Command::new("/bin/sh").args(["-c", write, "sh", &file, body]).status().unwrap().success());
+        file
     }
 
     #[test]

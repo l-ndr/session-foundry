@@ -28,7 +28,7 @@ export async function askNpm(route: string, fetchImpl: Fetch = slow()): Promise<
 }
 
 /** One version (or a tag, such as latest), or undefined without an answer. */
-export const onNpm = (pkg: string, version: string, fetchImpl?: Fetch) => askNpm(`${pkg.replace('/', '%2f')}/${version}`, fetchImpl).then((a) => a as OnNpm, () => undefined);
+export const onNpm = (pkg: string, version: string, fetchImpl?: Fetch) => askNpm(`${pkg.replaceAll('/', '%2f')}/${version}`, fetchImpl).then((a) => a as OnNpm, () => undefined);
 
 /** Runs a program to its end; what it said last is the error when it fails. */
 export function run(cmd: string, args: string[], cwd: string, o: SpawnSyncOptions = {}): string {

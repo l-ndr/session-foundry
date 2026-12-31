@@ -37,7 +37,7 @@ export function checkBuiltBy(workflow: string, built: Built, answer: unknown): v
   if (!verify('sha256', said, cert.publicKey, signature)) throw new Error("the signature on npm's record of who built it is wrong");
   const [subject, more] = Array.isArray(statement?.subject) ? statement.subject : [];
   const hash = /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(built.integrity)?.[1];
-  if (!hash || more || statement.predicateType !== PROVENANCE || subject?.name !== `pkg:npm/${built.name.replace('@', '%40')}@${built.version}`
+  if (!hash || more || statement.predicateType !== PROVENANCE || subject?.name !== `pkg:npm/${built.name.replaceAll('@', '%40')}@${built.version}`
     || subject.digest?.sha512 !== Buffer.from(hash, 'base64').toString('hex')) throw new Error("npm's record of who built it is about something else");
   if (cert.subjectAltName !== `URI:${workflow}`) throw new Error(`it was not built by ${workflow.replace(/^https:\/\//, '')}`);
 }
