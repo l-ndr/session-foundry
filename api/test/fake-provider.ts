@@ -82,11 +82,11 @@ export async function fakeProvider(): Promise<Fake> {
     return { rows: out, ...(end < Math.min(rows.length, limit) && { next: String(end) }) };
   };
   const each = (list: Session[], save: (s: Session) => void) => {
-    const out: Operations['sessions_save'][1] = { saved: [], failed: [] };
+    const out: Operations['sessions_save'][1] = { saved: 0, failed: [] };
     for (const { id } of list.map((s, i) => ({ id: s.id, i }))) {
       try {
         save(list.find((s) => s.id === id)!);
-        out.saved.push(id);
+        out.saved++;
       } catch (err) {
         if (!(err instanceof Refused)) throw err;
         out.failed.push({ id, code: err.code, message: err.message });

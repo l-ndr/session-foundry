@@ -218,7 +218,11 @@ export interface LsOut { sessions: Session[]; next?: Next }
 /** Changes records alone, up to 50: the fields given, of sessions that are there. */
 export interface SessionsSaveIn { sessions: Session[] }
 /** What came of each session of a batch. One that fails keeps no other from being saved. */
-export interface Saved { saved: Id[]; failed: Failed[] }
+export interface Saved {
+  /** How many. Every session sent is one of these or in `failed`. */
+  saved: number;
+  failed: Failed[];
+}
 export interface Failed { id: Id; code: string; message: string }
 /** To the trash, or out of it. Ids that are not there, or not the caller's, are left out of the answer. */
 export interface IdsIn { ids: Id[] }

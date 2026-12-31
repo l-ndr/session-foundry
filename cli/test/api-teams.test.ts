@@ -65,7 +65,7 @@ test('a teammate reads what the team shows them, changes none of it, and an outs
   assert.deepEqual(ask('ben', 'access', { sessions: ['ann-pay', 'ben-pay'], write: true }).sessions, ['ben-pay']);
 
   const theirs = session('ben', 'ann-pay');
-  assert.deepEqual(ask('ben', 'store_write', { sessions: [theirs, session('ben', 'ben-pay')] }), { saved: ['ben-pay'], failed: [{ id: 'ann-pay', code: 'not_found', message: 'There is no such session.' }] });
+  assert.deepEqual(ask('ben', 'store_write', { sessions: [theirs, session('ben', 'ben-pay')] }), { saved: 1, failed: [{ id: 'ann-pay', code: 'not_found', message: 'There is no such session.' }] });
   assert.deepEqual(ask('ben', 'store_write', { sessions: [{ ...theirs, partial: true }] }).failed.map((f: Said) => f.code), ['not_found']);
   assert.deepEqual(ask('ben', 'sessions_save', { sessions: [{ id: 'ann-pay', state: 'idle' }] }).failed.map((f: Said) => f.code), ['not_found']);
   assert.deepEqual(ask('ben', 'rm', { ids: ['ann-pay'] }), { ids: [] });
@@ -165,7 +165,7 @@ test('an upload writes only what it names, so the state that was saved meanwhile
   ask('ann', 'sessions_save', { sessions: [{ id: 'ann-pay', state: 'running', state_at: '2026-01-02T03:04:05Z', chunks: 'p1.["a"]' }] });
   // Two with files and one without: each keeps what its own record leaves out.
   const out = ask('ann', 'store_write', { sessions: [session('ann', 'ann-pay'), session('ann', 'ann-2', { chunks: 'p1.["b"]' }), session('ann', 'ann-3')] });
-  assert.equal(out.saved.length, 3);
+  assert.equal(out.saved, 3);
   const row = ask('ann', 'ls', { ids: ['ann-pay'] }).sessions[0];
   assert.deepEqual([row.state, row.chunks], ['running', 'p1.["a"]']);
   assert.equal(ask('ann', 'ls', { ids: ['ann-2'] }).sessions[0].chunks, 'p1.["b"]');
@@ -175,7 +175,7 @@ test('one session the database can\'t take keeps no other from being saved', { s
   const [good, bad, worse] = ['ann-good', 'ann-bad', '../ann'].map((s) => session('ann', s));
   bad.messages[0].seq = 'two' as any;
   const out = ask('ann', 'store_write', { sessions: [good, bad, worse] });
-  assert.deepEqual(out.saved, ['ann-good']);
+  assert.equal(out.saved, 1);
   assert.deepEqual(out.failed.map((f: Said) => [f.id, f.code]), [['ann-bad', 'invalid'], ['../ann', 'invalid']]);
   assert.deepEqual(ask('ann', 'ls', { ids: ['ann-bad'] }).sessions, [], 'nothing of it is there');
   assert.equal(ask('ann', 'store_write', { sessions: [good, good] }).code, 'invalid');

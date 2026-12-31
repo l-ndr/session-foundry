@@ -3760,7 +3760,7 @@ end $$;
 -- Saves a batch together, and only if that fails one session at a time, to find which one it was.
 create or replace function public.sf_call_batch(items jsonb, content boolean) returns jsonb
 language plpgsql security invoker set search_path = '' as $$
-declare x jsonb; saved jsonb := '[]'; failed jsonb := '[]'; code text;
+declare x jsonb; saved integer := 0; failed jsonb := '[]'; code text;
 begin
   if jsonb_typeof(items) is distinct from 'array' or jsonb_array_length(items) > 50 then
     perform public.sf_call_refuse('invalid', 'sessions is a list of 50 at most.');
@@ -3771,7 +3771,7 @@ begin
   end if;
   begin
     if content then perform public.sf_call_store(items); else perform public.sf_call_records(items, false); end if;
-    return jsonb_build_object('saved', (select coalesce(jsonb_agg(i -> 'record' -> 'id'), '[]') from jsonb_array_elements(items) i), 'failed', failed);
+    return jsonb_build_object('saved', jsonb_array_length(items), 'failed', failed);
   exception when others then
     -- Not about any one session: the caller sends all of it again.
     if coalesce(public.sf_call_code(sqlstate, sqlerrm), 'busy') = 'busy' then raise; end if;
@@ -3779,7 +3779,7 @@ begin
   for x in select i from jsonb_array_elements(items) i loop
     begin
       if content then perform public.sf_call_store(jsonb_build_array(x)); else perform public.sf_call_records(jsonb_build_array(x), false); end if;
-      saved := saved || jsonb_build_array(x -> 'record' -> 'id');
+      saved := saved + 1;
     exception when others then
       code := public.sf_call_code(sqlstate, sqlerrm);
       if coalesce(code, 'busy') = 'busy' then raise; end if;

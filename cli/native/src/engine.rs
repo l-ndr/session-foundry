@@ -32,7 +32,7 @@ pub fn cloud_id(machine: &str, agent: Agent, account: &str, native_id: &str) -> 
     sha256_hex(format!("{machine}:{}:{account}:{native_id}", agent.name()).as_bytes())[..32].to_string()
 }
 
-/// What stops the whole run (signed out, an older provider, or no answer), or only one session.
+/// What stops the whole run (signed out, an older provider, or no answer: but see alone_unanswered), or only one session.
 pub enum Failure {
     Fatal(Error),
     Session(String),
@@ -232,6 +232,7 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<Pu
                     save(sb, &mut batch, &mut state, &mut result)?;
                 }
             }
+            Err(Failure::Fatal(f)) if sb.alone_unanswered(&f, false) => result.fail(e.id_label(), &e.path, f.message),
             Err(Failure::Fatal(f)) => {
                 // What was read before it still goes up, if it can.
                 let _ = save(sb, &mut batch, &mut state, &mut result);
@@ -520,6 +521,10 @@ fn save_rows<'a>(sb: &mut Api, ready: &[&'a Ready], saved: &mut Vec<&'a Ready>, 
                 }
                 continue;
             }
+            Err(Stop::Failed(e)) if together.len() == 1 && sb.alone_unanswered(&e, true) => {
+                result.fail(r.title.clone(), &r.path, e.message);
+                continue;
+            }
             Err(Stop::Failed(e)) => match Failure::from(e) {
                 Failure::Fatal(e) => return Some(e),
                 Failure::Session(why) => {
@@ -528,6 +533,7 @@ fn save_rows<'a>(sb: &mut Api, ready: &[&'a Ready], saved: &mut Vec<&'a Ready>, 
                 }
             },
         };
+        sb.answered();
         let failed = answer["failed"].as_array().cloned().unwrap_or_default();
         for r in together {
             match failed.iter().find(|f| f["id"] == r.id.as_str()) {

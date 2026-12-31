@@ -277,7 +277,7 @@ don't know appears, run `sf trust rm`.
   `sf local` downloads those the first time it runs, and a database that runs inside Node
   (`local/package.json`), at the versions in their lockfiles. The native program uses the Rust
   crates serde_json, regex, regex-automata, brotli, sha2, base64, getrandom, ureq,
-  flate2 (with miniz_oxide, crc32fast, adler2 and simd-adler32), rustls, ring, webpki-roots and libc.
+  rustls, ring, webpki-roots and libc.
 
 ## Details for reviewers
 

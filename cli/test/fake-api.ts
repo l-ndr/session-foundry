@@ -37,11 +37,11 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>) {
       return m;
     };
     const each = (list: any[], save: (x: any) => void, id: (x: any) => string) => {
-      const out: Operations['store_write'][1] = { saved: [], failed: [] };
+      const out: Operations['store_write'][1] = { saved: 0, failed: [] };
       for (const x of list) {
         try {
           save(x);
-          out.saved.push(id(x));
+          out.saved++;
         } catch (err) {
           if (!(err instanceof Refused)) throw err;
           out.failed.push({ id: id(x), code: err.code, message: err.message });

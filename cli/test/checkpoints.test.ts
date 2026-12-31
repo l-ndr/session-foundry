@@ -128,7 +128,7 @@ test('a lost document batch response protects copies shared by another row', asy
     return String(url).endsWith('/files_put') && JSON.parse(String(init!.body)).documents?.length
       ? new Response('lost response', { status: 400 }) : response;
   };
-  await assert.rejects(upload(fake, { machineId: 'm1', transcripts: 'off' }), /did not answer/);
+  assert.equal((await upload(fake, { machineId: 'm1', transcripts: 'off' })).failed.length, 1);
   assert.equal(fake.tables.sf_files.length, 2);
   fake.impl = impl;
   fs.unlinkSync(other);

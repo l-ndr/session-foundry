@@ -436,7 +436,7 @@ test('an upload that fails half way leaves the previous version readable and no 
   const real = p.fake.impl;
   p.fake.impl = (async (url: any, init: any) =>
     String(url).endsWith('/store_write') ? new Response(JSON.stringify({ message: 'boom' }), { status: 500 }) : real(url, init)) as any;
-  await assert.rejects(p.sync(), /did not answer/);
+  assert.equal((await p.sync()).failed.length, 1);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 1);
   assert.equal(readFileSync(await pull(p.sb, await p.remote()), 'utf8'), was);

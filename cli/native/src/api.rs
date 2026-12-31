@@ -179,12 +179,14 @@ pub struct Api {
     found: Option<Value>,
     /// Asked in this run, so asking again would say the same.
     fresh: bool,
+    /// The session before got no answer (alone_unanswered).
+    unanswered: bool,
 }
 
 impl Api {
     pub fn new(p: &Project) -> std::result::Result<Self, String> {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).redirects(0).build();
-        Ok(Api { address: p.address.clone(), site: site(&p.address)?, agent, token: None, found: None, fresh: false })
+        Ok(Api { address: p.address.clone(), site: site(&p.address)?, agent, token: None, found: None, fresh: false, unanswered: false })
     }
 
     fn host(&self) -> &str {
@@ -332,6 +334,22 @@ impl Api {
 
     pub fn call_text(&mut self, op: &str, body: &str) -> Result<Value> {
         self.patiently(|api| api.said(op, body))
+    }
+
+    /// Whether an error is only that this one session got no answer, so that the others go on: one that never gets
+    /// any must not keep back all that come after it. The second in a row is the provider's, and stops the run;
+    /// with `ask`, unless it answers a small question, for two such sessions can follow each other.
+    pub fn alone_unanswered(&mut self, e: &Error, ask: bool) -> bool {
+        // Told to wait for long, it has answered.
+        if !e.passes() || e.after.is_some_and(|a| a > LONGEST_WAIT) {
+            return false;
+        }
+        !std::mem::replace(&mut self.unanswered, true) || ask && self.once("ls", &json!({ "ids": [] })).is_ok()
+    }
+
+    /// A session went up.
+    pub fn answered(&mut self) {
+        self.unanswered = false;
     }
 
     fn patiently<T>(&mut self, mut ask: impl FnMut(&mut Self) -> Result<T>) -> Result<T> {

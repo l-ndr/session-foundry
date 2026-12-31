@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
 
 /**
  * The native program's side of the sf API (cli/native/src/api.rs): what it does when a provider is busy, has only
@@ -39,11 +38,9 @@ async function machine(name: string, say: (q: Asked, real: () => Promise<any>) =
     seen.push(q);
     const a = await say(q, async () => (await real()).json());
     const r = a ? undefined : await real();
-    // gzip only for who asks for it, which sf always does.
-    const zip = /gzip/.test(String(req.headers['accept-encoding']));
     const out = a ? Buffer.from(JSON.stringify(a.body ?? {})) : Buffer.from(await r!.arrayBuffer());
-    res.writeHead(a?.status ?? r?.status ?? 200, { 'content-type': 'application/json', ...(zip && { 'content-encoding': 'gzip' }), ...a?.headers });
-    res.end(zip ? gzipSync(out) : out);
+    res.writeHead(a?.status ?? r?.status ?? 200, { 'content-type': 'application/json', ...a?.headers });
+    res.end(out);
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const url = `http://127.0.0.1:${(server.address() as any).port}`;
@@ -51,18 +48,21 @@ async function machine(name: string, say: (q: Asked, real: () => Promise<any>) =
   const state = path.join(home, 'state');
   const dir = path.join(home, '.claude', 'projects', '-app');
   for (const d of [state, dir]) mkdirSync(d, { recursive: true, mode: 0o700 });
-  const id = '5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6';
-  writeFileSync(path.join(dir, `${id}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u', parentUuid: null, cwd: home, sessionId: id, timestamp: '2026-12-01T09:00:00.000Z', message: { role: 'user', content: 'hello' } }) + '\n');
+  const add = (n: number, text: string) => {
+    const id = `5f0c8e7a-1b2c-4d3e-8f40-${String(n).padStart(12, '0')}`;
+    writeFileSync(path.join(dir, `${id}.jsonl`), JSON.stringify({ type: 'user', uuid: 'u', parentUuid: null, cwd: home, sessionId: id, timestamp: '2026-12-01T09:00:00.000Z', message: { role: 'user', content: text } }) + '\n');
+  };
+  add(1, 'hello');
   writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: 'm-1', upload: { transcripts } }), { mode: 0o600 });
   process.env.SF_STATE_DIR = state;
   setSecret('refresh-token', 'rt');
   setSecret('content-key', Buffer.alloc(32, 7).toString('base64'));
   const sync = (env: Record<string, string> = {}) =>
     new Promise<any>((ok) => execFile(BIN!, ['--push', state], { env: { PATH: process.env.PATH!, SF_CREDSTORE: 'file', SF_HOME_OVERRIDE: home, HOME: home, SHELL: '/bin/sh', SF_RETRY_MS: '1', ...env } }, (_, out) => ok(JSON.parse(out))));
-  return { fake, seen, state, sync, url, ops: () => seen.map((q) => q.op), close: () => (server.closeAllConnections(), server.close()) };
+  return { fake, seen, state, add, sync, url, ops: () => seen.map((q) => q.op), close: () => (server.closeAllConnections(), server.close()) };
 }
 
-test('tries again when the provider is busy, and after four times leaves it for the next run', { skip }, async () => {
+test('tries again when the provider is busy, and after four times leaves the session for the next run', { skip }, async () => {
   let busy = 2;
   const m = await machine('busy', (q) => (q.op === 'store_write' && busy-- > 0 ? { status: 503, headers: { 'retry-after': '0' }, body: { code: 'busy', message: 'Later.' } } : undefined));
   try {
@@ -72,8 +72,42 @@ test('tries again when the provider is busy, and after four times leaves it for 
     busy = 100;
     rmSync(path.join(m.state, 'sync-state.json'));
     m.seen.length = 0;
-    assert.ok((await m.sync()).error);
+    const r = await m.sync();
+    assert.deepEqual([r.error, r.sessions, r.failed.length], [undefined, 0, 1]);
     assert.equal(m.ops().filter((op) => op === 'store_write').length, 4);
+  } finally {
+    m.close();
+  }
+});
+
+test('sessions that never get an answer keep no other back; a provider that is down stops the run', { skip }, async () => {
+  let down = false;
+  const m = await machine('silent', (q) => {
+    const stuck = q.op === 'store_write' && q.body.sessions.some((s: any) => /never/.test(JSON.stringify(s.messages)));
+    return stuck || (down && q.op !== 'session-foundry.json') ? { status: 504, body: { message: 'upstream timed out' } } : undefined;
+  });
+  const up = () => m.fake.tables.sf_messages.map((r: any) => JSON.parse(r.body.slice(3)).text).sort();
+  try {
+    // One among others, then two that follow each other.
+    for (const [i, text] of ['one', 'never', 'three', 'four'].entries()) m.add(i + 1, text);
+    let r = await m.sync();
+    assert.deepEqual([r.error, r.sessions, r.failed.length], [undefined, 3, 1]);
+    assert.match(r.failed[0].error, /did not answer/);
+    assert.deepEqual(up(), ['four', 'one', 'three']);
+    for (const [i, text] of ['never, too', 'six', 'seven'].entries()) m.add(i + 5, text);
+    r = await m.sync();
+    assert.deepEqual([r.error, r.sessions, r.failed.length], [undefined, 2, 2], 'the next run tries it again, and what is new goes up');
+    assert.deepEqual(up(), ['four', 'one', 'seven', 'six', 'three']);
+
+    // Together, then the first alone, then the second alone: then it is the provider.
+    down = true;
+    for (let i = 10; i < 30; i++) m.add(i, `later ${i}`);
+    m.seen.length = 0;
+    r = await m.sync();
+    assert.match(r.error, /did not answer/);
+    assert.equal(m.ops().filter((op) => op === 'store_write').length, 12, 'not each of them, four times');
+    down = false;
+    assert.equal((await m.sync()).sessions, 20);
   } finally {
     m.close();
   }
@@ -138,7 +172,8 @@ test('its sign-in goes to the address\'s own site only: no other base, no redire
   });
   try {
     for (how of ['base', 'route', 'redirect'] as const) {
-      assert.ok((await m.sync()).error, how);
+      const r = await m.sync();
+      assert.ok(r.error || r.failed.length, how);
       assert.equal(m.fake.tables.sf_messages.length, 0);
     }
     assert.equal(other, 0, 'the other site heard nothing');

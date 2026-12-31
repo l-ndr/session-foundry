@@ -79,7 +79,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
   const write = async (...sessions: StoreSession[]) => {
     const out = await ask('store_write', { sessions });
     assert.deepEqual(out.failed, []);
-    assert.deepEqual([...out.saved].sort(), sessions.map((s) => s.record.id).sort());
+    assert.equal(out.saved, sessions.length);
   };
   const seqs = async (key: string, what: 'messages' | 'steps' = 'messages') => {
     const out: number[] = [];
@@ -217,7 +217,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
   it('saves the rest of a batch when one session fails, and names that one', async () => {
     const bad = session('bad', {}, { machine_id: there });
     const out = await ask('store_write', { sessions: [session('good-1', { messages: [said(2, 'a')] }), bad, session('good-2', { messages: [said(2, 'b')] })] });
-    assert.deepEqual([...out.saved].sort(), [id('good-1'), id('good-2')]);
+    assert.equal(out.saved, 2);
     assert.deepEqual(out.failed.map((f) => f.id), [id('bad')]);
     assert.ok(out.failed[0].message);
     assert.deepEqual(await seqs('good-2'), [2]);
@@ -244,7 +244,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
 
   it('changes a record alone, and only one that is there', async () => {
     const out = await ask('sessions_save', { sessions: [{ id: id('one'), state: 'waiting', state_at: MADE, host_machine: here }, { id: id('none'), state: 'idle' }] });
-    assert.deepEqual(out.saved, [id('one')]);
+    assert.equal(out.saved, 1);
     assert.deepEqual(out.failed.map((f) => [f.id, f.code]), [[id('none'), 'not_found']]);
     const row = await record('one');
     assert.deepEqual([row.state, row.native_id], ['waiting', `${run}-one`]);

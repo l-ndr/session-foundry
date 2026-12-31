@@ -276,6 +276,10 @@ pub fn sync(sb: &mut Api, entries: &[SessionInfo], machine_id: &str, ready: &dyn
         };
         let (n, retry) = match upload_session(sb, e, machine_id, changed, &mut paths, &mut redactors, &mut blocked) {
             Ok(result) => result,
+            Err(Failure::Fatal(err)) if sb.alone_unanswered(&err, false) => {
+                out.failed.push((e.id_label(), err.message));
+                continue;
+            }
             Err(Failure::Fatal(err)) => {
                 save_state(&state);
                 return Err(err);
@@ -286,6 +290,7 @@ pub fn sync(sb: &mut Api, entries: &[SessionInfo], machine_id: &str, ready: &dyn
                 continue;
             }
         };
+        sb.answered();
         out.uploaded += n;
         let mut next = json!({
             "v": version, "session": session, "project": project, "size": st.len(), "mtimeMs": mtime_ms(&st),
