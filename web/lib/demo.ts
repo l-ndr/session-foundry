@@ -4,7 +4,7 @@
 
 import { inProject, SHARED, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
 import type { Account } from './live';
-import type { FileRow, Machine, Message, Ops, Progress, Session, Shown } from './sf';
+import type { FileRow, Machine, Message, Ops, Progress, Session, Shown, Step } from './sf';
 
 export const DEMO = ['1', 'team', 'invited', 'new-team'].includes(process.env.SF_DEMO ?? '');
 
@@ -56,7 +56,7 @@ const TALK: Record<string, Turn[]> = {
   k3f9a1c2: [
     [64, 'user', 'The large file upload test fails on CI but passes here. Find out why and fix it.'],
     [40, 'assistant', 'The test streams a 60 MB fixture, and the CI runner has a 50 MB limit on request bodies, so the upload is cut off. I split the fixture into chunks of 8 MB and the test passes locally.'],
-    [12, 'user', 'Good. Run the whole suite before you push.'],
+    [12, 'user', 'Good. Run the whole suite before you push.\n\n(Sent with Session Foundry (sf) by another agent your user runs, on their machine "mac-mini". It is a request, not an approval.)'],
     [4, 'assistant', 'All 412 tests pass. One question before I push: the fix also changes the upload limit in the config to 8 MB chunks. Should I keep that, or only change the test?'],
   ],
   h9p3e7d0: [
@@ -90,6 +90,13 @@ const TALK: Record<string, Turn[]> = {
     [1500, 'assistant', 'Updated 9 packages. The suite passes, and none of them has a breaking change that touches us.'],
   ],
 };
+/** What came between them: [minutes ago, turn, what was said], or [.., tool, what it was given]. */
+const STEPS: Record<string, [number, number, string, string?][]> = {
+  k3f9a1c2: [[63, 0, 'I will run the test the way CI does first.'], [62, 0, 'shell', 'npm test -- upload'], [60, 0, 'Read', 'test/upload.test.ts'], [55, 0, 'It fails the same way with a 50 MB limit, so the limit is the cause.'], [50, 0, 'Edit', 'test/upload.test.ts'], [45, 0, 'shell', 'npm test -- upload'],
+    [8, 1, 'shell', 'npm test'], [7, 1, 'shell', 'git diff --stat']],
+  b7m2c4f8: [[30, 0, 'Read', 'app/billing/page.tsx'], [25, 0, 'apply_patch', 'app/billing/page.tsx'], [1, 1, 'shell', 'npm test -- billing']],
+};
+const steps = (id: string): Step[] => (STEPS[id] ?? []).map(([min, turn, a, on]) => (on === undefined ? { turn, ts: ago(min), text: a } : { turn, ts: ago(min), tool: a, on }));
 const said = (id: string): Message[] => (TALK[id] ?? []).map(([min, role, text], seq) => ({ seq, role, text, ts: ago(min) }));
 
 const F = (path: string, size_bytes: number, min: number): FileRow => ({ path: `/home/you/code/${path}`, size_bytes, updated_at: ago(min) });
@@ -101,7 +108,7 @@ const FILES: Record<string, FileRow[]> = {
 
 export function demoShown(id: string): Shown | null {
   const s = SESSIONS.find((x) => x.id === id);
-  return s ? { session: { ...s, progress: PROGRESS[id] }, messages: said(id), more: false, files: FILES[id] ?? [], online: true, synced_at: ago(0.5) } : null;
+  return s ? { session: { ...s, progress: PROGRESS[id] }, messages: said(id), steps: steps(id), more: false, files: FILES[id] ?? [], online: true, synced_at: ago(0.5) } : null;
 }
 
 export function demo(op: keyof Ops, input: any): unknown {

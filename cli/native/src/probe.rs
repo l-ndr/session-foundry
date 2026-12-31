@@ -44,11 +44,12 @@ pub fn run(args: &[String]) -> ExitCode {
         "progress" => {
             let agent = Agent::from_name(args.get(1).map_or("claude", String::as_str)).unwrap_or(Agent::Claude);
             let mut p = crate::progress::Progress::default();
+            let says = |open| crate::progress::Says { open, ..Default::default() };
             for line in lines() {
                 if let Ok(j) = serde_json::from_str(&line) {
                     p.read(agent, &j);
                 }
-                let _ = writeln!(out, "{}", json!({ "shown": p.shown(false, false), "moved": p.moved(), "open": p.shown(true, false) }));
+                let _ = writeln!(out, "{}", json!({ "shown": p.shown(&says(false), false), "moved": p.moved(), "open": p.shown(&says(true), false) }));
             }
         }
         // Each line: a transcript line. Prints it slimmed (nothing redacted), as an upload would keep it.

@@ -163,6 +163,9 @@
 .talk .mine { justify-self: end; max-width: min(80%, 560px); display: grid; justify-items: end; }
 .talk .mine .text { padding: 12px 17px; border-radius: 20px 20px 5px 20px; background: #dcf2e6; color: var(--ink); font-size: 15.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .talk .theirs .text { font-size: 15.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk .relayed .text { border: 1px dashed var(--line-2); border-radius: 14px; background: var(--wash); color: var(--ink-2); }
+.talk .did { margin: -8px 0 -8px 44px; font-size: 13.5px; color: var(--faint); min-width: 0; } .talk .did summary { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; list-style: none; } .talk .did summary::-webkit-details-marker { display: none; } .talk .did summary .icon { width: 13px; height: 13px; transition: transform .15s; } .talk .did [open] summary .icon { transform: rotate(180deg); }
+.talk .did ol { list-style: none; margin: 4px 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--wash); font: 12.5px/1.6 var(--mono); max-height: 320px; overflow: auto; } .talk .did ol li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .talk .theirs { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 14px; }
 .talk .theirs > div { min-width: 0; }
 .talk .theirs .glyph { width: 30px; height: 30px; margin-top: -2px; border-radius: 50%; background: #e2f4ea; } .talk .theirs .glyph.codex { background: #e6e9fa; } .talk .glyph svg { width: 16px; height: 16px; }
@@ -310,7 +313,7 @@ select.input { appearance: none; padding-right: 38px; text-overflow: ellipsis; b
   .chat { height: calc(100vh - 63px); height: calc(100dvh - 63px - env(safe-area-inset-bottom)); } .chat header { gap: 4px; padding: 8px 14px 10px 4px; } .chat h1 { font-size: 20px; } .chat .where { font-size: 13px; gap: 0 12px; } .desk aside { padding: 26px 20px 36px; }
   /* On a phone it covers the page, down to the keyboard. */
   .live { position: fixed; z-index: 50; left: 0; right: 0; top: var(--seen-top, 0); height: var(--seen, 100dvh); padding-top: env(safe-area-inset-top); } .live-term { margin: 8px 2px 4px 8px; }
-  .chat-scroll { padding: 18px 14px; } .talk .theirs { grid-template-columns: minmax(0, 1fr); } .talk .theirs > .glyph { display: none; } .talk .mine { max-width: 88%; }
+  .chat-scroll { padding: 18px 14px; } .talk .theirs { grid-template-columns: minmax(0, 1fr); } .talk .theirs > .glyph { display: none; } .talk .did { margin-left: 0; } .talk .mine { max-width: 88%; }
   .chat footer { padding: 4px 12px 10px; } .chat header .state { display: none; }
   .page-title { font-size: 34px; } .s-head .page-title { font-size: 30px; }
   .page-head p { font-size: 16px; }

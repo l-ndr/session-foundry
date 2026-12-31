@@ -12,7 +12,7 @@ import { LetIn } from './let-in';
 // what was sent until the session's own transcript has it.
 
 /** A message in the conversation. mine: the words, for one a person wrote. */
-export interface Item { key: number; at: number; mine?: string; node: ReactNode }
+export interface Item { key: string; at: number; mine?: string; node: ReactNode }
 
 /** sending: its row is not in yet, so there is nothing to take back. failed: as far as this page knows, it never left. */
 type Note = Omit<Sent, 'state'> & { state: Sent['state'] | 'sending' | 'failed' };

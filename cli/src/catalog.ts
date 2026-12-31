@@ -21,7 +21,11 @@ interface Shelf {
 /** What add-ons brought. */
 const fromAddons = (): Shelf[] => addonsWithSessions().map((agent) => ({ agent, name: 'default', dir: path.join(addonHome(agent), 'sessions') }));
 
+/** Raised with what is read of a session, so that each is read again; FORMAT in cli/native/src/catalog.rs. */
+const CACHE_FORMAT = 2;
+
 interface CacheEntry {
+  format: number;
   mtimeMs: number;
   size: number;
   /** False: the file was read, and is no session. */
@@ -75,7 +79,7 @@ function listWithCache(acct: Shelf, cache: Record<string, CacheEntry>, next: Rec
     const hit = cache[file];
     let info: SessionInfo | false;
     // What the cache holds is used only as sf would write it now; anything else is read again.
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && (hit.session === false || (hit.session?.account === acct.name && soundInfo(hit.session) === hit.session))) {
+    if (hit && hit.format === CACHE_FORMAT && hit.mtimeMs === st.mtimeMs && hit.size === st.size && (hit.session === false || (hit.session?.account === acct.name && soundInfo(hit.session) === hit.session))) {
       info = hit.session;
     } else {
       try {
@@ -84,7 +88,7 @@ function listWithCache(acct: Shelf, cache: Record<string, CacheEntry>, next: Rec
         continue; // can't be read now: looked at again the next time
       }
     }
-    next[file] = { mtimeMs: st.mtimeMs, size: st.size, session: info };
+    next[file] = { format: CACHE_FORMAT, mtimeMs: st.mtimeMs, size: st.size, session: info };
     if (!info) continue;
     const title = titles?.get(info.nativeId) ?? info.title;
     out.push({ ...info, title: title && oneLine(title, 80), lastMessage: info.lastMessage && oneLine(info.lastMessage, 100) });

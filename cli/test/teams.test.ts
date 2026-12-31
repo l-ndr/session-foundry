@@ -1578,6 +1578,18 @@ test('filters and deletion apply before search limits, and dashboard reads stay 
   assert.match(last.messages[2].text, /^a{4000}\n\[\.\.\. 2000 characters left out \.\.\.\]\nb{4000}$/);
   assert.deepEqual([page(', 3, 4').messages.map((m: any) => m.seq), page(', 3, 4').more], [[2, 3], false]);
   assert.equal(as("select public.app_session('bulk-1')"), '', 'a deleted one is not there');
+  // What came between them: what the agent said and did, without what its tools printed.
+  const body = (...steps: object[]) => `'p1.' || ${lit(JSON.stringify(steps))}`;
+  as(`insert into public.sf_steps (session_id,seq,turn,body) values
+    ('bulk-2',900,151,${body({ kind: 'message', role: 'assistant', text: 'I will look.', ts: 't1' }, { kind: 'tool_call', name: 'shell', input: { command: 'x'.repeat(300) }, ts: 't2' }, { kind: 'tool_result', output: 'secret output', ts: 't3' })}),
+    ('bulk-2',901,152,${body({ kind: 'tool_call', name: 'apply_patch', input: '*** Begin Patch\n*** Update File: src/a.ts\n', ts: 't4' })}),
+    ('bulk-2',100,2,${body({ kind: 'message', text: 'long before', ts: 't0' })})`);
+  assert.deepEqual(page(', 3').steps, [{ turn: 151, ts: 't1', text: 'I will look.' }, { turn: 151, ts: 't2', tool: 'shell', on: 'x'.repeat(160) }, { turn: 152, ts: 't4', tool: 'apply_patch', on: 'src/a.ts' }]);
+  assert.deepEqual(page(', 3, 4').steps, [], 'only those of the messages shown');
+  // A turn that ended in a question waits for its person: for a week, and whatever a damaged progress says.
+  const state = (progress: string) => as(`select public.app_state('idle', now(), null, ${lit(progress)})`);
+  const needs = (days: number) => `p1.${JSON.stringify({ needs: 'Which one?', moved: new Date(Date.now() - days * 86_400_000).toISOString() })}`;
+  assert.deepEqual([needs(1), needs(8), 'p1.{"needs":"x","moved":"soon"}', 'p1.{"needs":', 'p1.{"last":"x"}'].map(state), ['waiting', 'idle', 'idle', 'idle', 'idle']);
   as(`insert into public.sf_live (id,session_id,machine_id,body,sig)
     select gen_random_uuid(),'bulk-0','${machine('solo')}','x','y' from generate_series(1,45)`);
   const recent = `select count(*) from public.sf_recent_live(array['bulk-0'],'${machine('solo')}')`;

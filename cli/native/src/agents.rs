@@ -378,7 +378,7 @@ fn filtered_text(content: Option<&Value>, types: &[&str]) -> String {
 }
 
 fn prompt_title(e: &Value) -> Option<String> {
-    if str_of(e, "type") != Some("user") || truthy(e.get("isMeta")) {
+    if str_of(e, "type") != Some("user") || truthy(e.get("isMeta")) || truthy(e.get("isCompactSummary")) {
         return None;
     }
     let content = e.get("message").and_then(|m| m.get("content"));
@@ -410,6 +410,25 @@ pub fn passed_on(e: &Value) -> Option<Value> {
     Some(out)
 }
 
+/// claude.ts NAMES: the lines Claude Code names a session in, the one it goes by (in `claude agents`) first.
+const NAMES: [(&str, &str); 3] = [("agent-name", "agentName"), ("custom-title", "customTitle"), ("ai-title", "aiTitle")];
+
+/// The id of the reply that ends a turn, on each of its lines. Claude Code can go on after one by itself, once
+/// something it left running ends, and what it says then is another reply.
+pub fn ends_turn(agent: Agent, line: &Value) -> Option<&str> {
+    let m = replies(agent, line)?;
+    (str_of(m, "stop_reason") == Some("end_turn")).then(|| str_of(m, "id")).flatten()
+}
+
+/// Whether this line is of a new reply, after the one that ended the turn.
+pub fn goes_on(agent: Agent, line: &Value, ended: &str) -> bool {
+    !ended.is_empty() && replies(agent, line).is_some_and(|m| str_of(m, "id") != Some(ended))
+}
+
+fn replies(agent: Agent, line: &Value) -> Option<&Value> {
+    (agent == Agent::Claude && str_of(line, "type") == Some("assistant") && !truthy(line.get("isSidechain"))).then(|| line.get("message")).flatten()
+}
+
 fn is_message(e: &Value) -> bool {
     matches!(str_of(e, "type"), Some("user" | "assistant"))
 }
@@ -429,21 +448,20 @@ fn claude_info(file: &Path, account: &str) -> Option<SessionInfo> {
         return None;
     }
     let any_entry = msgs.first().copied().or_else(|| last.iter().find(|e| truthy(e.get("cwd"))));
-    let mut title: Option<String> = None;
+    let mut names: [Option<String>; NAMES.len()] = Default::default();
     let mut root = None;
     for e in first.iter().chain(last.iter()) {
         if e.get("parentUuid") == Some(&Value::Null) && !truthy(e.get("isSidechain")) {
             root = prompt_title(e).or(root);
         }
-        if str_of(e, "type") == Some("custom-title") && truthy(e.get("customTitle")) {
-            let name = crate::js::string_of(&e["customTitle"]);
+        if let Some(i) = NAMES.iter().position(|(kind, _)| str_of(e, "type") == Some(kind)) {
             // What sf names a session to find it by, where its sender gave no name (bgStart in claude-bg.ts), is no title.
-            if !re(&UNNAMED, r"^sf-[0-9a-f]{8}$").is_match(&name) {
-                title = Some(name);
+            if let Some(name) = str_of(e, NAMES[i].1).filter(|n| !n.is_empty() && !re(&UNNAMED, r"^sf-[0-9a-f]{8}$").is_match(n)) {
+                names[i] = Some(name.into());
             }
         }
     }
-    title = title.or(root).or_else(|| msgs.iter().find_map(|e| prompt_title(e)));
+    let mut title = names.into_iter().flatten().next().or(root).or_else(|| msgs.iter().find_map(|e| prompt_title(e)));
     if title.is_none() && size > CLAUDE_HEAD {
         scan_jsonl(file, TITLE_SCAN, |e| {
             title = prompt_title(passed_on(e).as_ref().unwrap_or(e));

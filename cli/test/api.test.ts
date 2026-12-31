@@ -198,6 +198,15 @@ test('status and ls: a session at work, with its plan', async () => {
   const st = await (await call('/status', { id: 'abc123' })).json();
   assert.deepEqual([st.session.state, st.progress.steps, st.progress.plan[1]], ['running', { done: 1, total: 2 }, { text: 'write', state: 'doing' }]);
   assert.equal((await (await call('/ls', {})).json()).sessions[0].state, 'running');
+  // Its turn ended in a question: it waits for its person, for a week.
+  const asked = (days: number) => p1({ needs: 'Shall I push?', moved: new Date(Date.now() - days * 86_400_000).toISOString() });
+  Object.assign(s, { progress_at: null, progress: asked(1) });
+  const waits = await (await call('/status', { id: 'abc123' })).json();
+  assert.deepEqual([waits.session.state, waits.progress.needs, waits.progress.moved_at], ['waiting', 'Shall I push?', null]);
+  const listed = (await (await call('/ls', {})).json()).sessions[0];
+  assert.deepEqual([listed.state, listed.progress.needs], ['waiting', 'Shall I push?']);
+  s.progress = asked(8);
+  assert.notEqual((await (await call('/status', { id: 'abc123' })).json()).session.state, 'waiting');
   for (const k of ['state_at', 'progress_at', 'progress']) delete s[k];
 });
 

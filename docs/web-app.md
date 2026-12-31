@@ -4,6 +4,12 @@ Your sessions in a browser, on your own computer: what needs you, what is
 running, search, documents, machines and teams. It is free, and `sf` works
 without it.
 
+A session's page reads like the agent's own console: your messages, everything
+the agent said, and between them what it did, folded into a line. What a command
+printed is not there; Attach shows it. A message that another agent sent through
+sf has a dashed outline and says who sent it. A session has the name that
+`claude agents` or Codex shows for it.
+
 ## On one computer, without an account
 
 ```sh

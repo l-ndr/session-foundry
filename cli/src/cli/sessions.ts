@@ -391,7 +391,8 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const turn = async (conn: Connection, id: string) => {
     const [row] = await conn.sb.select<TurnRow>('sf_sessions', `select=state,state_at,progress,progress_at&id=eq.${id}`);
     const moved = row && movedAt(row);
-    const { moved: quietSince, ...p } = parseProgress(row?.progress);
+    const { moved: quietSince, needs, ...p } = parseProgress(row?.progress);
+    if (needs) out.state = 'waiting';
     if (moved && out.state !== 'waiting') out.state = 'running';
     if (!row || !(moved || p.plan)) return;
     const c = planCount(p);
