@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
 import { OPTIONAL, REQUIRED } from '../../api/groups.js';
-import { handle } from '../../providers/supabase/functions/sf-api/index.js';
+import { handle, ownSite } from '../../providers/supabase/functions/sf-api/index.js';
 
 // What the sf API on Supabase does in its Edge Function (sf-api/v1.ts): signing in, ending sign-ins, tokens and the
 // vector of a search. The rest is the database's (api-functions.test.ts). Supabase is a list of answers here.
@@ -37,6 +37,29 @@ test('discovery lists every required operation, and never a direct way to one th
   const [way] = found.routes;
   for (const op of ['machines_rm', 'store_search', 'logout', 'login_start', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save', 'mcp']) assert.ok(!way.operations.includes(op), op);
   assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
+});
+
+test('a project with a domain of its own gives out that one everywhere, and asks at its first', async () => {
+  const jwt = ['{"alg":"none"}', '{"sub":"u1","exp":2000000000}', ''].map((x) => Buffer.from(x).toString('base64url')).join('.');
+  answers['/auth/v1/otp'] = () => ({ body: {} });
+  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: { sessions: [] } });
+  answers['/rest/v1/rpc/sf_api_files_'] = () => ({ body: { owner: 'u1', names: ['a.gz'], kept: [] } });
+  answers['/storage/v1/object/sign/'] = () => ({ body: [{ signedURL: '/get' }] });
+  answers['/storage/v1/object/upload/sign/'] = () => ({ body: { url: '/put' } });
+  for (const [more, at] of [[{ site: 'https://sf.example' }, 'https://sf.example/'], [{}, 'http://sb.test/']] as const) {
+    asked = [];
+    const found: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), { ...env, ...more })).json();
+    const file = { session_id: 's', what: 'transcript', names: ['a.gz'] };
+    const given = [found.base, found.routes[0].base,
+      (await ask('login_start', { with: 'google', redirect: 'https://app.example/auth/callback', challenge: 'c'.repeat(43) }, undefined, more)).body.url,
+      (await ask('files_get', file, jwt, more)).body.links?.[0].url,
+      (await ask('files_put', file, jwt, more)).body.links?.[0].url,
+      (await ask('live', { replies: true }, jwt, more)).body.url?.replace(/^ws/, 'http')];
+    for (const url of given) assert.ok(url?.startsWith(at), `${url} is not at ${at}`);
+    assert.equal((await ask('login_start', { email: 'first@example.test' }, undefined, more)).status, 200);
+    assert.ok(asked.length > 4 && asked.every((a) => a.path.startsWith('/')), 'the function asks at the first address');
+  }
+  assert.deepEqual(['https://sf.example/', 'https://sf.example/a/b', 'http://sf.example', 'sf.example', '', undefined].map(ownSite), ['https://sf.example', 'https://sf.example', ...Array(4).fill(undefined)]);
 });
 
 test('an email that may not sign in is told so, and too many tries are busy', async () => {
