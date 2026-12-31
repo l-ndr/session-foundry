@@ -106,7 +106,7 @@ const fake = fakeSupabase();
 const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
-  const r = await fake.impl(`http://x${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+  const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
   res.writeHead(r.status, { 'content-type': 'application/json' });
   res.end(Buffer.from(await r.arrayBuffer()));
 });

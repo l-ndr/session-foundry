@@ -136,7 +136,7 @@ Each module starts with a comment on what it does and why; this is the map.
 | `cli/src/program.ts` | How to start claude or codex without a shell; on Windows, what npm's `.cmd` starts. Start an agent only through it: arguments can be anyone's text. |
 | `cli/src/trash.ts`, `picker.ts`, `render.ts`, `prompt.ts`, `doctor.ts`, `util.ts` | `sf rm` / `restore` (7-day trash), terminal UI, prompts, `sf doctor` (its sync part is `sync/status.ts`), helpers. |
 | `cli/src/sync/` | `supabase.ts` (small REST client, no SDK; `isBehind` and `projectBehind` are the "run sf-setup" rules), `crypto.ts` (key wrap, remote-control encryption, readable `p1.`/`c0.` content), `redact.ts` (Node's way to the native redactor), `engine.ts` (`nativePush`; pull, readers, prune), `daemon.ts` (the schedulers; `NATIVE_VERSION`), `connect.ts` (the signed-in project and its keys), `status.ts` (what `sf doctor` says of sync), `check.ts`, `work.ts` + `work-main.ts` (Node's part of the background work: commands and the hourly account report), `signin.ts` (`login`, which makes the key on the first machine / `logout` / pairing), `credstore.ts`, `shellenv.ts` (the login shell's variables, through `sf-check --shell-env`), `http.ts`. |
-| `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `slim.rs` for what a transcript line leaves out, `files.rs`), heartbeat, `peek` and the Realtime listener (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `catalog.rs`, `crypto.rs`, `paths.rs`, `store.rs` and `supabase.rs` do what the TypeScript of the same part does, with the same files and formats. `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
+| `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `slim.rs` for what a transcript line leaves out, `files.rs`), the one `beat` (heartbeat, progress, whether commands wait) and the listener for live updates (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `api.rs` is its client for the sf API: discovery (kept for a day in `provider-answers.json`), retries, refusals. `catalog.rs`, `crypto.rs`, `paths.rs` and `store.rs` do what the TypeScript of the same part does, with the same files and formats. `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
 | `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `states.ts` (the hosted sessions' states, for `sf ls`), `realtime.ts`, `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted Realtime channel), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
 | `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save` and the web app's `skills_save`, `skills_rm` and `skills_restore`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf trust`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
 | `setup/supabase/functions/sf-api/v1.ts` | The sf API (`api/openapi.json`) on Supabase, under `sf-api/v1`, and its discovery: signing in, ending sign-ins, the vector of a search, and every operation a long-lived token may ask (`FOR_TOKENS`: what it reads through `OPS`, no more and no less). The others sf calls in the database by themselves (`DIRECT`), so an operation that also needs Supabase Auth must not be listed there. Tested in `cli/test/api-v1.test.ts`, and with the database in `cli/test/api-functions.test.ts`. |
@@ -150,7 +150,7 @@ Each module starts with a comment on what it does and why; this is the map.
 | `local/src/` | `sf local`: `local.ts` (the command, in order; a state folder of its own in sf's, so it never touches the machine's sync), `install.ts` (npm ci and `next build` into the state folder, once per version, from the lockfiles in `local/` and `web/`), `db.ts` (PGlite with the real `schema.sql`), `rest.ts` (the PostgREST requests sf, sf-api and the app make, as SQL under RLS; a new kind of request needs adding here), `api.ts` (the sf API: each operation is the database function of its name), `server.ts` (sign-in, Storage in a folder, sf-api itself, and `sf-local/<command>` for the page's buttons), `machine.ts` (this computer as the project's one machine: the remote-control service of `cli/` on that database, so sessions are started, written to and approved by the same code), `reach.ts` (how `sf mcp --local` gets there: `SF_LOCAL` in the environment, with sf local's state folder in place of sf's). The app knows it by `web/lib/local.ts`. |
 | `setup/src/` | `sf-setup`: `cli.ts` (arguments, help), `setup.ts` (what it does, in order), `provision.ts` (the Management API: SQL, Edge Functions, the version, the access token). |
 | `setup/supabase/schema.sql` | The whole database and the `sf-traces` bucket, idempotent, RLS on every table. A change to it or a function that sf or the web app needs raises `SETUP_VERSION`. What only the web app calls is at the end and starts with `app_` (tested in `setup/test/database.test.ts`). Before it, one `sf_api_<operation>(jsonb)` for each operation of the API that needs only the database: they run as the caller, start with `sf_call_start` and end with `sf_call_failed`. `cli/test/api-functions.test.ts` holds them to the contract, in Postgres and in PGlite, and `cli/test/api-teams.test.ts` tests what teammates and tokens reach through them and how many rows each reads. |
-| `cli/test/` | Unit tests, fixtures (one Claude and one Codex transcript), fakes (`fake-supabase.ts`, `pg.ts`), the e2e harness. |
+| `cli/test/` | Unit tests, fixtures (one Claude and one Codex transcript), fakes (`fake-supabase.ts`, `fake-api.ts`: the sf API on the same rows, holding each request to the contract; `pg.ts`), the e2e harness. |
 
 ## Conventions
 
@@ -204,7 +204,7 @@ Each module starts with a comment on what it does and why; this is the map.
     `sf_search_hits` finds the rows as a security-definer function that applies the same rules
     itself, and returns only ids and ranks; `sf_hybrid_search` reads the text as the caller.
     A change to who may read goes in both.
-  - The uploader saves up to 50 sessions together (`save` in `engine.rs`), and writes
+  - The uploader saves up to 50 sessions in one `store_write` (`engine.rs`), and writes
     its state file once for them: that file lists every session, so writing it per session
     makes a first upload quadratic.
   - Supabase returns at most 1000 rows a request, whatever `limit` says: page with
@@ -218,15 +218,15 @@ Each module starts with a comment on what it does and why; this is the map.
   schedule it looks only at file names and dates in the state folder's
   `terminals/`, `inbox/` and `outbox/` (`look_is_due`), to look for commands every
   minute while a terminal session with sf's hooks is open, and at the
-  schedule's `peek` time (`peek_is_due`), when the work asks Supabase whether
+  schedule's `peek` time (`peek_is_due`), when the work asks the provider whether
   commands wait. The one exception to nothing running, made so that
   any command reaches an idle machine in a second: the work then waits on
-  Supabase Realtime (`cli/native/src/listen.rs`, about 6 MB, no Node, no content
+  the provider's live updates (`cli/native/src/listen.rs`, about 6 MB, no Node, no content
   key) in place of the scheduled run, runs the check itself every minute with
   `SF_LISTENING=1`, and ends only when the connection drops or stops answering
   heartbeats, or its program file changes (an update; `cli/native/get.mjs` renames
   the new one over it, which Windows allows for a running .exe); the next
-  check starts it again. Without Realtime it asks once
+  check starts it again. Without live updates it asks once
   (`peek`). Keep it that small. Everything it needs is in the `schedule` file
   that `work.rs` writes.
   Raise the version in `cli/native/Cargo.toml` (and `cli/native/redact/Cargo.toml`) with any change to `cli/native/`, since
@@ -289,7 +289,8 @@ Each module starts with a comment on what it does and why; this is the map.
   `die()` in `cli/common.ts` exits non-zero. Not being signed in is `NOT_SIGNED_IN`.
 - **Environment overrides for tests:** `SF_STATE_DIR` (sf state),
   `SF_HOME_OVERRIDE` (home dir), `SF_CREDSTORE=file` (skip OS keychain),
-  `SF_SUPABASE_URL` / `SF_SUPABASE_ANON_KEY`, `SF_MAX_MB` (the size a
+  `SF_SUPABASE_URL` / `SF_SUPABASE_ANON_KEY`, `SF_PROVIDER` (the address of the provider, for the native program),
+  `SF_RETRY_MS` (its first wait before it asks again), `SF_MAX_MB` (the size a
   transcript stays local above). Tests must never touch the real
   `~/.claude`, `~/.codex` or OS credential store; set these before importing.
 - **Comments explain why**, in plain sentences, at the top of a module or

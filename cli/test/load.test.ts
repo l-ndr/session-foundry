@@ -112,7 +112,7 @@ test('sf new --on a busy machine starts nothing and names the ones with room; -y
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, body: raw.length ? raw.toString() : undefined } as any);
+    const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: raw.length ? raw.toString() : undefined } as any);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(Buffer.from(await r.arrayBuffer()));
   });

@@ -1,4 +1,4 @@
-//! A small WebSocket client (RFC 6455), enough for Supabase Realtime: text
+//! A small WebSocket client (RFC 6455), enough for live updates (LiveFrame in api/openapi.json): text
 //! frames in and out, pings answered, nothing else. Written here rather than
 //! taken from a crate because the TLS it needs (rustls, ring, webpki-roots) is
 //! already here for ureq, and a WebSocket crate would bring its own.
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const READ_WAIT: Duration = Duration::from_secs(1);
-/// Realtime's messages are small; anything this big is not one of them.
+/// Those messages are small; anything this big is not one of them.
 const MAX_MESSAGE: usize = 1 << 20;
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -50,7 +50,7 @@ fn waiting(e: &io::Error) -> bool {
 }
 
 /// Opens `url` (https://host/path?query, or http:// for loopback tests; the
-/// caller has checked it with secure_url) as a WebSocket.
+/// caller has checked it with api::site) as a WebSocket.
 pub fn connect(url: &str, timeout: Duration) -> io::Result<Socket> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| bad("not a URL"))?;
     let tls = match scheme {
@@ -233,7 +233,7 @@ impl Socket {
                     return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the server closed the connection"));
                 }
                 0x9 => self.send(0xA, &data)?,
-                _ => {} // pong, or a kind of frame Realtime doesn't send
+                _ => {} // pong, or a kind of frame the contract doesn't have
             }
         }
     }

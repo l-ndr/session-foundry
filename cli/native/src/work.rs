@@ -8,7 +8,7 @@ use crate::engine::{push, PushOptions};
 use crate::paths::{self, write_private};
 use crate::progress;
 use crate::store::{config_file, get_secret, list_accounts, load_project, policy_file};
-use crate::supabase::{Error, Supabase};
+use crate::api::{Api, Error};
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +18,8 @@ use crate::check::{BEAT_EVERY_MS, PEEK_EVERY_MS, WORK_EVERY_MS};
 const IDLE_EVERY_MS: f64 = 3_600_000.0;
 const ADDONS_EVERY_MS: f64 = 1_800_000.0;
 const PART_MS: u128 = 60_000;
+/// The contract's most for one request.
+const SESSIONS_AT_ONCE: usize = 50;
 /// Parts in a row in which every session failed, before an upload gives up for now.
 const STUCK_PARTS: usize = 5;
 /// A run that has sent nothing and started no session for this long is stuck: it stops.
@@ -165,7 +167,7 @@ fn write_schedule(since: f64, soon: f64, late: f64, beat: f64, peek: f64, progre
     let _ = write_private(&paths::state("schedule"), text.as_bytes());
 }
 
-/// When the run last got anywhere: a Supabase request or the next session.
+/// When the run last got anywhere: a request to the provider or the next session.
 static PROGRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn moving() {
@@ -215,25 +217,35 @@ fn work_lock() -> Option<Option<Lock>> {
     Lock::take("work.lock").map(Some)
 }
 
-/// The heartbeat between uploads, one small update and the next
-/// one written down. It needs no content key, and reads transcripts only
-/// while a session is at work, to say so again or that it no longer is.
-fn beat() {
-    let Some(_lock) = work_lock() else { return }; // a run that is on does the heartbeat itself
-    if let Some(project) = load_project().filter(|p| p.machine_id.is_some()) {
-        let machine = project.machine_id.clone().unwrap_or_default();
-        let sent = match Supabase::new(&project) {
-            Ok(mut sb) => crate::load::send_seen(&mut sb, &machine, iso(now_ms())).map_err(|e| e.to_string()),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = sent {
-            log(&format!("heartbeat: {e}"));
+/// What came of telling the provider.
+struct Told {
+    /// Whether a command waits for this machine; None when nothing was asked.
+    waiting: Result<Option<bool>, Error>,
+    outcome: progress::Outcome,
+}
+
+/// The one call a quiet machine makes, `beat`: that it was `seen` and how busy it is, what its sessions are at,
+/// and, in the answer, whether a command waits. No content key, and once only: the next minute asks again.
+fn tell(api: &mut Api, machine: &str, seen: bool, look: Option<progress::Look>) -> Told {
+    let mut waiting = Ok(None);
+    // The heartbeat goes with the first of them, or alone.
+    let changes = look.as_ref().map_or(&[][..], |l| &l.changes);
+    let mut parts: Vec<&[serde_json::Value]> = changes.chunks(SESSIONS_AT_ONCE).collect();
+    if seen && parts.is_empty() {
+        parts.push(&[]);
+    }
+    for (i, part) in parts.into_iter().enumerate() {
+        let mut body = json!({ "machine": machine, "progress": part });
+        if seen && i == 0 {
+            body["load"] = crate::load::measure();
         }
-        if progress::any_at_work() {
-            progress::report();
+        waiting = api.once("beat", &body).map(|r| r["waiting"].as_bool());
+        if waiting.is_err() {
+            break;
         }
     }
-    next_at("beat", now_ms() + BEAT_EVERY_MS);
+    let sent = waiting.as_ref().map(|_| ()).map_err(|e| e.message.clone());
+    Told { outcome: look.map_or(progress::Outcome::Done, |l| l.told(sent)), waiting }
 }
 
 /// Moves one time in the schedule on, leaving the rest.
@@ -247,17 +259,16 @@ fn next_at(key: &str, at: f64) {
     }
 }
 
-/// Asks Supabase whether a command waits for this machine, one
-/// small request, and starts Node to run it only if one does. It reads no
-/// transcripts and needs no content key, so a quiet machine answers within about a minute without anything staying in memory.
-pub fn peek(h: Handoff) {
+/// Asks whether a command waits for this machine, unless `waiting` says so already, and starts Node to run it
+/// only if one does. It reads no transcripts and needs no content key, so a quiet machine answers within about a
+/// minute without anything staying in memory.
+pub fn peek(h: Handoff, waiting: Option<bool>) {
     next_at("peek", now_ms() + PEEK_EVERY_MS);
     let Some(project) = load_project().filter(|p| p.machine_id.is_some()) else { return };
-    let machine = project.machine_id.clone().unwrap_or_default();
-    let found = Supabase::new(&project).and_then(|mut sb| sb.select("sf_commands", &format!("select=id&target_machine=eq.{machine}&status=eq.queued&limit=1")).map_err(|e| e.to_string()));
-    match found {
-        Ok(rows) if !rows.is_empty() => exec(node_work(&h, true)),
-        Ok(_) => {}
+    let ask = || Api::new(&project)?.once("beat", &json!({ "machine": project.machine_id })).map_err(|e| e.message);
+    match waiting.map_or_else(|| ask().map(|r| r["waiting"] == true), Ok) {
+        Ok(true) => exec(node_work(&h, true)),
+        Ok(false) => {}
         Err(e) => log(&format!("remote: {e}")),
     }
 }
@@ -272,31 +283,55 @@ pub fn run(handoff: Handoff) {
     let look = std::env::var("SF_LOOK").as_deref() == Ok("1");
     let peeking = std::env::var("SF_PEEK").as_deref() == Ok("1");
     let progressing = std::env::var("SF_PROGRESS").as_deref() == Ok("1");
-    for k in ["SF_LOOK", "SF_PEEK", "SF_LISTENING", "SF_PROGRESS"] {
+    // A listener runs this check, and starts Node for commands itself.
+    let listening = std::env::var("SF_LISTENING").as_deref() == Ok("1");
+    let beating = std::env::var("SF_BEAT").as_deref() == Ok("1");
+    for k in ["SF_LOOK", "SF_PEEK", "SF_LISTENING", "SF_PROGRESS", "SF_BEAT"] {
         std::env::remove_var(k);
     }
-    if std::env::var("SF_BEAT").as_deref() == Ok("1") {
-        std::env::remove_var("SF_BEAT");
-        beat();
-        if !look && !peeking && !progressing {
-            return;
+    let mut waiting = None;
+    if beating || progressing {
+        // A run that is on does the heartbeat itself.
+        let lock = if beating { work_lock() } else { None };
+        let seen = lock.is_some();
+        let mut outcome = progress::Outcome::Done;
+        if let Some(project) = load_project().filter(|p| p.machine_id.is_some() && (seen || progressing)) {
+            let at = now_ms();
+            // Between uploads the heartbeat reads transcripts only while a session is at work, to say so again
+            // or that it no longer is.
+            let sessions = if progressing || progress::any_at_work() { progress::look() } else { None };
+            match Api::new(&project) {
+                Err(e) => log(&format!("heartbeat: {e}")),
+                Ok(mut api) => {
+                    let told = tell(&mut api, project.machine_id.as_deref().unwrap_or_default(), seen, sessions);
+                    outcome = told.outcome;
+                    match told.waiting {
+                        Ok(w) => waiting = w,
+                        Err(e) if seen => log(&format!("heartbeat: {e}")),
+                        Err(_) => {} // progress.rs says it, once
+                    }
+                    if progressing && outcome == progress::Outcome::Done {
+                        next_at("progress", at);
+                    }
+                }
+            }
         }
-    }
-    if progressing {
-        let at = now_ms();
-        let outcome = progress::report();
-        if outcome == progress::Outcome::Done {
-            next_at("progress", at);
+        if seen {
+            next_at("beat", now_ms() + BEAT_EVERY_MS);
         }
+        drop(lock);
         // A session that just began goes up now, so it shows as active within a minute or two.
-        if outcome != progress::Outcome::NewSession && !look && !peeking {
+        if !look && !peeking && !(progressing && outcome == progress::Outcome::NewSession) {
+            if waiting == Some(true) && !listening {
+                peek(handoff, waiting);
+            }
             return;
         }
     }
     if look || peeking {
-        // Wait for commands on Supabase Realtime from now on; where it can't, listen
+        // Wait for commands through live updates from now on; where it can't, listen
         // falls back to what was asked for once: Node's look, or one request (peek).
-        return crate::listen::run(handoff, peeking);
+        return crate::listen::run(handoff, peeking, waiting);
     }
     let Some(lock) = work_lock() else {
         let pid = std::fs::read_to_string(paths::state("work.lock")).unwrap_or_default();
@@ -319,7 +354,7 @@ pub fn run(handoff: Handoff) {
     // Every signed-in machine asks, remote control on or off: upgrades and
     // agent sign-ins from your other machines always reach it.
     let since = now_ms();
-    let ok = match Supabase::new(&project) {
+    let ok = match Api::new(&project) {
         Err(e) => {
             log(&format!("error: {e}"));
             status(&format!("error: {e}"));
@@ -328,9 +363,9 @@ pub fn run(handoff: Handoff) {
         Ok(mut sb) => {
             let machine = project.machine_id.clone().unwrap_or_default();
             // Before the upload, which can take long after a while offline.
-            let new = progress::report() == progress::Outcome::NewSession;
-            let seen = crate::load::send_seen(&mut sb, &machine, iso(now_ms()));
-            let done = match seen.and_then(|_| upload(&mut sb, &project, &machine)) {
+            let told = tell(&mut sb, &machine, true, progress::look());
+            let new = told.outcome == progress::Outcome::NewSession;
+            let done = match told.waiting.and_then(|_| upload(&mut sb, &project, &machine)) {
                 Ok(ok) => ok,
                 Err(e) => {
                     log(&format!("error: {e}"));
@@ -339,7 +374,7 @@ pub fn run(handoff: Handoff) {
                 }
             };
             if new {
-                progress::report();
+                tell(&mut sb, &machine, false, progress::look());
             }
             done
         }
@@ -379,7 +414,7 @@ pub fn content_key_ok(stored: &str) -> bool {
     matches!(base64::engine::general_purpose::STANDARD.decode(stored.trim()), Ok(b) if b.len() == 32)
 }
 
-fn upload(sb: &mut Supabase, p: &crate::store::Project, machine: &str) -> Result<bool, Error> {
+fn upload(sb: &mut Api, p: &crate::store::Project, machine: &str) -> Result<bool, Error> {
     crate::addons::refresh(None, true);
     let full = PushOptions { budget_ms: Some(PART_MS), ..PushOptions::saved(p, machine) };
     let look = PushOptions { dry_run: true, ..PushOptions::saved(p, machine) };
@@ -431,7 +466,7 @@ fn upload(sb: &mut Supabase, p: &crate::store::Project, machine: &str) -> Result
             return Ok(n == 0);
         }
         // A first upload can take hours, and the machine is on all that time.
-        let _ = crate::load::send_seen(sb, machine, iso(now_ms()));
+        tell(sb, machine, true, None);
         mark_checked();
         status(&format!("importing, {} sessions to go", r.pending));
     }
@@ -509,9 +544,9 @@ pub fn push_command(args: &[String]) -> std::process::ExitCode {
         return reply(json!({ "error": "Could not read your login shell's variables, so nothing was uploaded: secrets set only there would not be redacted. Run sf sync in a terminal." }));
     }
     let machine = project.machine_id.clone().unwrap_or_default();
-    let mut sb = match Supabase::new(&project) {
+    let mut sb = match Api::new(&project) {
         Ok(sb) => sb,
-        Err(e) => return reply(json!({ "error": e.to_string() })),
+        Err(e) => return reply(json!({ "error": e })),
     };
     crate::addons::refresh(None, false);
     let entries: Vec<_> = list_sessions(&list_accounts())

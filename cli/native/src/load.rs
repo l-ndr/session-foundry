@@ -6,9 +6,9 @@
 use serde_json::{json, Value};
 
 /// load.ts measureLoad: CPU count, 1-minute load average, percent of memory available.
-pub fn measure(at: String) -> Value {
+pub fn measure() -> Value {
     let cpus = std::thread::available_parallelism().map(|n| n.get()).ok();
-    json!({ "cpus": cpus, "load1": load1(), "mem_free_pct": mem_free_pct(), "load_at": at })
+    json!({ "cpus": cpus, "load1": load1(), "mem_free_pct": mem_free_pct() })
 }
 
 #[cfg(unix)]
@@ -54,11 +54,4 @@ fn mem_free_pct() -> Option<u64> {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn mem_free_pct() -> Option<u64> {
     None
-}
-
-/// The heartbeat: last_seen and the load in one update.
-pub fn send_seen(sb: &mut crate::supabase::Supabase, machine: &str, now: String) -> crate::supabase::Result<()> {
-    let mut patch = measure(now.clone());
-    patch["last_seen"] = json!(now);
-    sb.update("sf_machines", &format!("id=eq.{machine}"), patch)
 }

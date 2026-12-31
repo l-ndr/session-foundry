@@ -55,8 +55,14 @@ async function serve() {
       res.writeHead(401);
       return res.end(JSON.stringify({ message: 'JWT expired' }));
     }
+    if (req.url!.endsWith('/login_renew')) {
+      const ok = JSON.parse(body.toString()).renew_token === `rt${tokens}`;
+      if (ok) tokens++;
+      res.writeHead(ok ? 200 : 401);
+      return res.end(JSON.stringify(ok ? { access_token: 'at', renew_token: `rt${tokens}`, expires: new Date(Date.now() + 3600_000).toISOString(), person: { id: 'user-1' } } : { code: 'signed_out', message: 'Already used.' }));
+    }
     const binary = req.headers['content-type'] === 'application/octet-stream';
-    const r: Response = await fake.impl(`http://localhost${req.url}` as any, { method: req.method, headers: req.headers as any, body: body.length ? (binary ? new Uint8Array(body) : body.toString()) : undefined } as any);
+    const r: Response = await fake.impl(`http://${req.headers.host}${req.url}` as any, { method: req.method, headers: req.headers as any, body: body.length ? (binary ? new Uint8Array(body) : body.toString()) : undefined } as any);
     res.writeHead(r.status);
     res.end(Buffer.from(await r.arrayBuffer()));
   });
@@ -378,7 +384,7 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
     const beatFrom = s.fake.requests.length;
     s.fake.tables.sf_machines[0].last_seen = '2026-01-01T00:00:00.000Z';
     assert.equal(await check(), '');
-    assert.deepEqual(s.fake.requests.slice(beatFrom).map((r) => `${r.method} ${r.url.split('?')[0]}`), ['PATCH /rest/v1/sf_machines']);
+    assert.deepEqual(s.fake.requests.slice(beatFrom).map((r) => r.url.split('/').at(-1)), ['beat']);
     assert.ok(isOnline(s.fake.tables.sf_machines[0].last_seen));
     // ...which carries how busy this machine is, for sf new's suggestions.
     assert.ok(s.fake.tables.sf_machines[0].cpus > 0 && s.fake.tables.sf_machines[0].load_at);

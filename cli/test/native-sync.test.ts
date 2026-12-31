@@ -30,6 +30,8 @@ const { listAccounts, removeAccount } = await import('../src/accounts.js');
 const { nativeCheck, NATIVE_VERSION, runnerLines } = await import('../src/sync/daemon.js');
 const { nodePath } = await import('../src/util.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
+const { asked } = await import('./fake-api.js');
+const { serve } = await import('./upload.js');
 
 // Readers here (Node) sign in with this.
 setSecret('refresh-token', 'rt');
@@ -43,21 +45,6 @@ const contentKey = newContentKey();
 // Built here so secret scanners don't flag the repo.
 const ghToken = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
 const shellSecret = 'shell-only-' + 'Qx7vR2mK9pL4';
-
-/** Serves the fake Supabase on loopback, the one place sf-check allows plain http. */
-async function serve(fake: ReturnType<typeof fakeSupabase>) {
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    const raw = Buffer.concat(chunks);
-    const binary = req.url!.startsWith('/storage/v1/object/sf-traces/') && req.method === 'POST';
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers: req.headers, body: raw.length ? (binary ? new Uint8Array(raw) : raw.toString()) : undefined } as any);
-    res.writeHead(r.status, { 'content-type': 'application/json' });
-    res.end(Buffer.from(await r.arrayBuffer()));
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  return { url: `http://127.0.0.1:${(server.address() as any).port}`, close: () => server.close() };
-}
 
 function sessions() {
   const claude = path.join(home, '.claude', 'projects', '-home-dev-acme-app');
@@ -146,7 +133,7 @@ test('the scheduled upload: redacted, readable, read back by sf, and only what c
     assert.ok((await cloudSearch(rustSb, 'login')).hits.length > 0);
     const before = rustFake.requests.length;
     assert.doesNotMatch(await runRust(), /pushed/);
-    assert.ok(rustFake.requests.slice(before).every((r) => !/sf_sessions|sf_messages|storage/.test(r.url)), 'nothing new: nothing uploaded');
+    assert.deepEqual(asked(rustFake.requests.slice(before)).filter((op) => op !== 'login_renew' && op !== 'beat'), [], 'nothing new: nothing uploaded');
 
     // One new line: one replaced file.
     appendFileSync(file, JSON.stringify({ parentUuid: 'zz', type: 'user', uuid: 'n1', message: { role: 'user', content: 'thanks, also add a test' }, sessionId: 'x', timestamp: '2026-12-01T09:01:00.000Z' }) + '\n');
@@ -193,10 +180,10 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     assert.match(shown().last, /a word \[REDACTED/);
     assert.ok(!JSON.stringify(fake.requests).includes(ghToken.slice(0, 8)));
 
-    const patches = () => fake.requests.filter((r) => r.method === 'PATCH' && r.url.includes('sf_sessions'));
-    const n = patches().length;
+    const told = () => fake.requests.filter((r) => r.url.endsWith('/beat')).flatMap((r) => r.body.progress ?? []);
+    const n = told().length;
     await go({ SF_PROGRESS: '1' });
-    assert.equal(patches().length, n, 'nothing written since: nothing sent');
+    assert.equal(told().length, n, 'nothing written since: nothing sent');
 
     tool('TodoWrite', { todos: [{ content: 'read it', status: 'completed' }, { content: 'write the tests', status: 'in_progress' }, { content: 'run them', status: 'pending' }] });
     await go({ SF_PROGRESS: '1' });
@@ -204,7 +191,7 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     assert.equal(shown().last, undefined, 'the plan says what it is at');
     tool('Read', { file_path: '/app/form.ts' });
     await go({ SF_PROGRESS: '1' });
-    assert.deepEqual(Object.keys(patches().at(-1)!.body), ['progress_at'], 'only that it moved');
+    assert.deepEqual(Object.keys(told().at(-1)).sort(), ['id', 'progress_at'], 'only that it moved');
 
     line('assistant', { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'All done.' }] });
     await go({ SF_PROGRESS: '1' });
@@ -220,9 +207,9 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     await go({ SF_PROGRESS: '1' });
     assert.ok(Date.now() - Date.parse(row().progress_at) < 60_000, 'confirmed now');
     assert.ok(shown().moved && shown().since, 'and when it really last moved');
-    const confirmed = patches().length;
+    const confirmed = told().length;
     await go({ SF_BEAT: '1' });
-    assert.equal(patches().length, confirmed, 'confirmed a moment ago: not sent again');
+    assert.equal(told().length, confirmed, 'confirmed a moment ago: not sent again');
     // Signed in as another machine: its own row hears of it too.
     row().progress = row().progress_at = null;
     const saved = path.join(dir, 'progress-state.json');
@@ -272,9 +259,9 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     needs('a third pair of eyes');
     await go({ SF_PROGRESS: '1' });
     assert.deepEqual([shown().needs, JSON.parse(readFileSync(saved, 'utf8')).sessions[file].waits], ['a third pair of eyes', true]);
-    const once = patches().length;
+    const once = told().length;
     await go({ SF_PROGRESS: '1' });
-    assert.equal(patches().length, once);
+    assert.equal(told().length, once);
     rmSync(path.dirname(path.dirname(job)), { recursive: true });
 
     const codex = fake.tables.sf_sessions.find((r: any) => r.agent === 'codex');
@@ -477,8 +464,8 @@ test('the heartbeat alone updates last_seen, reads no transcripts and moves only
     const before = 'since\t1\nsoon\t2\nlate\t3\nbeat\t4\nroot\t2\t/nowhere\n';
     writeFileSync(path.join(st, 'schedule'), before);
     await runBin([st], { SF_SERVICE: '1', SHELL: '/bin/sh', HOME: home, SF_BEAT: '1' });
-    // Signing in again (each run refreshes its token), then the one update.
-    assert.deepEqual(fake.requests.map((r) => `${r.method} ${r.url.split('?')[0]}`), ['POST /auth/v1/token', 'PATCH /rest/v1/sf_machines']);
+    // Where things are (once a day), signing in again (each run renews its token), then the one call.
+    assert.deepEqual(fake.requests.map((r) => r.url.split('/').at(-1)), ['session-foundry.json', 'login_renew', 'beat']);
     assert.ok(Date.now() - Date.parse(fake.tables.sf_machines[0].last_seen) < 60_000);
     // The same load numbers load.ts sends.
     const m = fake.tables.sf_machines[0];
@@ -673,11 +660,10 @@ test('files a session no longer has are deleted, also when the run is killed aro
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
-    const storage = req.url!.startsWith('/storage/v1/object/sf-traces');
-    if (armed === 'delete' && storage && req.method === 'DELETE') return void child!.kill('SIGKILL');
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers: req.headers, body: raw.length ? (storage && req.method === 'POST' ? new Uint8Array(raw) : raw.toString()) : undefined } as any);
+    if (armed === 'delete' && req.url!.endsWith('/files_rm')) return void child!.kill('SIGKILL');
+    const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: raw.length ? (req.method === 'PUT' ? new Uint8Array(raw) : raw.toString()) : undefined } as any);
     // Saved, but the run never hears of it.
-    if (armed === 'saved' && req.url!.startsWith('/rest/v1/sf_sessions') && req.method === 'POST' && raw.includes('"chunks"')) return void child!.kill('SIGKILL');
+    if (armed === 'saved' && req.url!.endsWith('/store_write') && raw.includes('"chunks"')) return void child!.kill('SIGKILL');
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(Buffer.from(await r.arrayBuffer()));
   });

@@ -16,6 +16,9 @@ import type { fakeSupabase } from './fake-supabase.js';
 
 type Fake = ReturnType<typeof fakeSupabase>;
 
+// What a test fails on purpose is tried again at once, not after seconds.
+process.env.SF_RETRY_MS ??= '1';
+
 const served = new WeakMap<Fake, Promise<{ url: string; close: () => void }>>();
 
 /** Serves the fake over http; once per fake. The server doesn't keep the process alive. */
@@ -27,10 +30,10 @@ export function serve(fake: Fake) {
         const chunks: Buffer[] = [];
         for await (const c of req) chunks.push(c as Buffer);
         const raw = Buffer.concat(chunks);
-        const binary = req.url!.startsWith('/storage/v1/object/sf-traces/') && req.method === 'POST';
+        const binary = (req.url!.startsWith('/storage/v1/object/sf-traces/') && req.method === 'POST') || req.method === 'PUT';
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers[k] = v;
-        const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers, body: raw.length ? (binary ? new Uint8Array(raw) : raw.toString()) : undefined } as any);
+        const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, headers, body: raw.length ? (binary ? new Uint8Array(raw) : raw.toString()) : undefined } as any);
         res.writeHead(r.status, { 'content-type': 'application/json' });
         res.end(Buffer.from(await r.arrayBuffer()));
       });

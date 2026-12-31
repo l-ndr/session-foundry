@@ -52,7 +52,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(auth.refresh === 'refused' ? 400 : 503, { 'content-type': 'application/json' });
     return res.end(JSON.stringify(auth.refresh === 'refused' ? { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' } : { message: 'upstream connect error' }));
   }
-  const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers: req.headers as any, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+  const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers as any, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
   res.writeHead(r.status, { 'content-type': 'application/json' });
   res.end(Buffer.from(await r.arrayBuffer()));
 });

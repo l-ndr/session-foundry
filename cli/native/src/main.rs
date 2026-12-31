@@ -21,6 +21,7 @@
 
 mod addons;
 mod agents;
+mod api;
 mod check;
 mod catalog;
 mod crypto;
@@ -38,7 +39,6 @@ mod shellenv;
 mod slim;
 mod steps;
 mod store;
-mod supabase;
 mod work;
 mod ws;
 

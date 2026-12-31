@@ -1,7 +1,8 @@
 //! credstore.ts (the OS credential store, through the same commands), and the
-//! settings files sf keeps: supabase.json, accounts.json and remote.json.
+//! settings files sf keeps: provider.json, accounts.json and remote.json.
 
 use crate::agents::Agent;
+use crate::api::known;
 use crate::paths::{self, is_dir, resolve, write_private};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -129,8 +130,8 @@ fn write_secret_file(name: &str, value: &str) {
 // ---- settings ----
 
 pub struct Project {
-    pub url: String,
-    pub anon_key: String,
+    /// Where its provider is: discovery is under it (api.rs).
+    pub address: String,
     pub machine_id: Option<String>,
     pub login_at: Option<String>,
     /// upload.allow: sessions whose whole transcript goes up whatever the settings and its size, by path (sf sync allow).
@@ -141,22 +142,20 @@ pub struct Project {
     pub files: bool,
 }
 
+/// The saved project; for a machine that signed in before providers had addresses, the file from then.
 pub fn config_file() -> PathBuf {
-    paths::state("supabase.json")
+    Some(paths::state("provider.json")).filter(|f| f.exists()).unwrap_or_else(|| paths::state(known::get("settings")))
 }
 
-/// supabase.ts loadProject: the saved file, with SF_SUPABASE_URL / SF_SUPABASE_ANON_KEY on top.
 pub fn load_project() -> Option<Project> {
     let saved: Value = std::fs::read_to_string(config_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(json!({}));
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let s = |k: &str| saved.get(k).and_then(Value::as_str).map(String::from);
-    let url = env("SF_SUPABASE_URL").or_else(|| s("url")).filter(|v| !v.is_empty())?;
-    let anon_key = env("SF_SUPABASE_ANON_KEY").or_else(|| s("anonKey")).filter(|v| !v.is_empty())?;
+    let given = std::env::var("SF_PROVIDER").ok().filter(|v| !v.is_empty());
+    let address = given.or_else(|| s("address")).or_else(|| s("url").map(|u| known::address(&u))).filter(|v| !v.is_empty())?;
     let upload = saved.get("upload");
     let allow = upload.and_then(|u| u.get("allow")).and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()).unwrap_or_default();
     Some(Project {
-        url,
-        anon_key,
+        address: address.trim_end_matches('/').into(),
         machine_id: s("machineId").filter(|v| !v.is_empty()),
         login_at: s("loginAt"),
         allow,

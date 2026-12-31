@@ -261,9 +261,9 @@ test('push never clears a deletion made on another machine', async () => {
   const fake = fakeSupabase();
   rmSync(path.join(process.env.SF_STATE_DIR!, 'sync-state.json'), { force: true });
   await send(fake, { machineId: 'm-9' });
-  const sessionWrites = fake.requests.filter((r) => r.url.startsWith('/rest/v1/sf_sessions') && r.method === 'POST');
+  const sessionWrites = fake.requests.filter((r) => r.url.endsWith('/store_write'));
   assert.ok(sessionWrites.length > 0);
-  for (const w of sessionWrites) for (const row of w.body) assert.ok(!('deleted_at' in row));
+  for (const w of sessionWrites) for (const s of w.body.sessions) assert.ok(!('deleted_at' in s.record));
 });
 
 test('sign-in by the link in a default Supabase email, opened or not', async () => {
@@ -322,10 +322,12 @@ test('a session the database refuses is reported, and the others still upload', 
   const fake = fakeSupabase();
   const real = fake.impl;
   fake.impl = (async (url: any, init: any) => {
-    // Both go up in one request; the one that is refused is found by trying each alone.
-    if (String(url).includes('/rest/v1/rpc/sf_replace_messages') && init.method === 'POST' && String(init.body).includes('hello aaaaaaaa-0000-4000-8000-000000000001'))
-      return new Response(JSON.stringify({ message: 'value too long' }), { status: 400 });
-    return real(url, init);
+    // Both go up in one request, whose answer says which one was refused.
+    if (!String(url).endsWith('/store_write')) return real(url, init);
+    const { sessions } = JSON.parse(init.body);
+    const bad = sessions.filter((s: any) => JSON.stringify(s.messages ?? []).includes('hello aaaaaaaa-0000-4000-8000-000000000001'));
+    const out = await (await real(url, { ...init, body: JSON.stringify({ sessions: sessions.filter((s: any) => !bad.includes(s)) }) })).json();
+    return new Response(JSON.stringify({ ...out, failed: bad.map((s: any) => ({ id: s.record.id, code: 'invalid', message: 'value too long' })) }), { status: 200 });
   }) as any;
   setSecret('refresh-token', 'rt');
   const entries = listSessions().filter((e) => e.cwd === '/tmp/other');
@@ -352,7 +354,7 @@ test('many new sessions go up in a few requests, not a few for each', async () =
   assert.deepEqual([r.sessions, r.failed.length], [60, 0]);
   assert.equal(fake.tables.sf_sessions.length, 60);
   assert.equal(fake.tables.sf_messages.length, 60);
-  assert.ok(fake.requests.filter((q) => q.url.startsWith('/rest/')).length <= 14, 'two lots of sessions, six requests or so each');
+  assert.equal(fake.requests.filter((q) => q.url.endsWith('/store_write')).length, 2, 'two lots of sessions');
   assert.equal((await send(fake, { entries, machineId: 'm-1', transcripts: 'off' })).sessions, 0, 'all up to date');
 });
 
@@ -433,8 +435,8 @@ test('an upload that fails half way leaves the previous version readable and no 
   appendFileSync(p.file, p.line('user', 'second'));
   const real = p.fake.impl;
   p.fake.impl = (async (url: any, init: any) =>
-    String(url).includes('/rest/v1/sf_messages') && init.method === 'POST' ? new Response(JSON.stringify({ message: 'boom' }), { status: 500 }) : real(url, init)) as any;
-  assert.equal((await p.sync()).failed.length, 1);
+    String(url).endsWith('/store_write') ? new Response(JSON.stringify({ message: 'boom' }), { status: 500 }) : real(url, init)) as any;
+  await assert.rejects(p.sync(), /did not answer/);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 1);
   assert.equal(readFileSync(await pull(p.sb, await p.remote()), 'utf8'), was);
@@ -469,8 +471,8 @@ test('push stops with instructions when an older sf set the project up, and when
   writeFileSync(lockFile, '999999999'); // a sync that was killed
   const real = p.fake.impl;
   p.fake.impl = (async (url: any, init: any) =>
-    String(url).includes('/rest/v1/sf_sessions') && init?.method === 'POST'
-      ? new Response(JSON.stringify({ code: '42703', message: 'column "progress" does not exist' }), { status: 400 })
+    String(url).endsWith('/store_write')
+      ? new Response(JSON.stringify({ code: 'unsupported', message: 'There is no store_write here.' }), { status: 501 })
       : real(url, init)) as any;
   await assert.rejects(p.sync(), /run sf-setup/);
   p.fake.impl = real;

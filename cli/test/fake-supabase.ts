@@ -1,3 +1,5 @@
+import { fakeApi } from './fake-api.js';
+
 /**
  * A tiny in-memory stand-in for Supabase's REST API, enough for sf's own
  * queries, and its Storage API. No RLS: tests that need it check the SQL separately.
@@ -42,6 +44,7 @@ export function fakeSupabase(maxRows = 1000) {
   const saved = (b: any) => (b.session === 'gone' ? { error: 'No saved chat gone.' } : { id: b.session ?? 'web1', title: b.title, added: b.events.length });
   let seq = 0;
   const requests: { method: string; url: string; body?: any }[] = [];
+  const api = fakeApi(tables, files);
   const cmp = (a: any, b: string) => (typeof a === 'number' ? a - Number(b) : String(a ?? '').localeCompare(b));
   const filter = (rows: any[], params: URLSearchParams) => {
     let out = rows;
@@ -108,6 +111,8 @@ export function fakeSupabase(maxRows = 1000) {
     const binary = init?.body instanceof Uint8Array;
     const body = init?.body && !binary ? JSON.parse(init.body) : undefined;
     requests.push({ method: init.method, url: url.pathname + url.search, body });
+    const said = api(init.method, url, init.body);
+    if (said) return said;
     const ok = (data: unknown) => new Response(data === undefined ? '' : JSON.stringify(data), { status: 200 });
     // PostgREST caps table-valued function results just like ordinary reads.
     const page = (rows: any[]) => {

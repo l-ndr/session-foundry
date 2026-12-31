@@ -344,7 +344,7 @@ test('sf upgrade ends by saying whether the Supabase project is behind', async (
     for await (const c of req) chunks.push(c as Buffer);
     const r = req.url === '/rest/v1/rpc/sf_setup_version'
       ? new Response(JSON.stringify(String(setup)))
-      : await fake.impl(`http://x${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+      : await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(Buffer.from(await r.arrayBuffer()));
   });

@@ -22,6 +22,8 @@ export interface ProjectConfig {
   url: string;
   /** The project's public (anon / publishable) key. Safe to keep in a file; RLS guards the data. */
   anonKey: string;
+  /** Where the sf API is, when that is not where a Supabase project has it (known.json). */
+  address?: string;
   /** The website this machine joined through (sf login <website>), as sf login takes it. */
   site?: string;
   email?: string;
@@ -166,7 +168,7 @@ function isBehind(pathname: string, status: number, code: unknown, msg: string):
  * or, when newer, the one with the latest security fix in the database: people are told to run
  * sf-setup for either.
  */
-export const NEEDS_SETUP = 22;
+export const NEEDS_SETUP = 26;
 
 /** Whether the project was set up by an sf older than this one needs. */
 export async function projectBehind(sb: Supabase): Promise<boolean> {

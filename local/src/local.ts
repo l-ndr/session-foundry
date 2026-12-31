@@ -74,7 +74,7 @@ export async function project(db: Db, files: string): Promise<Local> {
      on conflict (id) do update set name = excluded.name, last_seen = now()`,
     [machineId, USER.id, machineName(), `${process.platform}-${process.arch}`],
   );
-  saveProject({ url: local.url, anonKey: PUBLIC_KEY, email: USER.email, machineId, machineName: machineName(), loginAt: saved?.loginAt ?? new Date().toISOString() });
+  saveProject({ url: local.url, address: local.url, anonKey: PUBLIC_KEY, email: USER.email, machineId, machineName: machineName(), loginAt: saved?.loginAt ?? new Date().toISOString() });
   const s = local.session();
   setSecret('refresh-token', s.refresh_token);
   setSecret('access-token', `${s.expires_at} ${s.access_token}`);
