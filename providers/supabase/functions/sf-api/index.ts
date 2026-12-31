@@ -60,6 +60,9 @@
 // is in the database (sf_count_call), since each call may run in another copy
 // of this function. Without it nothing is counted, so your own project pays
 // nothing for it.
+//
+// A project with a domain of its own sets SF_URL to it (https://<domain>): Supabase tells a function only the
+// project's first address, and sf refuses a provider that names another site than the one it was asked at.
 // Deploy: sf setup --provider supabase, or
 // npx supabase functions deploy sf-api --no-verify-jwt --project-ref <project-ref>
 
@@ -87,8 +90,13 @@ interface Op {
   writes?: boolean;
   run(c: Caller, a: Json): Promise<Json>;
 }
+/** What SF_URL says, without a path; nothing for what is no https address, which sf would refuse. */
+export const ownSite = (said?: string): string | undefined => (said && URL.canParse(said) && new URL(said).protocol === 'https:' ? new URL(said).origin : undefined);
+
 interface Env {
   url: string;
+  /** The project's own domain, for every address that is given out. */
+  site?: string;
   anonKey: string;
   /** Only for long-lived tokens: making them, and reading the session each one keeps. */
   serviceKey?: string;
@@ -177,7 +185,7 @@ class Caller {
       body: JSON.stringify({ expiresIn: 60 }),
     });
     if (!res.ok) throw new Refused('That file is not in the cloud.');
-    return `${this.env.url}/storage/v1${(await res.json()).signedURL}`;
+    return `${this.env.site ?? this.env.url}/storage/v1${(await res.json()).signedURL}`;
   }
 
   private as(service: boolean) {
@@ -1502,6 +1510,6 @@ if (typeof Deno !== 'undefined') {
     const keys = JSON.parse(Deno.env.get(set) || '{}');
     return keys.default ?? Object.values(keys)[0] ?? Deno.env.get(legacy);
   };
-  const env = { redact, url: Deno.env.get('SUPABASE_URL'), anonKey: projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY') ?? '', serviceKey: projectKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'), embed, perMinute: Number(Deno.env.get('SF_CALLS_PER_MINUTE')) || undefined };
+  const env = { redact, url: Deno.env.get('SUPABASE_URL'), site: ownSite(Deno.env.get('SF_URL')), anonKey: projectKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY') ?? '', serviceKey: projectKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY'), embed, perMinute: Number(Deno.env.get('SF_CALLS_PER_MINUTE')) || undefined };
   Deno.serve((req: Request) => handle(req, env));
 }

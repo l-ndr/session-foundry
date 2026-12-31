@@ -409,6 +409,13 @@ it needs.
    npx supabase functions deploy sf-api --no-verify-jwt --project-ref <project-ref>
    ```
 
+   If the project has a [custom domain](https://supabase.com/docs/guides/platform/custom-domains) and you
+   sign in at that address, tell the function, however you set the project up:
+
+   ```sh
+   npx supabase secrets set SF_URL=https://<your domain> --project-ref <project-ref>
+   ```
+
 2. Run `setup.sql` from that folder in the project's SQL editor. It ends by
    noting the version, so do it last.
 

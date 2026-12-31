@@ -7,6 +7,8 @@
 type Json = Record<string, any>;
 interface Env {
   url: string;
+  /** The project's own domain, where it has one: sf and the web app send a sign-in only to the site they were given. */
+  site?: string;
   anonKey: string;
   serviceKey?: string;
   embed?: (text: string) => Promise<number[]>;
@@ -75,11 +77,14 @@ export class No extends Error {
   }
 }
 
+/** Where whoever asks reaches the project, for every address it gives them. */
+const siteOf = (env: Env) => env.site ?? env.url;
+
 function discovery(env: Env) {
   return {
     api: 1, provider: 'supabase', package: 'session-foundry-supabase', version: VERSION.startsWith('{') ? 'unknown' : VERSION,
-    base: `${env.url}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DOOR, ...DIRECT],
-    routes: [{ base: `${env.url}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
+    base: `${siteOf(env)}/functions/v1/sf-api/v1/`, operations: [...HERE, ...DOOR, ...DIRECT],
+    routes: [{ base: `${siteOf(env)}/rest/v1/rpc/sf_api_`, headers: { apikey: env.anonKey }, operations: DIRECT }],
   };
 }
 
@@ -224,7 +229,7 @@ async function files(env: Env, op: string, given: Json, may: Json, authz: string
     // The database allowed these, a teammate's among them, whose folder the caller's own sign-in doesn't open.
     const said = await storage(env, 'POST', `sign/${BUCKET}`, { expiresIn: GET_SECONDS, paths: may.names.map(at) }, authz, env.serviceKey);
     if (said.status >= 300) throw new Error(`Storage: ${said.status}`);
-    const links = said.body.map((l: Json, i: number) => ({ name: may.names[i], url: l.signedURL && `${env.url}/storage/v1${l.signedURL}` }));
+    const links = said.body.map((l: Json, i: number) => ({ name: may.names[i], url: l.signedURL && `${siteOf(env)}/storage/v1${l.signedURL}` }));
     if (links.some((l: Json) => !l.url)) throw new No('not_found', 'That file is not in the cloud.');
     return { links, expires: until(GET_SECONDS) };
   }
@@ -232,7 +237,7 @@ async function files(env: Env, op: string, given: Json, may: Json, authz: string
     const said = await storage(env, 'POST', `upload/sign/${BUCKET}/${at(name)}`, {}, authz);
     if (said.status === 409) return undefined; // it is there
     if (said.status >= 300) throw new Error(`Storage: ${said.status}`);
-    return { name, url: `${env.url}/storage/v1${said.body.url}`, headers: { 'content-type': 'application/octet-stream' } };
+    return { name, url: `${siteOf(env)}/storage/v1${said.body.url}`, headers: { 'content-type': 'application/octet-stream' } };
   }));
   return { links: links.filter(Boolean), expires: until(PUT_SECONDS) };
 }
@@ -252,7 +257,7 @@ async function live(env: Env, given: Json, authz: string): Promise<Json> {
   // The person's own channel, and one for each team they are in: the database lists those it lets them listen to.
   const moved: string[] = given.moved ? await rpc(env, 'app_topics', '{}', authz, null).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`app_topics: ${r.status}`)))) ?? [] : [];
   return {
-    url: `${env.url.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
+    url: `${siteOf(env).replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
     ticket, expires: new Date(who.exp * 1000).toISOString(),
     topics: {
       ...(given.machine && { machine: `realtime:sf:${given.machine}` }),
@@ -287,7 +292,7 @@ async function run(req: Request, env: Env, op: string, o: Way): Promise<Response
     if (given.with !== undefined) {
       if (!/^[a-z0-9_-]+$/.test(words(given.with))) throw new No('invalid', 'That is no way to sign in.');
       const to = new URLSearchParams({ provider: OTHERS[given.with] ?? given.with, redirect_to: redirect, code_challenge: challenge, code_challenge_method: 's256' });
-      return Response.json({ url: `${env.url}/auth/v1/authorize?${to}` });
+      return Response.json({ url: `${siteOf(env)}/auth/v1/authorize?${to}` });
     }
     if (!email) throw new No('invalid', 'Give the email to send a code to.');
     // The database lets only some emails make an account (sf_guard_signup), and Auth calls that a failure of its own.
