@@ -82,12 +82,13 @@ function hub() {
 const until = async (what: string, ok: () => boolean, ms = 10_000) => {
   for (const end = Date.now() + ms; !ok(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
 };
-const sbFake = { api: { accessToken: async () => 'token' } } as any;
+/** A provider's live updates: the topic is the thing asked for. */
+const api = { once: async (_: string, what: any) => ({ url: 'wss://live.example.test/', ticket: 'ticket', expires: new Date(Date.now() + 3600_000).toISOString(), topics: { it: JSON.stringify(what) } }) } as any;
 const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon' };
 
 async function pair(h: ReturnType<typeof hub>) {
   const { key } = newScreen();
-  const open = () => Nudges.open(sbFake, cfg, 'sf-screen:u:c', { WebSocket: h.WS as any });
+  const open = () => Nudges.open(api, { screen: 'c' }, { WebSocket: h.WS as any });
   return { v: new Pipe((await open())!, key, 'v'), m: new Pipe((await open())!, key, 'm') };
 }
 
@@ -170,7 +171,7 @@ test('output goes every second while the viewer only watches, and at once while 
 test('a frame shorter than its head is left out, and nothing a message does gets out of the socket', async () => {
   const h = hub();
   const { key } = newScreen();
-  const open = () => Nudges.open(sbFake, cfg, 'sf-screen:u:short', { WebSocket: h.WS as any });
+  const open = () => Nudges.open(api, { screen: 'short' }, { WebSocket: h.WS as any });
   const m = new Pipe((await open())!, key, 'm');
   const peer = (await open())!;
   // Sealed as the viewer's are, by whoever holds this screen's key (a browser that was let in).
@@ -201,8 +202,8 @@ test('a frame shorter than its head is left out, and nothing a message does gets
   await until('the frame after the one that threw', () => got.length === 2);
   assert.equal(got[1], 'i:more');
   // The same for a nudge and for the end of the connection, which go to the caller's listener.
-  const nudges = (await Nudges.open(sbFake, cfg, 'sf-replies:u', { WebSocket: h.WS as any }))!;
-  const other = (await Nudges.open(sbFake, cfg, 'sf-replies:u', { WebSocket: h.WS as any }))!;
+  const nudges = (await Nudges.open(api, { replies: true }, { WebSocket: h.WS as any }))!;
+  const other = (await Nudges.open(api, { replies: true }, { WebSocket: h.WS as any }))!;
   nudges.listener = () => {
     throw new Error('this listener broke');
   };
@@ -282,13 +283,13 @@ test('a channel for a screen is tried twice, and says why there is none', async 
         if (tries++ < times) this.send = () => (this as any).emit('error', { message: 'connect ETIMEDOUT' });
       }
     } as any;
-  const once = await Nudges.insist(sbFake, cfg, 'sf-screen:u:c', down(1));
+  const once = await Nudges.insist(api, { screen: 'c' }, down(1));
   assert.ok(once.live && tries === 2, 'one failure is made good');
   once.close();
   tries = 0;
-  await assert.rejects(Nudges.insist(sbFake, cfg, 'sf-screen:u:c', down(9)), /could not reach Supabase Realtime \(connect ETIMEDOUT\)/);
+  await assert.rejects(Nudges.insist(api, { screen: 'c' }, down(9)), /could not reach live updates \(connect ETIMEDOUT\)/);
   assert.equal(tries, 2);
-  await assert.rejects(Nudges.insist(sbFake, cfg, 'sf-screen:u:c', null), /no WebSocket|Node 22/);
+  await assert.rejects(Nudges.insist(api, { screen: 'c' }, null), /no WebSocket|Node 22/);
 });
 
 test('an sf on an older Node says so', () => {
@@ -333,7 +334,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     sessions: () => known,
     native: NATIVE!,
     screenCheckMs: 100,
-    channel: (name) => Nudges.insist(sb(), cfg, name, h.WS as any),
+    channel: (name) => Nudges.insist(sb().api, { screen: name }, h.WS as any),
   });
   const pump = setInterval(() => void svc.tick().catch(() => undefined), 20);
   const entry = (k: any) => ({ ...k, id: k.nativeId.slice(0, 4), remoteId: cloudId(B, 'claude', 'default', k.nativeId), machineId: B, machine: 'mini' });
@@ -343,7 +344,7 @@ test('the machine runs the agent in a terminal, and the viewer uses it until it 
     let screen = '';
     output.on('data', (d: Buffer) => (screen += d));
     const said: string[] = [];
-    const conn = { sb: sb(), cfg: { ...cfg, machineId: A } } as any;
+    const conn = { api: sb().api };
     const r = attachScreen(client, conn, entry(known[0]), { input, output, say: (s) => said.push(s), WebSocket: h.WS as any });
     await until('the agent in its terminal', () => screen.includes(`ATTACHED ${bgId.slice(0, 8)} 100x30`));
     assert.ok(svc.busy, 'the service stays while a screen is open');

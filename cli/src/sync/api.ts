@@ -268,7 +268,7 @@ export class Api {
   }
 
   /** All there is of a list, part after part, or its first `limit`. */
-  async all<K extends 'ls' | 'machines' | 'files' | 'store_read'>(op: K, body: Operations[K][0], limit = Infinity): Promise<Rows[K][]> {
+  async all<K extends keyof Rows>(op: K, body: Operations[K][0], limit = Infinity): Promise<Rows[K][]> {
     const out: Rows[K][] = [];
     for (let next: string | undefined; ; ) {
       const part: any = await this.call(op, { ...body, ...(limit < Infinity && { limit }), ...(next && { next }) });
@@ -379,10 +379,11 @@ export class Api {
   }
 }
 
-const ROWS = { ls: 'sessions', machines: 'machines', files: 'files', store_read: 'rows' } as const;
+const ROWS = { ls: 'sessions', machines: 'machines', files: 'files', store_read: 'rows', replies: 'events' } as const;
 type Rows = {
   ls: Operations['ls'][1]['sessions'][number];
   machines: Operations['machines'][1]['machines'][number];
   files: Operations['files'][1]['files'][number];
   store_read: Operations['store_read'][1]['rows'][number];
+  replies: Operations['replies'][1]['events'][number];
 };

@@ -12,7 +12,7 @@ import { LOG_SAYS_WHY, oneLine, relativeTime } from '../util.js';
 /**
  * sf attach: a terminal onto a session on any machine (one sf hosts, a
  * Claude background session, or one open in a terminal there). It first
- * shows what Supabase already has of the turn in progress, with its age, then
+ * shows what the cloud already has of the turn in progress, with its age, then
  * tells the session's machine it is attached (an attach command, renewed
  * every minute). While attached, that machine follows the session's
  * transcript and sends every step (commands with their output, edits with
@@ -23,8 +23,8 @@ import { LOG_SAYS_WHY, oneLine, relativeTime } from '../util.js';
  * everywhere else, so the session's own machine decides everything.
  * Leaving (Ctrl-D, /detach) tells it so and leaves the session running.
  *
- * It waits on the same Realtime channel as sf replies --wait (a nudge per
- * live event), and looks every second where Realtime isn't there.
+ * It waits on the same live updates as sf replies --wait (a nudge per
+ * live event), and looks every second where there are none.
  */
 
 const ATTACH_HELP =
@@ -33,9 +33,9 @@ const ATTACH_HELP =
 /** How often the attach is renewed; the machine keeps it for ATTACH_LEASE_MS (service.ts). */
 const RENEW_MS = 60_000;
 
-/** Without Realtime, how often it looks for new events. */
+/** Without live updates, how often it looks for new events. */
 const POLL_MS = 1000;
-/** With Realtime, it still looks this often, in case a nudge was lost. */
+/** With live updates, it still looks this often, in case a nudge was lost. */
 const SAFETY_MS = 15_000;
 
 export interface AttachIo {
@@ -234,7 +234,7 @@ export function holdWhile(client: RemoteClient, e: Entry): { leave: () => Promis
 
 export async function attach(
   client: RemoteClient,
-  conn: Pick<Connection, 'sb' | 'cfg'>,
+  conn: Pick<Connection, 'api'>,
   e: Entry,
   io: AttachIo,
   o: { pollMs?: number; WebSocket?: WebSocketCtor | null; history?: number; renewMs?: number } = {},
@@ -265,7 +265,7 @@ export async function attach(
     redraw();
   };
 
-  // What Supabase already has: its current turn, or the last few events, with how old that is.
+  // What the cloud already has: its current turn, or the last few events, with how old that is.
   const recent = await client.recent(t, o.history ?? 30);
   const from = recent.map((x) => x.ev.k).lastIndexOf('user');
   for (const x of recent.slice(Math.max(from, 0))) show(x.ev);
@@ -276,7 +276,7 @@ export async function attach(
   }
   let after = recent.at(-1)?.seq ?? (await client.lastSeq(t));
   if (!recent.length) io.say(`Nothing from ${e.id} through sf in the last day; its steps show once ${t.machineName} answers.`);
-  else io.say(`As of ${relativeTime(recent.at(-1)!.ev.at)}, from Supabase.`);
+  else io.say(`As of ${relativeTime(recent.at(-1)!.ev.at)}, from the cloud.`);
 
   /** Commands sent from here whose answer from the machine hasn't come yet. */
   const pending = new Map<string, string>();
@@ -364,7 +364,7 @@ export async function attach(
   });
 
   const patient = <T>(ask: () => Promise<T>) => untilAnswered(ask, { over: () => closed, down: (why) => out(() => io.say(why)) });
-  const nudges = await Nudges.open(conn.sb, conn.cfg, `sf-replies:${await conn.sb.userId()}`, { WebSocket: o.WebSocket }).catch(() => undefined);
+  const nudges = await Nudges.open(conn.api, { replies: true }, { WebSocket: o.WebSocket });
   if (nudges) nudges.listener = poke;
   try {
     while (!closed) {
@@ -382,7 +382,7 @@ export async function attach(
         const noun = leasing ? 'attach' : what;
         if (r.status !== 'done') {
           const why = r.status === 'expired' ? `got the ${noun} too late` : `refused the ${noun}`;
-          out(() => io.say(`${t.machineName} ${why}: ${r.message}${leasing ? '. You see what Supabase has, a little later than live.' : ''}`));
+          out(() => io.say(`${t.machineName} ${why}: ${r.message}${leasing ? '. You see what the cloud has, a little later than live.' : ''}`));
         } else if (leasing) {
           if (!live) {
             live = true;
@@ -411,7 +411,7 @@ export async function attach(
     }
     await queue;
   } catch (err) {
-    if (!closed) throw err; // left while Supabase was out of reach
+    if (!closed) throw err; // left while the provider was out of reach
   } finally {
     nudges?.close();
     // Lets the machine stop following and pass on what it held; it would after the lease anyway.

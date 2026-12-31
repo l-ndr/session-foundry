@@ -239,7 +239,7 @@ and when to expect an answer, then:
 - Run `sf replies --json --wait 10` **in the background** (in Claude Code, a
   Bash call with `run_in_background`; elsewhere, whatever your harness has for
   a command that runs on while you keep working). It exits as soon as any
-  reply arrives, woken through Supabase Realtime, so its finishing is your
+  reply arrives, woken by the provider, so its finishing is your
   notification. Read its output, tell the user, and start it again while
   anything is still `running` or `queued`.
 - Without background commands, check `sf replies --json` when the user comes
@@ -265,8 +265,8 @@ already running (a test suite, a build) still finishes first.
   folders it knows.
 - `--account <name>` picks one of that machine's accounts.
 - Prefer `sf send` to an existing session when it already has the context.
-- Every machine waits for commands on Supabase Realtime, idle or not, so a
-  command arrives in a second or two (about a minute only where Realtime can't
+- Every machine waits for commands on the provider's live updates, idle or not, so a
+  command arrives in a second or two (about a minute only where those can't
   reach it). For work on several machines,
   send each, then one `sf replies --json --wait 10` collects whichever answers
   first.

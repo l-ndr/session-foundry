@@ -4069,6 +4069,12 @@ begin
       from public.sf_commands c where c.id = any (asked);
     if octet_length(said::text) > 900000 then perform public.sf_call_refuse('too_large', 'That is more than one answer takes. Ask about fewer commands.'); end if;
   end if;
+  if ($1 ->> 'last')::integer = 0 then
+    return jsonb_build_object('commands', said, 'events', '[]'::jsonb, 'seq', coalesce((select max(e.seq) from unnest(names) s(id) cross join lateral (
+      select l.seq from public.sf_live l where l.session_id = s.id and ($1 ->> 'machine' is null or l.machine_id = ($1 ->> 'machine')::uuid)
+        and case when mine is null then l.owner_id = me and l.reader is null else l.reader = me and l.reader_machine = mine end
+      order by l.seq desc limit 1) e), 0));
+  end if;
   -- The caller's own events and the copies sealed for them are looked up apart, each by its index.
   with found as materialized (
     select e.id, e.seq, e.size from unnest(names) s(id) cross join lateral (

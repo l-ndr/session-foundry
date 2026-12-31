@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,7 @@ const { listSessions } = await import('../src/catalog.js');
 const { attach, parseLine, Dedup, Fold } = await import('../src/remote/attach.js');
 const { stripControl, topicName } = await import('../src/util.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
+const { asked } = await import('./fake-api.js');
 
 const FIX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../cli/test/fixtures');
 const FAKE_CLAUDE = fakeBin('fake-claude.mjs');
@@ -298,11 +299,11 @@ test('send, approve and deny: a hosted session on another machine, end to end', 
   const extra = Array.from({ length: 49 }, (_, i) => ({ ...fake.tables.sf_sessions[0], id: `idle-${i}`, state: 'idle' }));
   fake.tables.sf_sessions.push(...extra);
   assert.equal((await client.inbox()).length, 50);
-  assert.equal(fake.requests.slice(start).filter((q) => q.url.includes('sf_recent_live')).length, 2);
+  assert.equal(fake.requests.slice(start).filter((q) => q.url.endsWith('/sf-api/v1/replies')).length, 2);
   fake.tables.sf_sessions.splice(1);
 
   // A request replaced while the sender is away is new, even if both say 'waiting'.
-  const conn = { sb: sbA, cfg: { machineId: A, url: '', anonKey: '' } };
+  const conn = { api: sbA.api };
   remember(record(sent, 'send', { id: entry.id }));
   const look = async () => (await replies(client, conn, { only: [sent.row.id] }))[0];
   assert.equal((await look()).fresh, true);
@@ -352,7 +353,7 @@ test('send, approve and deny: a hosted session on another machine, end to end', 
   assert.equal(pair[0].after, pair[1].after);
   await until(async () => (await events()).some((ev) => ev.k === 'done' && ev.commands?.includes(pair[1].row.id)), 'two replies');
   for (const sent of pair) remember(record(sent, 'send', { id: entry.id }));
-  const later = await replies(client, { sb: sbA, cfg: { machineId: A, url: '', anonKey: '' } }, { only: pair.map((s) => s.row.id) });
+  const later = await replies(client, { api: sbA.api }, { only: pair.map((s) => s.row.id) });
   for (const [i, sent] of pair.entries()) {
     const text: string[] = [];
     assert.equal(await client.follow(sent, (ev) => { if (ev.k === 'text') text.push(ev.text); }, { maxMs: 1000 }), 'done');
@@ -570,7 +571,7 @@ test('a question is answered only by what its person typed after it was asked', 
 
   // An agent's chat starts the work, and the session asks its user something.
   process.env.SF_CHAT = 'a-chat';
-  const conn = { sb: sb(), cfg: { machineId: A, url: '', anonKey: '' } };
+  const conn = { api: sb().api };
   const first = await client.send(entry, (r) => ({ kind: 'send', text: 'ASK_FIRST', ...r }));
   remember(record(first, 'send', entry));
   await until(async () => (await client.waitingOn(session))?.what === 'question', 'the question');
@@ -711,7 +712,7 @@ test('an answer that could not be sent goes again, and holds up no other command
   setSecret('refresh-token', 'rt');
   let down = false;
   const flaky = (async (url: any, init: any) => {
-    if (down && init.method === 'PATCH' && String(url).includes('/sf_commands')) throw new TypeError('fetch failed');
+    if (down && String(url).endsWith('/commands_done')) throw new TypeError('fetch failed');
     return fake.impl(url, init);
   }) as typeof fetch;
   const sb = (impl: typeof fetch) => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
@@ -978,6 +979,42 @@ test('replies: a Realtime nudge wakes the waiting at once, and the channel is jo
   assert.equal(sockets[0].readyState, 3, 'the channel is closed once nothing waits');
 });
 
+test('what remote control asks the provider: one call for each thing, and one for a quiet look', async () => {
+  const fake = fakeSupabase();
+  setSecret('refresh-token', 'rt');
+  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
+  const session = cloudId(B, 'claude', 'default', NATIVE);
+  fake.tables.sf_sessions.push({ id: session, machine_id: B, agent: 'claude', account: 'default', native_id: NATIVE, state: 'idle', state_at: new Date().toISOString(), host_machine: B });
+  const one = sb();
+  const client = await new RemoteClient({ api: one.api, sb: one, keys, cfg: { url: '', anonKey: '', machineId: A } }).init();
+  savePolicy({ enabled: true });
+  const svc: any = new RemoteService(sb(), keys, dkB, B, { sessions: () => [] });
+  await svc.tick();
+  const ops = async (run: () => Promise<unknown>) => {
+    const from = fake.requests.length;
+    await run();
+    return asked(fake.requests.slice(from)).join(' ');
+  };
+  const entry: any = { id: 'k3f9', agent: 'claude', account: 'default', nativeId: NATIVE, path: `remote:${session}`, remoteId: session, machineId: B, machine: 'mini' };
+  let sent: any;
+  assert.equal(await ops(() => svc.tick()), 'commands_take', 'nothing waits');
+  assert.equal(await ops(async () => (sent = await client.send(entry, (ref) => ({ kind: 'send', text: 'hi', ...ref })))), 'replies commands_send');
+  assert.equal(await ops(() => client.result(sent.row.id)), 'replies');
+  assert.equal(await ops(() => client.inbox()), 'ls replies');
+  assert.equal(await ops(() => client.takeBack(sent.row.id)), 'commands_done');
+  assert.equal(fake.tables.sf_commands.length, 0, 'taken back: gone');
+  // Events go up together, and so do states; more than a request may hold goes in several.
+  const say = (n: number, size: number) => { for (let i = 0; i < n; i++) svc.outbox.push(sealEvent(keys, dkB, B, session, { k: 'text', text: randomBytes(size).toString('hex') })); };
+  say(3, 100);
+  svc.stateUpdates.set(session, { state: 'running', at: new Date().toISOString() });
+  assert.equal(await ops(() => svc.flush()), 'live_send sessions_save');
+  assert.equal(fake.tables.sf_sessions[0].state, 'running');
+  say(5, 400_000);
+  assert.match(await ops(() => svc.flush()), /^live_send( live_send)+$/);
+  assert.deepEqual((await client.events(session)).map((x) => x.ev.k), Array(8).fill('text'));
+});
+
 test('replies: a turn longer than one page of events still ends, and each look reads only what is new', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
@@ -1000,8 +1037,8 @@ test('replies: a turn longer than one page of events still ends, and each look r
   await say([{ k: 'text', text: 'all done' }, { k: 'done' }]);
   const [r] = await waiting;
   assert.deepEqual([r.state, r.text, r.events.length], ['done', 'all done', 1103]);
-  const reads = fake.requests.slice(from).filter((q) => q.method === 'GET' && /sf_live/.test(q.url));
-  assert.equal(reads.filter((q) => /seq=gt\.0&/.test(q.url)).length, 3, 'one page, then just the two remaining pages');
+  const reads = fake.requests.slice(from).filter((q) => q.url.endsWith('/replies') && q.body.after === 0);
+  assert.equal(reads.length, 2, 'the two pages once, then only what is new');
   forget(sent.row.id);
 });
 
@@ -1104,7 +1141,7 @@ test('attach: on a machine that is off, one lease waits for it, not one for ever
   const input = new PassThrough();
   // Nothing runs on the machine. A lease is good for two minutes, so the one before is of no use once the next is sent.
   const done = attach(client, conn, entry, { input, show: () => undefined, say: () => undefined }, { pollMs: 5, renewMs: 25, WebSocket: null });
-  const sent = () => fake.requests.filter((r) => r.method === 'POST' && r.url.startsWith('/rest/v1/sf_commands')).length;
+  const sent = () => fake.requests.filter((r) => r.url.endsWith('/commands_send')).length;
   try {
     for (let i = 0; i < 400 && sent() < 5; i++) await new Promise((r) => setTimeout(r, 10));
     assert.ok(sent() >= 5, 'the attach is renewed');
@@ -1140,7 +1177,7 @@ test('attach: messages from anyone else wait until the viewer leaves; the inbox 
   try {
     const att = await client.send(entry, (ref) => ({ kind: 'attach', viewer: 'v1', ...ref }));
     assert.equal((await result(att.row.id)).message, 'attached');
-    const inbox = await client.needs(`id=eq.${session}`, { running: true });
+    const inbox = await client.needs({ ids: [session] }, { running: true });
     assert.equal(inbox[0]?.attached, 'laptop', 'a watching agent sees the person is there');
 
     // The manager's message (no via) is held; the viewer's own goes through.
@@ -1158,7 +1195,7 @@ test('attach: messages from anyone else wait until the viewer leaves; the inbox 
     const evs = (await client.events(session)).map((x) => x.ev);
     assert.ok(evs.some((ev) => ev.k === 'left' && ev.text === 'laptop'));
     assert.ok(evs.some((ev) => ev.k === 'user' && ev.text === 'from the manager'), 'the held message goes on once they leave');
-    assert.equal((await client.needs(`id=eq.${session}`, { running: true }))[0]?.presence?.k, 'left');
+    assert.equal((await client.needs({ ids: [session] }, { running: true }))[0]?.presence?.k, 'left');
   } finally {
     svc.closeAll();
   }

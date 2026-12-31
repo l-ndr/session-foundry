@@ -373,12 +373,12 @@ export interface RepliesIn {
   machine?: Id;
   after?: number;
   before?: number;
-  /** Only the newest so many events of each session. */
+  /** Only the newest so many events of each session. 0: none, but `seq` says where they are. */
   last?: number;
   next?: Next;
 }
-/** Events are oldest first. */
-export interface RepliesOut { commands: Command[]; events: LiveEvent[]; next?: Next }
+/** Events are oldest first. `seq`, with `last: 0`: the newest one's, or 0, to ask for what comes `after` it. */
+export interface RepliesOut { commands: Command[]; events: LiveEvent[]; seq?: number; next?: Next }
 
 // ---- Pairing: a one-time code in place of an emailed one ----
 

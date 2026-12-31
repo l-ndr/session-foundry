@@ -1838,7 +1838,7 @@
           "machine": { "$ref": "#/components/schemas/Id", "description": "Only events from this machine." },
           "after": { "type": "integer" },
           "before": { "type": "integer" },
-          "last": { "type": "integer", "description": "Only the newest so many events of each session." },
+          "last": { "type": "integer", "description": "Only the newest so many events of each session. 0: none, but `seq` says where they are." },
           "next": { "$ref": "#/components/schemas/Next" }
         }
       },
@@ -1849,6 +1849,7 @@
         "properties": {
           "commands": { "type": "array", "items": { "$ref": "#/components/schemas/Command" } },
           "events": { "type": "array", "items": { "$ref": "#/components/schemas/LiveEvent" } },
+          "seq": { "type": "integer", "description": "With `last: 0`: the newest event's, or 0, to ask for what comes `after` it." },
           "next": { "$ref": "#/components/schemas/Next" }
         }
       },

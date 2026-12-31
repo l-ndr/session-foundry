@@ -327,8 +327,8 @@ test('a reply from a hook is redacted with its folder\'s .env, and kept until Su
   setSecret('refresh-token', 'rt');
   let drop = 'before';
   const impl = (async (url: any, init: any) => {
-    if (!String(url).includes('/sf_live') || !drop) return fake.impl(url, init);
-    // Supabase out of reach, then a connection lost after the rows were in.
+    if (!String(url).endsWith('/live_send') || !drop) return fake.impl(url, init);
+    // The provider out of reach, then a connection lost after the rows were in.
     if (drop === 'after') await fake.impl(url, init);
     throw new Error(`dropped ${drop}`);
   }) as typeof fetch;

@@ -25,7 +25,7 @@ const mine = (r: any) => (r.owner_id ?? ME) === ME;
 const now = () => new Date().toISOString();
 
 /** What a test sets beside the rows: whom the person's teams show them, and whether the files are open to anyone. */
-interface Around { team: { directory: { people: Record<string, string>; teams: Record<string, string> }; reads: Map<string, string | null> }; storage: { public: boolean } }
+interface Around { team: { directory: { people: Record<string, string>; teams: Record<string, string> }; reads: Map<string, string | null>; sender: string; refuse: Map<string, string>; gone: Set<string>; allowed: boolean; through: string | null; answers: boolean }; storage: { public: boolean } }
 
 export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Around, maxRows = 1000) {
   const answers = (origin: string): Answers => {
@@ -88,6 +88,53 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
           && (!q.needs || String(s.progress ?? '').includes('"needs":')) && (!q.stored || s.chunks || s.prune_chunks))
           .sort((a, b) => (by ? String(b[by] ?? '').localeCompare(String(a[by] ?? '')) : 0) || (a.id < b.id ? -1 : 1)), q);
         return { sessions: p.rows.map((s) => pick(s, q.fields)), ...p.more };
+      },
+      sessions_save: ({ sessions }) => each(sessions, ({ id, revision: _, ...given }) => void Object.assign(session(id), given), (s) => s.id),
+      live: (q) => ({
+        url: `${origin.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=anon&vsn=1.0.0`, ticket: 'at', expires: new Date(Date.now() + 3600_000).toISOString(),
+        topics: { ...(q.machine && { machine: `realtime:sf:${q.machine}` }), ...(q.replies && { replies: `realtime:sf-replies:${ME}` }), ...(q.screen && { screen: `realtime:sf-screen:${ME}:${q.screen}` }) },
+      }),
+      commands_send({ id, target_machine, sender_machine, sender_browser, body, sig, kind, session_id }) {
+        if (tables.sf_commands.some((c) => c.id === id)) return {};
+        const target = tables.sf_machines.find((m) => m.id === target_machine);
+        const why = kind && around.team.refuse.get(kind);
+        if (why) throw new Refused('denied', why);
+        tables.sf_commands.push({ id, target_machine, sender_machine, ...(sender_browser && { sender_browser }), body, sig, status: 'queued', created_at: now(), updated_at: now(),
+          ...(kind && { owner_id: target?.owner_id, kind, session_id, sender_owner: around.team.sender }) });
+        return {};
+      },
+      commands_take({ machine: id, ids, limit = 50 }) {
+        machine(id);
+        return { commands: tables.sf_commands.filter((c) => c.target_machine === id && c.status === 'queued' && (!ids || ids.includes(c.id))).slice(0, limit).map((c) => {
+          const m = c.sender_owner && tables.sf_machines.find((x) => x.id === c.sender_machine);
+          const offer = tables.sf_machines.find((x) => x.id === c.target_machine)?.team_offer ?? null;
+          return pick({ ...c, ...(c.sender_owner && { sender: { email: 'ben@example.test', machine: m?.name, machine_id: m?.id, device_key: m?.device_key, seal_key: m?.seal_key, allowed: around.team.allowed,
+            answers: around.team.allowed && c.kind === 'send' && around.team.answers, why: around.team.allowed ? null : 'Not allowed: sf:SendMessage', team: around.team.through, offer } }) });
+        }) };
+      },
+      commands_done({ id, status, ...result }) {
+        const c = tables.sf_commands.find((x) => x.id === id && x.status === 'queued');
+        if (!c) return { changed: false };
+        if (status === 'withdrawn') tables.sf_commands = tables.sf_commands.filter((x) => x !== c);
+        else Object.assign(c, { status, ...result, updated_at: now() });
+        return { changed: true };
+      },
+      live_send({ events }) {
+        for (const e of events) {
+          if (e.reader && around.team.gone.has(e.reader)) throw new Refused('denied', 'That reader is no teammate.');
+          if (!tables.sf_live.some((x) => x.id === e.id)) tables.sf_live.push({ ...e, seq: Math.max(0, ...tables.sf_live.map((x) => x.seq)) + 1, created_at: now() });
+        }
+        return {};
+      },
+      replies(q) {
+        const commands = q.next ? [] : tables.sf_commands.filter((c) => q.commands?.includes(c.id)).map((c) => pick(c));
+        let found = tables.sf_live.filter((e) => (q.reader_machine ? e.reader_machine === q.reader_machine && (!q.sessions || q.sessions.includes(e.session_id)) : !e.reader && q.sessions?.includes(e.session_id))
+          && (!q.machine || e.machine_id === q.machine)).sort((a, b) => a.seq - b.seq);
+        if (q.last === 0) return { commands, events: [], seq: found.at(-1)?.seq ?? 0 };
+        found = found.filter((e) => e.seq > (q.after ?? 0) && e.seq < (q.before ?? Infinity));
+        if (q.last !== undefined) found = [...new Set(found.map((e) => e.session_id))].flatMap((s) => found.filter((e) => e.session_id === s).slice(-q.last!)).sort((a, b) => a.seq - b.seq);
+        const p = page(found, { next: q.next });
+        return { commands, events: p.rows.map((e) => pick(e)), ...p.more };
       },
       doctor: () => ({ warnings: around.storage.public ? ['Files in the cloud can be downloaded by anyone: close them.'] : [] }),
       access: () => ({
@@ -174,10 +221,6 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
         for (const n of q.names) if (!kept.includes(n)) files.delete(folder(q) + n);
         return { kept };
       },
-      live: (q) => ({
-        url: `${origin.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=anon&vsn=1.0.0`, ticket: 'at', expires: new Date(Date.now() + 3600_000).toISOString(),
-        topics: { ...(q.machine && { machine: `realtime:sf:${q.machine}` }) },
-      }),
     };
   };
 

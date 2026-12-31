@@ -456,7 +456,7 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
     .insert('sf_live', sealEvent(keys, { privateKey: miniKey.privateKey, publicKey: miniPublic }, MINI, THERE, { k: 'waiting', what: 'approval', request: 'r1', text: 'Bash: npm test' }));
   try {
     const request = (await json('status', THERE)).waiting.request;
-    const soon = { pickupSeconds: 60, text: 'mini should answer within seconds (about a minute if Realtime doesn\'t reach it).' };
+    const soon = { pickupSeconds: 60, text: 'mini should answer within seconds (about a minute if live updates don\'t reach it).' };
     for (const args of [start, ['stop', THERE], ['approve', THERE, '--request', request]]) {
       const out = await json(...args);
       assert.deepEqual([out.state, out.machine, out.expect], ['sent', 'mini', soon], `sf ${args.join(' ')}`);
@@ -487,7 +487,7 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
     assert.match((await json('stop', (await json('send', THERE, 'too quick')).message)).note, /^mini is on, so it may have started/);
     // This machine is the one asking, so it is on, whenever it last checked in.
     laptop.last_seen = ago(60);
-    assert.deepEqual((await json('stop', CLAUDE_ID)).expect, { pickupSeconds: 60, text: 'This machine should answer within seconds (about a minute if Realtime doesn\'t reach it).' });
+    assert.deepEqual((await json('stop', CLAUDE_ID)).expect, { pickupSeconds: 60, text: 'This machine should answer within seconds (about a minute if live updates don\'t reach it).' });
   } finally {
     laptop.last_seen = ago(0);
     mini.last_seen = ago(1);

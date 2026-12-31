@@ -31,6 +31,8 @@ export function fakeSupabase(maxRows = 1000) {
     /** Teammates' commands: who the caller is to sf_team_command, and what it refuses (by kind). */
     sender: 'user-2',
     refuse: new Map<string, string>(),
+    /** Teammates who left: nothing is written for them any more. */
+    gone: new Set<string>(),
     /** Whether sf_command_sender says the sender still may, and the team that lets them; the offer is the target's own row's (team_offer). */
     allowed: true,
     through: 'eeeeeeee-0000-4000-8000-00000000000e' as string | null,
@@ -43,7 +45,6 @@ export function fakeSupabase(maxRows = 1000) {
   const actions = ['sf:ListSessions', 'sf:ReadSession', 'sf:ReadTranscript', 'sf:ReadFiles', 'sf:SendMessage', 'sf:ListMachines', 'sf:ReadSkill', 'sf:ManageMembers'];
   /** sf_save's answer; the SQL itself is tested in teams.test.ts. */
   const saved = (b: any) => (b.session === 'gone' ? { error: 'No saved chat gone.' } : { id: b.session ?? 'web1', title: b.title, added: b.events.length });
-  let seq = 0;
   const requests: { method: string; url: string; body?: any }[] = [];
   const api = fakeApi(tables, files, { team, storage }, maxRows);
   const cmp = (a: any, b: string) => (typeof a === 'number' ? a - Number(b) : String(a ?? '').localeCompare(b));
@@ -246,7 +247,7 @@ export function fakeSupabase(maxRows = 1000) {
         if (i >= 0 && !/resolution=/.test(prefer)) return new Response(JSON.stringify({ code: '23505', message: 'duplicate key value violates unique constraint' }), { status: 409 });
         if (i >= 0 && /ignore-duplicates/.test(prefer)) continue;
         if (i >= 0) rows[i] = { ...rows[i], ...r };
-        else if (table === 'sf_live') rows.push({ ...r, seq: ++seq, created_at: now });
+        else if (table === 'sf_live') rows.push({ ...r, seq: Math.max(0, ...tables.sf_live.map((x) => x.seq)) + 1, created_at: now });
         else if (table === 'sf_commands') rows.push({ status: 'queued', created_at: now, updated_at: now, ...r });
         else if (table === 'sf_tokens') rows.push({ id: crypto.randomUUID(), ...r });
         else rows.push({ ...r });

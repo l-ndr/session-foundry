@@ -229,7 +229,9 @@ export async function fakeProvider(): Promise<Fake> {
       let found = [...events.values()].filter((e) =>
         e.owner === who.person.id && q.sessions?.includes(e.session_id) && (e.reader_machine ?? undefined) === q.reader_machine
         && (!q.machine || e.machine_id === q.machine) && e.seq > (q.after ?? 0) && e.seq < (q.before ?? Infinity));
+      const inThem = found;
       if (q.last !== undefined) found = found.filter((e) => found.filter((x) => x.session_id === e.session_id && x.seq > e.seq).length < q.last!);
+      if (q.last === 0) return { commands: [], events: [], seq: Math.max(0, ...inThem.map((e) => e.seq)) };
       const p = page(found.map((e) => pick(e) as unknown as LiveEvent), q.next);
       const asked = q.next ? [] : [...commands.values()].filter((c) => c.owner === who.person.id && q.commands?.includes(c.id));
       return { commands: asked.map((c) => pick(c) as unknown as Command), events: p.rows, ...(p.next && { next: p.next }) };

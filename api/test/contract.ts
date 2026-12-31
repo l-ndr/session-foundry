@@ -356,6 +356,9 @@ export function contract(name: string, open: () => Promise<Provider>) {
     assert.deepEqual(await bodies({ sessions: [one], after: ofOne[0].seq }), ['e1.2', 'e1.4']);
     assert.deepEqual(await bodies({ sessions: [one], before: ofOne[2].seq, last: 1 }), ['e1.2']);
     assert.deepEqual(await bodies({ sessions: [one, two], last: 1 }), ['e1.4', 'e1.5'], 'so many of each session');
+    const { seq, events: none } = await ask('replies', { sessions: [one], last: 0 });
+    assert.deepEqual([seq, none], [ofOne[2].seq, []], 'where they are, without them');
+    assert.equal((await ask('replies', { sessions: [id('nowhere')], last: 0 })).seq, 0);
     assert.deepEqual(await bodies({ sessions: [one], reader_machine: here }), [], 'a sealed copy is asked for by its reader');
     assert.deepEqual((await ask('replies', { sessions: [one] }, p.second)).events, []);
     assert.equal(await refused('live_send', { events: [{ ...made[0], id: randomUUID() }] }, p.second), 'not_found');

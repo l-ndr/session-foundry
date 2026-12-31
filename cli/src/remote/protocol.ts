@@ -8,7 +8,7 @@ import { openSealed, sealTo, signWith, verifyWith, type DeviceKey, type SealKey,
 import type { TeamConsent } from './policy.js';
 
 /**
- * What travels between machines through Supabase. Each row's body is
+ * What travels between machines through the provider. Each row's body is
  * encrypted with the content key, bound to the row's id and addresses, and the
  * whole row is signed with the sender's device key. A receiver checks the
  * signature against its own list of trusted machines before it decrypts, and
@@ -55,7 +55,7 @@ export type Command =
    * sf attach's real screen: the session's own agent, live (screen.ts). The
    * target runs `claude attach` or `codex resume` in a terminal of its own
    * (pty), or opens Codex's server for the sender's own Codex (codex), and
-   * carries it on the Realtime channel sf-screen:<user>:<channel>, encrypted
+   * carries it on a channel of its own on live updates, encrypted
    * with key, a fresh AES-256 key that only this command carries. Full
    * keyboard control, as at that machine: allowed by remote control on,
    * and never to teammates (not in TEAM_KINDS). A Claude session idle in a
@@ -423,7 +423,7 @@ export function openTeamEvent(sk: SealKey, self: string, m: Peer, row: LiveRow):
 
 /**
  * Ids of commands this machine has already handled, kept until well past
- * their expiry. Ids are unique in Supabase, but someone with the login could
+ * their expiry. Ids are unique there, but someone with the login could
  * set a done command back to queued; this list is what stops a second run.
  */
 export class SeenIds {

@@ -162,7 +162,8 @@ test('a copy of a session\'s events counts only from its own machine, and never 
   assert.deepEqual(texts(await ben.recent(at, 30)), ['from Carol\'s machine']);
   assert.equal(await ben.waitingOn(at), undefined);
   // A row from Fay's machine is not even asked for; one that names Carol's without her key is thrown away.
-  assert.ok(fake.requests.filter((r) => r.url.includes('/sf_live?')).every((r) => !r.url.includes(FAY)));
+  const ofHers = fake.requests.filter((r) => r.url.endsWith('/replies') && r.body.sessions?.includes(hers));
+  assert.ok(ofHers.length >= 3 && ofHers.every((r) => r.body.machine === CAROL && r.body.reader_machine === BEN));
 });
 
 test('Ben sends to Carol\'s session, follows the turn, and is refused once the team says no', async (t) => {
@@ -176,14 +177,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   setSecret('refresh-token', 'rt');
 
   const fake = fakeSupabase();
-  let left = false;
-  const impl = (async (url: any, init: any) => {
-    // As the policy sf_reader does for someone who left the team.
-    if (left && init.method === 'POST' && String(url).includes('/rest/v1/sf_live') && [JSON.parse(init.body)].flat().some((r: any) => r.reader))
-      return new Response(JSON.stringify({ code: '42501', message: 'new row violates row-level security policy "sf_reader" for table "sf_live"' }), { status: 403 });
-    return fake.impl(url, init);
-  }) as typeof fetch;
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
+  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
   const dkCarol = deviceKey();
   const sealBen = newSealKey(false);
   const sealCarol = newSealKey(false);
@@ -228,7 +222,7 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   assert.ok(logs.some((l) => /send from teammate ben@example\.test \(ben-laptop\)/.test(l)));
   // sf replies reads the same copies, from the machine the message went to.
   remember(record(sent, 'send', entry));
-  const [reply] = await replies(ben, { sb: sb(), cfg: { url: '', anonKey: '', machineId: BEN } }, { only: [sent.row.id] });
+  const [reply] = await replies(ben, { api: sb().api }, { only: [sent.row.id] });
   assert.equal(reply.state, 'done');
   assert.match(reply.text, /thanks/);
   // By its id alone it is read as a session of Ben's own, which it is not: nothing.
@@ -317,11 +311,11 @@ test('Ben sends to Carol\'s session, follows the turn, and is refused once the t
   // Ben leaves the team while he watches: his copies are refused, and Carol's own events still go up.
   await ben.send(entry, (ref) => ({ kind: 'send', text: 'last one', ...ref }));
   const before = { mine: mine(), copies: copies() };
-  left = true;
+  fake.team.gone.add('user-1');
   await until(() => mine() >= before.mine + 3, "Carol's own events");
   assert.equal(copies(), before.copies);
   assert.ok(logs.some((l) => /no longer gets/.test(l)));
-  left = false;
+  fake.team.gone.clear();
   // Remote control off on Carol's machine still wins.
   savePolicy({ enabled: false });
   const off = await ben.send(entry, (ref) => ({ kind: 'send', text: 'hello', ...ref }));
@@ -416,13 +410,13 @@ test('a machine drops its yes once its row no longer holds the offer it was for'
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
   let down = false;
-  const impl = (async (url: any, init: any) => (down && String(url).includes('/rest/v1/sf_machines') ? new Response('{}', { status: 503 }) : fake.impl(url, init))) as typeof fetch;
+  const impl = (async (url: any, init: any) => (down && String(url).endsWith('/machines') ? new Response('{}', { status: 503 }) : fake.impl(url, init))) as typeof fetch;
   const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
   const row = { id: CAROL, name: 'carol-laptop', platform: 'test', last_seen: new Date().toISOString(), team_offer: OFFER as string | null };
   fake.tables.sf_machines.push(row);
   const logs: string[] = [];
   const run = () => new RemoteService(sb(), deriveKeys(newContentKey()), deviceKey(), CAROL, { log: (s) => logs.push(s), sessions: () => [] });
-  const asked = () => fake.requests.filter((r) => r.url.includes('select=team_offer')).length;
+  const asked = () => fake.requests.filter((r) => r.url.endsWith('/machines') && r.body.fields?.includes('team_offer')).length;
 
   // No yes, nothing to ask.
   savePolicy({ enabled: true, team: undefined });
