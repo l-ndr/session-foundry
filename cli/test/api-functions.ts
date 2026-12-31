@@ -13,15 +13,18 @@ import { handle } from '../../providers/supabase/functions/sf-api/index.js';
  * stand-in says to a bad token is what PostgREST says. A database is given as two ways to run SQL.
  */
 export interface Database {
-  /** As its owner; what the last statement gives first, as text. */
-  sql(text: string): Promise<string>;
+  /** As its owner, or in `role`; what the last statement gives first, as text. */
+  sql(text: string, role?: 'service_role'): Promise<string>;
   /** One function as a signed-in person, those of the API with the body: its answer with the status it set, or the error's message and detail. */
   call(fn: string, body: string, claims: Record<string, unknown>, headers: object): Promise<{ out?: string; status?: string; message?: string; detail?: string }>;
 }
 
 /** The local provider's database, which has the same schema. */
 export const inPglite = (db: Awaited<ReturnType<typeof openDb>>): Database => ({
-  sql: async (text) => String(Object.values(((await db.exec(text)) as { rows: object[] }[]).at(-1)?.rows[0] ?? { none: '' })[0]),
+  sql: (text, role) => db.transaction(async (tx) => {
+    if (role) await tx.exec(`set local role ${role}`);
+    return String(Object.values(((await tx.exec(text)) as unknown as { rows: object[] }[]).at(-1)?.rows[0] ?? { none: '' })[0]);
+  }),
   call: (fn, body, claims, headers) =>
     db.transaction(async (tx) => {
       await tx.query(`select set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)`, [JSON.stringify(claims), JSON.stringify(headers)]);
@@ -61,7 +64,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
 
   const magic = new Map<string, (typeof people)[number]>();
   const lit = (v: unknown) => (v == null ? 'null' : `'${(typeof v === 'object' ? JSON.stringify(v) : String(v)).replaceAll("'", "''")}'`);
-  const rows = async (query: string) => JSON.parse(await db.sql(`select coalesce(json_agg(x), '[]')::text from (${query}) x`));
+  const rows = async (query: string, role?: 'service_role') => JSON.parse(await db.sql(`select coalesce(json_agg(x), '[]')::text from (${query}) x`, role));
   /** column=eq.value of a request, as SQL. */
   const where = (url: URL) => [...url.searchParams].filter(([, v]) => v.startsWith('eq.')).map(([k, v]) => `${k} = ${lit(v.slice(3))}`).join(' and ') || 'true';
   type Say = (status: number, body: unknown) => void;
@@ -74,13 +77,13 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       magic.set(hashed_token, people.find((p) => p.email === body.email)!);
       return say(200, { hashed_token, verification_type: 'magiclink' });
     }
-    if (at === '/rest/v1/rpc/sf_pair_claim') return say(200, await rows(`select * from public.sf_pair_claim(${lit(body.p_id)}, ${lit(body.p_auth)})`));
+    if (at === '/rest/v1/rpc/sf_pair_claim') return say(200, await rows(`select * from public.sf_pair_claim(${lit(body.p_id)}, ${lit(body.p_auth)})`, 'service_role'));
     if (at !== '/rest/v1/sf_tokens') return say(404, { message: 'no such path' });
-    if (method === 'GET') return say(200, await rows(`select * from public.sf_tokens where ${where(url)}`));
+    if (method === 'GET') return say(200, await rows(`select * from public.sf_tokens where ${where(url)}`, 'service_role'));
     const given = Object.entries(body ?? {}).filter(([, v]) => v !== undefined);
-    if (method === 'POST') await db.sql(`insert into public.sf_tokens (${given.map(([k]) => k).join(', ')}) values (${given.map(([, v]) => lit(v)).join(', ')})`);
-    if (method === 'PATCH') await db.sql(`update public.sf_tokens set ${given.map(([k, v]) => `${k} = ${lit(v)}`).join(', ')} where ${where(url)}`);
-    if (method === 'DELETE') await db.sql(`delete from public.sf_tokens where ${where(url)}`);
+    if (method === 'POST') await db.sql(`insert into public.sf_tokens (${given.map(([k]) => k).join(', ')}) values (${given.map(([, v]) => lit(v)).join(', ')})`, 'service_role');
+    if (method === 'PATCH') await db.sql(`update public.sf_tokens set ${given.map(([k, v]) => `${k} = ${lit(v)}`).join(', ')} where ${where(url)}`, 'service_role');
+    if (method === 'DELETE') await db.sql(`delete from public.sf_tokens where ${where(url)}`, 'service_role');
     say(200, []);
   }
 
@@ -114,7 +117,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
       if (req.method === 'DELETE') return body.prefixes.forEach((n: string) => stored.delete(n)), say(200, []);
       return say(200, body.paths.map((n: string) => (stored.has(n) ? { signedURL: link('sign', n) } : { signedURL: null, error: 'Either the object does not exist' })));
     }
-    if (req.headers.apikey === 'secret') return service(url, req.method!, raw.length ? JSON.parse(raw.toString()) : undefined, say);
+    if (req.headers.apikey === 'secret') return service(url, req.method!, raw.length ? JSON.parse(raw.toString()) : undefined, say).catch((err: Error) => say(403, { message: err.message }));
     if (req.headers.apikey !== 'public') return say(401, { message: 'No API key found in request' });
     const token = req.headers.authorization?.slice('Bearer '.length);
     const who = access.get(token ?? '');

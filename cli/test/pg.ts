@@ -68,7 +68,10 @@ create schema realtime;
 create function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql as $$ select $$;
 `;
 
-export function startPg(): { pg?: Pg; why?: string } {
+/** A project made since Supabase grants its API roles nothing of a new table by itself: the schema has to. One from before has it all, which is what the schema has to take away. */
+export const NEW_PROJECT = STAND_INS.replace(/^alter default privileges.*\n/gm, '');
+
+export function startPg(standIns = STAND_INS): { pg?: Pg; why?: string } {
   if (process.getuid?.() === 0) return { why: 'Postgres does not run as root' };
   const bin = binDir();
   if (!bin) return { why: 'no Postgres binaries (initdb, postgres)' };
@@ -102,7 +105,7 @@ export function startPg(): { pg?: Pg; why?: string } {
     spawnSync('sleep', ['0.1']);
   }
   try {
-    run(ROLES + STAND_INS);
+    run(ROLES + standIns);
     run('create extension vector with schema extensions');
   } catch (err) {
     stop();

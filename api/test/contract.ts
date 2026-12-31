@@ -428,7 +428,9 @@ export function contract(name: string, open: () => Promise<Provider>) {
       assert.equal(await refused(op, { session_id, what: 'transcript', names: ['../x'] }), 'invalid', op);
     }
     const [link] = (await ask('files_get', { session_id, what: 'documents', names: ['d1'] })).links;
-    assert.ok((await fetch(link.url.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')))).status >= 400, 'a link is good for what it was made for');
+    // Not its last character: part of that one may be left over from the encoding, and then any will do.
+    const changed = link.url.replace(/.(?=.{11}$)/, (c) => (c === 'A' ? 'B' : 'A'));
+    assert.ok((await fetch(changed)).status >= 400, 'a link is good for what it was made for');
   });
 
   /** A code as sf makes one: what is sent of it is the name of its row, and what proves the rest. */

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { PACKAGE_ROOT } from '../../../cli/src/util.js';
-import { STAND_INS, startPg, type Pg } from '../../../cli/test/pg.js';
+import { NEW_PROJECT, STAND_INS, startPg, type Pg } from '../../../cli/test/pg.js';
 import { supabaseFile } from '../src/provision.js';
 
 /**
@@ -614,6 +614,16 @@ test('a machine\'s name is 1 to 63 letters, digits, dots, dashes or underscores,
   assert.equal(rename(`'Anns-MacBook_Pro.2'`), '');
   assert.equal(rename(`repeat('a', 63)`), '');
   assert.equal(rename(`'ann-laptop'`), '');
+});
+
+// A new project grants its API roles nothing by itself; one from before grants them all, as STAND_INS does.
+test('the schema grants what its functions need, where the project grants nothing', { skip }, () => {
+  pg.sql('create database strict');
+  const there = (sql: string) => pg.sql(`\\connect strict\n${sql}`);
+  there(`${NEW_PROJECT}\ncreate extension vector with schema extensions;\n${REALTIME}`);
+  there(schemaSql());
+  assert.equal(there(`select string_agg(p, ',') from unnest('{select,insert,update,delete}'::text[]) p where has_table_privilege('service_role', 'public.sf_tokens', p)`), 'select,insert,update,delete');
+  assert.equal(there(`select has_table_privilege('authenticated', 'public.sf_tokens', 'insert') or has_table_privilege('anon', 'public.sf_tokens', 'select')`), 'f');
 });
 
 test('the schema brings the database of the newest release to what a new project gets', { skip: skip || last.why }, () => {

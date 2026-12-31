@@ -884,6 +884,8 @@ create policy sf_read on public.sf_tokens for select to authenticated using (own
 create policy sf_revoke on public.sf_tokens for delete to authenticated using (owner_id = (select auth.uid()));
 revoke all on public.sf_tokens from anon, authenticated;
 grant select (id, name, created_at, last_used_at, app), delete on public.sf_tokens to authenticated;
+-- Said here, since a new Supabase project gives the service role nothing of a new table by itself.
+grant select, insert, update, delete on public.sf_tokens to service_role;
 
 -- An app goes with its token: once that is revoked, its machine takes nothing from it any more.
 create or replace function public.sf_token_gone() returns trigger
