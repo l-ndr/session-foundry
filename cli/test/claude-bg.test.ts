@@ -468,10 +468,13 @@ test('daemon: a message reaches a background session the person started, and nev
     assert.equal(bgNow()[0].pid, pid);
 
     // Without that hook, it looks closed: stopped, then resumed, still one session.
-    // Stop launches its next waiting hook asynchronously, even after the turn reports idle.
+    // The start and each turn's end launch a waiting hook of their own, which can come up after the turn reports idle:
+    // on a busy machine the first turn's comes this late too, so take them away until none has come for a while.
     await until('the next waiting hook', () => existsSync(waiter) && readFileSync(waiter, 'utf8') !== previous);
-    rmSync(waiter);
-    await new Promise((r) => setTimeout(r, 1200));
+    do {
+      rmSync(waiter);
+      await new Promise((r) => setTimeout(r, 1200));
+    } while (existsSync(waiter));
     // The waiter's heartbeat is overdue, but the session itself still looks open.
     utimesSync(path.join(T.terminalsDir(), key), Date.now() / 1000 - 100, Date.now() / 1000 - 100);
     events.length = 0;
