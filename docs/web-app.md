@@ -136,7 +136,7 @@ Team page or with `sf team`. Inviting someone to a team allows their email too.
 | "We could not send a code to that address" | Use an email the project allows: `sf setup --provider supabase --email <email>`. Supabase's own email service also sends only a few an hour. |
 | No link when it starts | sf could not reach Supabase. Ask for an emailed code on the sign-in page, or start the app again. |
 | "No more codes can be sent for now" | Supabase's own email service sends only a few an hour. Use the link instead. |
-| The email has a link, not a code | That is Supabase's free plan. Open the link in the browser where you asked for it. |
+| The email has a link, not a code | That is Supabase's free plan. Copy it and paste it into the browser where you asked for it: it works in no other one, and only once. |
 | The link opens the wrong address | In Supabase, under Authentication, URL Configuration, add `http://127.0.0.1:3000/auth/callback**` to the redirect URLs. Then ask for a new email. |
 | Port 3000 is taken | `PORT=3001 npm start`. For links in emails, add that address to the redirect URLs too. |
 | No sessions | Run `sf doctor` on a machine that should show up. |

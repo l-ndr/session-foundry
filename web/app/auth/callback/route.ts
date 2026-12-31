@@ -6,7 +6,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { NextRequest } from 'next/server';
 import { OWN_PROJECT } from '@/edition';
-import { safeNext } from '@/lib/origin';
+import { safeNext, whyNot } from '@/lib/origin';
 import { signIn, VERIFIER } from '@/lib/enter';
 
 // Each redirect names a path, not an address: this server calls itself localhost whatever name the browser
@@ -27,7 +27,5 @@ export async function GET(req: NextRequest) {
   const ticket = url.searchParams.get('ticket') ?? (type && hash ? `${type}.${hash}` : undefined);
   // Not on a public site, where anyone could send someone a link into another account.
   if (OWN_PROJECT && ticket && await signIn({ ticket })) redirect(to);
-  // What comes back when a new account is refused: this one was not invited.
-  const refused = /saving new user/i.test(url.searchParams.get('error_description') ?? '');
-  redirect(`/login?error=${refused ? 'invite' : 'callback'}`);
+  redirect(`/login?error=${whyNot(url.searchParams, Boolean(verifier))}`);
 }
