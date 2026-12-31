@@ -27,8 +27,8 @@ export interface Discovery {
   api: number;
   /** The provider's short name, for sf doctor to show. sf decides nothing by it. */
   provider: string;
-  /** The package that sets this provider up, for messages about updating it. */
-  package: string;
+  /** The package that sets this provider up, for messages about updating it. Left out by one that its people don't set up themselves. */
+  package?: string;
   /** That package's version. */
   version: string;
   /**
@@ -241,8 +241,6 @@ export interface SyncPruneOut { changed: boolean }
 export interface AccessIn {
   sessions?: Id[];
   write?: boolean;
-  /** sf doctor: say in `warnings` what is wrong with how the provider is set up. */
-  check?: boolean;
 }
 export interface AccessOut {
   user: Person;
@@ -251,11 +249,7 @@ export interface AccessOut {
   teams: Record<string, string>;
   /** When `sessions` was given: those of them that the caller may read, or change. One that is not there is left out the same way. */
   sessions?: Id[];
-  /** With `check`: what its person should put right, such as files that anyone could read. */
-  warnings?: Warning[];
 }
-/** What is wrong, and what to do about it, in plain words: sf doctor shows both. */
-export interface Warning { what: string; fix: string }
 
 // ---- What was said ----
 
@@ -430,6 +424,12 @@ export interface LiveOut { url: string; ticket: string; expires: Time; topics: R
  */
 export interface LiveFrame { topic: string; event: string; payload: Doc; ref?: string | null; join_ref?: string | null }
 
+// ---- What the provider finds wrong with itself ----
+
+export interface DoctorIn {}
+/** What its person should put right, such as files that anyone could read, and how: each a text that sf doctor shows as it is. */
+export interface DoctorOut { warnings: string[] }
+
 // ---- Who else has access ----
 
 export interface TrustIn {}
@@ -523,6 +523,7 @@ export interface Operations {
   files_get: [FilesGetIn, FileLinks];
   files_rm: [FilesRmIn, FilesRmOut];
   live: [LiveIn, LiveOut];
+  doctor: [DoctorIn, DoctorOut];
   trust: [TrustIn, TrustOut];
   trust_token: [TrustTokenIn, TrustTokenOut];
   trust_browser: [TrustCodeIn, PairOut];

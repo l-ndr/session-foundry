@@ -128,11 +128,10 @@ test('a command to a teammate\'s machine: refused in words, taken with who sent 
 });
 
 test('sf doctor learns that the files are open to anyone, and only that', { skip }, () => {
-  assert.deepEqual(ask('ann', 'access', { check: true }).warnings, []);
-  assert.equal(ask('ann', 'access').warnings, undefined);
+  assert.deepEqual(ask('ann', 'doctor').warnings, []);
   pg.sql(`update storage.buckets set public = true where id = 'sf-traces'`);
   try {
-    assert.match(ask('eve', 'access', { check: true }).warnings[0].what, /can be downloaded by anyone/);
+    assert.match(ask('eve', 'doctor').warnings[0], /can be downloaded by anyone/);
     assert.ok(pg.tryAs(id('eve'), 'select * from storage.buckets').error, 'the table itself stays closed');
   } finally {
     pg.sql(`update storage.buckets set public = false where id = 'sf-traces'`);
@@ -154,7 +153,7 @@ test('a token with a scope reads no more through these than it, own sessions inc
 
 test('every function of the API asks for a sign-in that wasn\'t ended, and nobody else may call one', { skip }, () => {
   const fns = pg.sql(`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname like 'sf\\_api\\_%' order by 1`).split('\n');
-  assert.equal(fns.length, 24);
+  assert.equal(fns.length, 25);
   for (const fn of fns) assert.equal(ask('ann', fn.slice('sf_api_'.length), {}, { session_id: randomUUID() }).code, 'signed_out', fn);
   assert.equal(pg.sql(`select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and (proname like 'sf\\_api\\_%' or proname like 'sf\\_call\\_%' or proname in ('sf_steps_of', 'sf_files_public')) and has_function_privilege('anon', p.oid, 'execute')`), '0');
   assert.equal(pg.sql(`select string_agg(proname, ',') from pg_proc p where p.pronamespace = 'public'::regnamespace and prosecdef and (proname like 'sf\\_api\\_%' or proname like 'sf\\_call\\_%')`), '', 'they run as the caller');

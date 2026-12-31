@@ -33,7 +33,7 @@ const ask = async (op: string, body: unknown, token?: string, more = {}) => {
 
 test('discovery lists every required operation, and never a direct way to one that needs Auth', async () => {
   const found: any = await (await handle(new Request('http://fn.test/sf-api/.well-known/session-foundry.json'), env)).json();
-  assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['live updates']].sort());
+  assert.deepEqual([...found.operations].sort(), [...REQUIRED, ...OPTIONAL.files, ...OPTIONAL['live updates'], ...OPTIONAL['checks of its own']].sort());
   const [way] = found.routes;
   for (const op of ['machines_rm', 'store_search', 'logout', 'login_start', 'files_put', 'files_get', 'files_rm', 'live']) assert.ok(!way.operations.includes(op), op);
   assert.deepEqual([found.base, way.base, way.headers], ['http://sb.test/functions/v1/sf-api/v1/', 'http://sb.test/rest/v1/rpc/sf_api_', { apikey: 'public' }]);
@@ -121,7 +121,7 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   assert.equal((await ask('store_read', { id: 's', what: 'messages' }, token)).status, 200);
   asked = [];
   const may = ['ls', 'machines', 'store_read', 'store_search', 'login_start', 'login_finish', 'login_renew'];
-  for (const op of [...REQUIRED, 'files_put', 'files_rm', 'live'].filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
+  for (const op of [...REQUIRED, 'files_put', 'files_rm', 'live', 'doctor'].filter((o) => !may.includes(o))) assert.equal((await ask(op, {}, token)).status, 403, op);
   assert.ok(asked.every((a) => a.path.startsWith('/rest/v1/sf_tokens')));
   // One that may list a session and not read it gets no word of what was said there.
   const meta = `p1.${JSON.stringify({ title: 'A', lastMessage: 'said' })}`;

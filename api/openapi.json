@@ -548,6 +548,23 @@
         }
       }
     },
+    "/doctor": {
+      "post": {
+        "operationId": "doctor",
+        "x-group": "checks of its own",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DoctorIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DoctorOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/trust": {
       "post": {
         "operationId": "trust",
@@ -1176,7 +1193,7 @@
       "Discovery": {
         "type": "object",
         "description": "GET <address>/.well-known/session-foundry.json, which needs no sign-in.",
-        "required": [ "api", "provider", "package", "version", "base", "operations" ],
+        "required": [ "api", "provider", "version", "base", "operations" ],
         "properties": {
           "api": { "type": "integer", "description": "The version of this API: 1." },
           "provider": {
@@ -1185,7 +1202,7 @@
           },
           "package": {
             "type": "string",
-            "description": "The package that sets this provider up, for messages about updating it."
+            "description": "The package that sets this provider up, for messages about updating it. Left out by one that its people don't set up themselves."
           },
           "version": { "type": "string", "description": "That package's version." },
           "base": {
@@ -1570,8 +1587,7 @@
         "description": "What the caller's sign-in reaches. `write`: which of `sessions` they may change, in place of which they may read.",
         "properties": {
           "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Id" } },
-          "write": { "type": "boolean" },
-          "check": { "type": "boolean", "description": "sf doctor: say in `warnings` what is wrong with how the provider is set up." }
+          "write": { "type": "boolean" }
         }
       },
       "AccessOut": {
@@ -1589,19 +1605,20 @@
             "type": "array",
             "items": { "$ref": "#/components/schemas/Id" },
             "description": "When `sessions` was given: those of them that the caller may read, or change. One that is not there is left out the same way."
-          },
-          "warnings": {
-            "type": "array",
-            "items": { "$ref": "#/components/schemas/Warning" },
-            "description": "With `check`: what its person should put right, such as files that anyone could read."
           }
         }
       },
-      "Warning": {
+      "DoctorIn": { "type": "object", "properties": {} },
+      "DoctorOut": {
         "type": "object",
-        "description": "What is wrong, and what to do about it, in plain words: sf doctor shows both.",
-        "required": [ "what", "fix" ],
-        "properties": { "what": { "type": "string" }, "fix": { "type": "string" } }
+        "required": [ "warnings" ],
+        "properties": {
+          "warnings": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "What its person should put right, such as files that anyone could read, and how: each a text that sf doctor shows as it is."
+          }
+        }
       },
       "Message": {
         "type": "object",

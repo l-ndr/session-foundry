@@ -89,9 +89,9 @@ export function fakeApi(tables: Tables, files: Map<string, Buffer>, around: Arou
           .sort((a, b) => (by ? String(b[by] ?? '').localeCompare(String(a[by] ?? '')) : 0) || (a.id < b.id ? -1 : 1)), q);
         return { sessions: p.rows.map((s) => pick(s, q.fields)), ...p.more };
       },
-      access: (q) => ({
+      doctor: () => ({ warnings: around.storage.public ? ['Files in the cloud can be downloaded by anyone: close them.'] : [] }),
+      access: () => ({
         user: { id: ME, email: 'me@example.test' }, people: around.team.directory.people, teams: around.team.directory.teams,
-        ...(q.check && { warnings: around.storage.public ? [{ what: 'Files in the cloud can be downloaded by anyone', fix: 'Close them.' }] : [] }),
       }),
       machines(q) {
         const p = page(tables.sf_machines.filter((m) => whose(m, q.whose ?? 'mine') && (!q.ids || q.ids.includes(m.id))).sort((a, b) => (a.id < b.id ? -1 : 1)), q);

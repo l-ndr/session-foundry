@@ -3871,13 +3871,6 @@ language sql stable security invoker set search_path = '' as $$
     and ((select public.sf_token_scope()) is null or s.id in (select public.sf_token_sessions('sf:ReadSession')))
 $$;
 
--- Whether anyone could read every file, whatever the policies say: a switch in Supabase's dashboard. The table
--- that says so is closed to who asks, and this tells nothing else of it.
-create or replace function public.sf_files_public() returns boolean
-language sql stable security definer set search_path = '' as $$
-  select coalesce((select b.public from storage.buckets b where b.id = 'sf-traces'), false)
-$$;
-
 create or replace function public.sf_api_access(jsonb) returns jsonb
 language plpgsql stable security invoker set search_path = '' as $$
 declare me uuid := (select auth.uid()); names text[];
@@ -3886,10 +3879,24 @@ begin
   names := public.sf_call_list($1 -> 'sessions');
   return jsonb_build_object('user', jsonb_strip_nulls(jsonb_build_object('id', me, 'email', (select auth.jwt()) ->> 'email'))) || public.sf_directory()
     || case when names is null then '{}' else jsonb_build_object('sessions', (select coalesce(jsonb_agg(s.id order by s.id), '[]') from public.sf_sessions s
-      where s.id in (select public.sf_call_readable(names)) and (s.owner_id = me or not coalesce(($1 ->> 'write')::boolean, false)))) end
-    || case when ($1 ->> 'check')::boolean then jsonb_build_object('warnings', case when public.sf_files_public() then jsonb_build_array(jsonb_build_object(
-      'what', 'Files in the cloud can be downloaded by anyone: the sf-traces bucket is public',
-      'fix', 'In Supabase, Storage > sf-traces > Edit bucket, turn off "Public bucket".')) else '[]' end) else '{}' end;
+      where s.id in (select public.sf_call_readable(names)) and (s.owner_id = me or not coalesce(($1 ->> 'write')::boolean, false)))) end;
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
+-- Whether anyone could read every file, whatever the policies say: a switch in Supabase's dashboard. The table
+-- that says so is closed to who asks, and this tells nothing else of it.
+create or replace function public.sf_files_public() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select b.public from storage.buckets b where b.id = 'sf-traces'), false)
+$$;
+create or replace function public.sf_api_doctor(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' as $$
+begin
+  perform public.sf_call_start($1);
+  return jsonb_build_object('warnings', case when public.sf_files_public() then jsonb_build_array(
+    'Files in the cloud can be downloaded by anyone: in Supabase, Storage > sf-traces > Edit bucket, turn off "Public bucket".') else '[]' end);
 exception when others then
   perform public.sf_call_failed(sqlstate, sqlerrm);
   raise;

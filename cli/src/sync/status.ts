@@ -58,9 +58,9 @@ export async function cloudStatus(): Promise<Check[] | undefined> {
     // A group that is left out whole is the provider's choice; one it has in part is an older version of it.
     const without = lacks.filter((l) => l.none).map((l) => l.group);
     if (without.length) checks.push({ ok: true, label: `${host} has no ${without.join(', ')}` });
-    const [{ machines: [me] }, { warnings = [] }] = await Promise.all([
+    const [{ machines: [me] }, { warnings }] = await Promise.all([
       conn.api.call('machines', { ids: [conn.cfg.machineId], fields: ['revoked_at'] }),
-      conn.api.call('access', { check: true }),
+      operations.includes('doctor') ? conn.api.call('doctor', {}) : { warnings: [] },
     ]);
     checks.push(
       me && !me.revoked_at
@@ -69,7 +69,7 @@ export async function cloudStatus(): Promise<Check[] | undefined> {
     );
     const old = lacks.length > without.length || REQUIRED.some((o) => !operations.includes(o));
     if (old || (await projectBehind(conn.sb))) checks.push({ ok: false, label: 'Your Supabase project is older than this sf', fix: 'Run: sf-setup (once, on any machine)', who: 'user' });
-    for (const w of warnings) checks.push({ ok: false, label: stripControl(w.what), fix: stripControl(w.fix), who: 'user' });
+    for (const w of warnings) checks.push({ ok: false, label: stripControl(w), who: 'user' });
   } catch (err) {
     if (signInEnded(err)) return undefined;
     const { message } = err as Error;

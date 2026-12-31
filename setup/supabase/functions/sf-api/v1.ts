@@ -19,7 +19,7 @@ const VERSION = '{{version}}';
 /** Answered by the database alone. */
 const DIRECT = [
   'keyring_show', 'keyring_save', 'machines', 'machines_save', 'beat', 'ls', 'sessions_save', 'rm', 'restore', 'sync_prune', 'access',
-  'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies', 'files',
+  'store_write', 'store_read', 'commands_send', 'commands_take', 'commands_done', 'live_send', 'replies', 'files', 'doctor',
 ];
 const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live'];
 /**

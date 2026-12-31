@@ -141,7 +141,7 @@ test('sf doctor says who the provider is, and what it says is wrong with how it 
   assert.ok(!well.some((c) => /by anyone|did not answer|older than/.test(c.label)), JSON.stringify(well));
   fake.storage.public = true;
   try {
-    assert.deepEqual((await checks()).find((c) => /by anyone/.test(c.label)), { ok: false, label: 'Files in the cloud can be downloaded by anyone', fix: 'Close them.', who: 'user' });
+    assert.deepEqual((await checks()).find((c) => /by anyone/.test(c.label)), { ok: false, label: 'Files in the cloud can be downloaded by anyone: close them.', who: 'user' });
   } finally {
     fake.storage.public = false;
   }

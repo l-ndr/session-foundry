@@ -19,6 +19,7 @@ export const OPTIONAL = {
   'one-time codes': ['pair_create', 'pair_claim'],
   files: ['files', 'files_put', 'files_get', 'files_rm'],
   'live updates': ['live'],
+  'checks of its own': ['doctor'],
   'access for browsers, apps and tokens': ['trust', 'trust_token', 'trust_browser', 'trust_app', 'trust_rm'],
   teams: [
     'team', 'team_invite', 'team_join', 'team_put_team', 'team_put_project', 'team_put_session', 'team_put_group', 'team_put_role',
