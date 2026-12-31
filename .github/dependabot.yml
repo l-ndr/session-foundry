@@ -6,10 +6,10 @@ updates:
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups: { actions: { patterns: ['*'] } }
-  # / and /local together, in one pull request: local/package.json must name the same PGlite
-  # as package.json, which the tests use (local/test/local.test.ts checks it).
+  # / and /providers/local together, in one pull request: providers/local/package.json must name the same PGlite
+  # as package.json, which the tests use (providers/local/test/local.test.ts checks it).
   - package-ecosystem: npm
-    directories: [/, /local]
+    directories: [/, /providers/local]
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
     groups: { npm: { patterns: ['*'] } }

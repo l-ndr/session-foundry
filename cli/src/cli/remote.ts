@@ -83,11 +83,11 @@ export function pickup(client: RemoteClient, m: Pick<TrustedMachine, 'id' | 'nam
   // This machine is the one asking, so it is on.
   const here = m.id === client.self;
   const seen = here ? undefined : client.lastSeen(m.id);
-  // sf local takes commands itself, the moment they are there.
+  // A provider here takes commands itself, the moment they are there.
   if (process.env.SF_LOCAL) return { pickupSeconds: 1, text: 'It is picked up at once.' };
   return seen && !isOnline(seen)
     ? { pickupSeconds: null, text: `${safe(m.name)} is offline (last seen ${relativeTime(seen)}), so this waits until it is back (kept for ${lasts}).` }
-    : { pickupSeconds: 60, text: `${here ? 'This machine' : safe(m.name)} should answer within seconds (about a minute if Realtime doesn't reach it).` };
+    : { pickupSeconds: 60, text: `${here ? 'This machine' : safe(m.name)} should answer within seconds (about a minute if live updates don't reach it).` };
 }
 
 /**
@@ -121,7 +121,7 @@ export async function roomHere(agent: AgentName): Promise<boolean> {
   process.stderr.write(yellow(`This machine is busy (${describeLoad(me)}).`) + '\n');
   const conn = connect();
   if (conn) {
-    const loads = await Promise.race([fetchLoads(conn.sb, conn.keys, conn.cfg.machineId), new Promise<undefined>((r) => (setTimeout(r, 3000) as unknown as NodeJS.Timeout).unref())]).catch(() => undefined);
+    const loads = await Promise.race([fetchLoads(conn.api, conn.keys, conn.cfg.machineId), new Promise<undefined>((r) => (setTimeout(r, 3000) as unknown as NodeJS.Timeout).unref())]).catch(() => undefined);
     const top = loads ? suggestInstead(loads, conn.cfg.machineId).slice(0, 3) : [];
     if (top.length) process.stderr.write(`Less busy: ${top.map((x) => `${x.name} (${describeLoad(x)})`).join('; ')}. Start there: sf new ${agent} --on ${top[0].name} --dir <folder there> "prompt"\n`);
   }

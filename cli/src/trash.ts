@@ -21,7 +21,7 @@ interface TrashMeta {
   trashedAt: string;
 }
 
-/** One for this machine: what sf local deletes, sf restore brings back, and sf local's own folder may be made anew. */
+/** One for this machine: what the page of a provider here deletes, sf restore brings back, and that provider's folder may be made anew. */
 function trashDir() {
   return path.join(process.env.SF_LOCAL ?? sfStateDir(), 'trash');
 }

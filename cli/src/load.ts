@@ -2,7 +2,7 @@
  * How busy a machine is, so a new session can go where there is room.
  *
  * Each machine measures itself with its heartbeat (every 5 minutes, or with an
- * upload) and writes three plain numbers to its sf_machines row: CPU count,
+ * upload) and sends three plain numbers with it: CPU count,
  * the 1-minute load average and the share of memory still available. They
  * hold no user content, so they need no content key, which keeps the
  * heartbeat cheap. The heartbeat is the native program's
@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import { ownName, type NamedRow } from './remote/device.js';
 import type { Keys } from './sync/crypto.js';
-import type { Supabase } from './sync/supabase.js';
+import type { Api } from './sync/api.js';
 import { isOnline, ONLINE_WITHIN_MS } from './sync/check.js';
 
 /** What a heartbeat writes; null where the system doesn't tell. */
@@ -166,19 +166,19 @@ export function loadJson(m: MachineLoad) {
  * Every machine's load as last reported, with this one measured now: two small
  * requests at once. Each under the name it signed (ownName).
  */
-export async function fetchLoads(sb: Pick<Supabase, 'selectAll' | 'userId'>, keys: Keys, self: string, now = Date.now()): Promise<MachineLoad[]> {
-  const since = new Date(now - ACTIVE_WITHIN_MS).toISOString();
-  // Only this person's: team members' machines and sessions show up in reads too, and sf never starts work there.
-  // And not "web", which only holds sessions saved through sf-api (sf_save).
-  const mine = `&owner_id=eq.${await sb.userId()}`;
-  const [rows, recent] = await Promise.all([
-    sb.selectAll<Parameters<typeof machineLoad>[0] & NamedRow>('sf_machines', `select=id,name,name_tag,platform,last_seen,revoked_at,cpus,load1,mem_free_pct,load_at${mine}&platform=neq.web&order=last_seen.desc,id.asc`),
-    sb.selectAll<{ machine_id: string; host_machine: string | null }>('sf_sessions', `select=machine_id,host_machine&updated_at=gte.${encodeURIComponent(since)}${mine}&deleted_at=is.null&order=id.asc`).catch(() => []),
+export async function fetchLoads(api: Pick<Api, 'all'>, keys: Keys, self: string, now = Date.now()): Promise<MachineLoad[]> {
+  const updated_since = new Date(now - ACTIVE_WITHIN_MS).toISOString();
+  // Only this person's: sf never starts work on a team member's machine.
+  const [all, recent] = await Promise.all([
+    api.all('machines', { whose: 'mine', fields: ['name', 'name_tag', 'platform', 'last_seen', 'revoked_at', 'cpus', 'load1', 'mem_free_pct', 'load_at'] }),
+    api.all('ls', { whose: 'mine', updated_since, fields: ['machine_id', 'host_machine'] }).catch(() => []),
   ]);
+  // Not "web", which only holds sessions no machine uploaded.
+  const rows = all.filter((r) => r.platform !== 'web').sort((a, b) => (b.last_seen ?? '').localeCompare(a.last_seen ?? ''));
   const active = new Map<string, number>();
   for (const s of recent) {
-    const at = s.host_machine ?? s.machine_id;
+    const at = s.host_machine ?? s.machine_id!;
     active.set(at, (active.get(at) ?? 0) + 1);
   }
-  return rows.map((r) => machineLoad({ ...r, name: ownName(keys, r), ...(r.id === self && measureLoad()) }, self, active.get(r.id) ?? 0, now));
+  return rows.map((r) => machineLoad({ ...r, name: ownName(keys, r as NamedRow), ...(r.id === self && measureLoad()) }, self, active.get(r.id) ?? 0, now));
 }

@@ -1,14 +1,14 @@
 import { brotliDecompressSync, deflateRawSync, inflateRawSync } from 'node:zlib';
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, createCipheriv, createDecipheriv, createHmac, hkdfSync, pbkdf2Sync, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 
 /**
  * Client-side encryption. One random 256-bit content key per user encrypts
  * and signs remote control (commands between machines, their live events,
- * agent sign-in states); Supabase only ever stores it wrapped with a key
+ * agent sign-in states); the provider only ever stores it wrapped with a key
  * derived from the recovery code.
  *
  * Synced session content (records, messages, transcript files) is stored
- * readable, after redaction, so Supabase can search it; the native upload
+ * readable, after redaction, so the provider can search it; the native upload
  * writes it (p1. and c0., cli/native/src/crypto.rs; readText and readBlob here).
  *
  * KDF: scrypt, which ships with Node on every platform, so no native module
@@ -89,7 +89,7 @@ export function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
   return Buffer.concat([d.update(sealed.subarray(12, sealed.length - 16)), d.final()]);
 }
 
-// A free Supabase database holds 500 MB, so text over a few hundred bytes is
+// A free database holds little, so text over a few hundred bytes is
 // compressed before it is encrypted (e2) when that makes it smaller.
 const COMPRESS_FROM = 512;
 
@@ -106,7 +106,7 @@ export function encryptText(keys: Keys, text: string, aad: string): string {
   return 'e1.' + seal(keys.enc, plain, aad).toString('base64');
 }
 
-// Plain records are refused: anyone with the Supabase login could write one,
+// Plain records are refused: anyone with the sign-in alone could write one,
 // and encryption is what proves a record came from your machines.
 export function decryptText(keys: Keys | null, stored: string, aad: string): string {
   if (stored.startsWith('p1.')) throw new Error('Refused an unencrypted record (it was not written by sf on your machines).');
@@ -141,7 +141,7 @@ export function readBlob(stored: Buffer, max = MAX_UNPACKED): string {
     return brotliDecompressSync(stored.subarray(3), { maxOutputLength: max }).toString('utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ERR_BUFFER_TOO_LARGE') throw err;
-    throw new Error(`A file in Supabase unpacks to more than ${Math.round(max / 1e6)} MB, which is more than sf writes, so it was not read.`);
+    throw new Error(`A file in the cloud unpacks to more than ${Math.round(max / 1e6)} MB, which is more than sf writes, so it was not read.`);
   }
 }
 
@@ -158,7 +158,7 @@ export function verify(keys: Keys, message: string, signature: string): boolean 
 /**
  * Pairing codes (sf trust machine): 12 characters of Crockford's base32, 60
  * bits, shown as XXXX-XXXX-XXXX. No character of a code is stored or sent
- * anywhere: Supabase gets only what pairingSecrets makes of all 12. Typing is
+ * anywhere: the provider gets only what pairingSecrets makes of all 12. Typing is
  * forgiving: case, dashes and spaces don't matter, and O, I and L read as 0,
  * 1 and 1.
  */
@@ -179,18 +179,21 @@ export function normalizePairingCode(code: string): string | undefined {
 
 /**
  * What a pairing code turns into on the machines: `id` (the name of its row in
- * Supabase), `auth` (sent to Supabase to spend the code, which keeps only its
+ * the cloud), `auth` (sent there to spend the code, which keeps only its
  * SHA-256) and `wrap` (the key the content key travels under). All three come
  * from what scrypt makes of the whole code, so none of them says anything
  * about the code or about the other two, and guessing the code back from one
- * means trying all 60 bits of it, slowly. Neither Supabase nor anyone who
- * reads its tables learns the code or the key.
+ * means trying all 60 bits of it, slowly. Neither the provider nor anyone who
+ * reads what it keeps learns the code or the key.
  */
 export function pairingSecrets(code: string): { id: string; auth: string; wrap: Buffer } {
   const c = normalizePairingCode(code);
   if (!c) throw new Error('That is not a one-time code (it looks like XXXX-XXXX-XXXX).');
   return codeParts(scryptSync(c.replaceAll('-', ''), 'sf-pair-v2', 32, { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }));
 }
+
+/** What the provider keeps of a code: its row's name, and the SHA-256 of what spends it. */
+export const pairingRow = (s: { id: string; auth: string }) => ({ id: s.id, auth_hash: createHash('sha256').update(s.auth).digest('hex') });
 
 /**
  * The same for a browser's code (sf trust browser). PBKDF2, since

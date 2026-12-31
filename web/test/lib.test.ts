@@ -176,20 +176,6 @@ test('the link from someone to their manager holds wherever either is dragged', 
   }
 });
 
-test('access lists include later pages and surface errors on those pages', async () => {
-  const { allRows } = await import('../lib/pages.ts');
-  const page = Array.from({ length: 1000 }, (_, i) => i);
-  const got = await allRows(async (from, to) => {
-    assert.equal(to, from + 999);
-    return { data: from === 0 ? page : [from], count: from === 0 ? 1001 : null, error: null };
-  });
-  assert.deepEqual(got, [...page, 1000]);
-  await assert.rejects(allRows(async (from) => ({ data: from ? [] : [1], count: 2, error: null })), /changed/);
-  await assert.rejects(allRows(async (from) => from === 0
-    ? { data: page, error: null }
-    : { data: null, error: { message: 'second page failed' } }), /second page failed/);
-});
-
 test('a card shows the question on its own only when the message ends in a short one', () => {
   assert.deepEqual(asked('All 412 tests pass. Should I keep that, or only change the test?'), { lead: 'All 412 tests pass.', ask: 'Should I keep that, or only change the test?' });
   assert.deepEqual(asked('Two ways: A or B. Which one?'), { lead: 'Two ways: A or B.', ask: 'Which one?' });
@@ -203,4 +189,15 @@ test('what a machine did with a message is said in a few words, and when it can\
   assert.match(toldOf('delivered: the session is working in a terminal there and reads it after its current step').text, /current step/);
   assert.deepEqual(toldOf("queued: idle for long. Claude Code takes it as a request, never as the user's approval: x"), { text: 'It reads this when its next turn starts', soft: true });
   assert.match(toldOf('held: someone is attached to this session').text, /^Held/);
+});
+
+test('a sign-in link that signs nobody in says why, in each shape it comes back in', async () => {
+  const { whyNot } = await import('../lib/origin.ts');
+  const back = (query: string, asked: boolean) => whyNot(new URL(`http://127.0.0.1:3000/auth/callback?${query}`).searchParams, asked);
+  // Opened where nobody asked for it: the link was good, so "expired" would send the person round in circles.
+  assert.equal(back('code=5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6&next=%2Fapp', false), 'browser');
+  assert.equal(back('code=5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6&next=%2Fapp', true), 'callback');
+  // What Supabase sends back for a link that was used or is too old.
+  assert.equal(back('error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired&next=%2Fapp', false), 'callback');
+  assert.equal(back('error=server_error&error_description=Database+error+saving+new+user', true), 'invite');
 });

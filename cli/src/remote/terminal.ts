@@ -219,7 +219,7 @@ export function report(key: string, o: Outgoing) {
   writeJson(file, o);
 }
 
-/** Everything the hooks left to pass on, oldest first; the caller removes each once it is in Supabase. */
+/** Everything the hooks left to pass on, oldest first; the caller removes each once it is in the cloud. */
 export function takeOutbox(): { file: string; out: Outgoing }[] {
   let names: string[] = [];
   try {
@@ -299,13 +299,13 @@ export function forAgent(msgs: InboxMessage[], woke = false): string {
   return parts.join('\n\n');
 }
 
-/** cli/native/src/listen.rs REALTIME_RETRY_MS: after a refused channel it leaves Realtime alone this long. */
+/** cli/native/src/listen.rs REALTIME_RETRY_MS: after it was refused it leaves live updates alone this long. */
 const REALTIME_RETRY_MS = 30 * 60_000;
 
 /**
  * Why messages for sessions open in a terminal come once a minute instead of
- * through Realtime, if the channel was refused lately (listen.rs writes it):
- * usually Realtime turned off.
+ * through live updates, if they were refused lately (listen.rs writes it):
+ * usually live updates turned off.
  */
 export function realtimeRefused(now = Date.now()): string | undefined {
   const file = path.join(sfStateDir(), 'realtime-off');

@@ -19,16 +19,16 @@ const TEAM = { href: '/app/team', label: 'Team', icon: 'team' } as const;
 const LIVE = 9;
 
 /**
- * team: how many invites wait, or null for someone Team is not for. local: only what sf local has. live: the sessions to jump to.
+ * team: how many invites wait, or null for someone Team is not for. local: only what the local provider has. skills: whether the provider keeps them. live: the sessions to jump to.
  * What could not be read this time is left out, and stays as it was.
  */
-export function SideNav({ local, ...read }: { waiting?: number; team?: number | null; local: boolean; live?: { id: string; title: string; group: string }[] }) {
+export function SideNav({ local, skills, ...read }: { waiting?: number; team?: number | null; local: boolean; skills: boolean; live?: { id: string; title: string; group: string }[] }) {
   const path = usePathname();
   const waiting = useLast(read.waiting) ?? 0;
   const team = useLast(read.team) ?? null;
   const live = useLast(read.live) ?? [];
   const current = (href: string) => (href === '/app' ? path === '/app' : path.startsWith(href) || (href === TEAM.href && path.startsWith('/app/join')));
-  const items = local ? ITEMS.slice(0, 2) : team === null ? ITEMS : ITEMS.toSpliced(4, 0, TEAM);
+  const items = local ? ITEMS.slice(0, 2) : (team === null ? ITEMS : ITEMS.toSpliced(4, 0, TEAM)).filter((i) => skills || i.href !== '/app/skills');
   const link = (i: (typeof ITEMS)[number]) => (
     <Link key={i.href} href={i.href} aria-current={current(i.href) ? 'page' : undefined}>
       <Icon name={i.icon} /><span>{i.label}</span>

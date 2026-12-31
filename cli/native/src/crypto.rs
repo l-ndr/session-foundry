@@ -12,7 +12,7 @@ pub fn random<const N: usize>() -> [u8; N] {
 }
 
 /// One database record, stored readable ("p1."). Session
-/// content is not encrypted, so Supabase can search it; redaction is what
+/// content is not encrypted, so the provider can search it; redaction is what
 /// keeps secrets out.
 pub fn plain_text(text: &str) -> String {
     format!("p1.{text}")

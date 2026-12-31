@@ -22,7 +22,7 @@ import { shareSession } from '../../team/actions';
 
 // One session: the conversation as a chat, ending in what it asks or is doing; beside it the
 // documents it wrote and what a terminal can do with it. All of it is one read (app_session).
-// A session of your own can be written to and attached to (components/attach.tsx), or in sf local written to, stopped
+// A session of your own can be written to and attached to (components/attach.tsx), or in the local provider written to, stopped
 // and deleted (components/here.tsx); the rest that acts is a command to copy.
 
 const FEW = 5; // documents shown before the rest is asked for

@@ -109,7 +109,7 @@ const check = (name, fn) => {
 };
 
 /**
- * A session known only from Supabase: uploaded as by default (no transcript)
+ * A session known only from the cloud: uploaded as by default (no transcript)
  * from one machine, then forked on another that has none of its files, and the
  * fork resumed by the real agents. The server is in this process, so sf runs async.
  */
@@ -123,7 +123,7 @@ async function savedChecks(claudeEntry, codexEntry) {
   const machine = (id, extra) => {
     const state = path.join(home, `.sf-${id}`);
     fs.mkdirSync(path.join(state, 'secrets'), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: id }), { mode: 0o600 });
+    fs.writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ address: url, machineId: id }), { mode: 0o600 });
     for (const [name, value] of [['refresh-token', 'rt'], ['content-key', Buffer.alloc(32, 7).toString('base64')]]) fs.writeFileSync(path.join(state, 'secrets', name), value, { mode: 0o600 });
     const e = { ...env, SF_STATE_DIR: state, SF_CREDSTORE: 'file', ...extra };
     return async (...args) => (await promisify(execFile)(process.execPath, [SF, ...args], { env: e, cwd: repo })).stdout;
@@ -166,12 +166,12 @@ async function savedChecks(claudeEntry, codexEntry) {
     } catch (err) {
       cmd = `${err.message}`;
     }
-    check(`${agent}: a session ${nativeId === 'cse_e2e' ? 'in the cloud' : 'on another machine'} is forked from its conversation in Supabase, and resumes`, () => {
+    check(`${agent}: a session ${nativeId === 'cse_e2e' ? 'in the cloud' : 'on another machine'} is forked from its conversation in the cloud, and resumes`, () => {
       const id = idOf(cmd);
       if (agent === 'claude') sh(`HOME=${other} ${CLAUDE} -p --resume ${id} "NEXT_ELSEWHERE" </dev/null`);
       else sh(`HOME=${other} CODEX_HOME=${other}/.codex ${CODEX} exec --skip-git-repo-check --sandbox read-only resume ${id} "NEXT_ELSEWHERE" </dev/null`);
       const text = JSON.stringify(agent === 'claude' ? lastBody('/messages').messages : lastBody('/responses').input);
-      for (const s of [reply, 'saved in Supabase, as of', 'NEXT_ELSEWHERE']) assert.ok(text.includes(s), s);
+      for (const s of [reply, 'saved in the cloud, as of', 'NEXT_ELSEWHERE']) assert.ok(text.includes(s), s);
     });
   }
   close();
@@ -183,8 +183,8 @@ async function savedChecks(claudeEntry, codexEntry) {
  * the database to save (sf_save, tested in cli/test/teams.test.ts) is put in the fake one.
  */
 async function cloudSession(fake) {
-  const { handle, loadRedactor } = await import(path.join(root, 'dist/setup/supabase/functions/sf-api/index.js'));
-  const wasm = await import(path.join(root, 'setup/supabase/functions/sf-api/redact.wasm.js'));
+  const { handle, loadRedactor } = await import(path.join(root, 'dist/providers/supabase/functions/sf-api/index.js'));
+  const wasm = await import(path.join(root, 'cli/native/bin/redact.wasm.js'));
   const redactor = await loadRedactor(Buffer.from(wasm.default, 'base64'));
   const http = await import('node:http');
   const { execFile } = await import('node:child_process');
@@ -248,7 +248,7 @@ async function cloudSession(fake) {
  * Remote control: a daemon hosts each agent's session through its machine
  * interface (stream-json for Claude, app-server for Codex), and another
  * machine sends a message, sees the approval request, approves it and reads
- * the reply. Supabase is the in-memory fake from the unit tests.
+ * the reply. The provider is the in-memory fake from the unit tests.
  */
 async function remoteChecks() {
   // A separate Codex account that asks before running commands.
@@ -263,7 +263,7 @@ async function remoteChecks() {
   Object.assign(process.env, env, { SF_HOME_OVERRIDE: home, SF_CREDSTORE: 'file' });
   const dist = (p) => import(path.join(root, 'dist/cli', p));
   const { deriveKeys, newContentKey } = await dist('src/sync/crypto.js');
-  const { Supabase } = await dist('src/sync/supabase.js');
+  const { Api } = await dist('src/sync/api.js');
   const { setSecret } = await dist('src/sync/credstore.js');
   const { cloudId } = await dist('src/util.js');
   const { keyTag, nameTag } = await dist('src/remote/device.js');
@@ -278,16 +278,16 @@ async function remoteChecks() {
   const keys = deriveKeys(newContentKey());
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const A = 'aaaaaaaa-0000-4000-8000-000000000001';
   const B = 'bbbbbbbb-0000-4000-8000-000000000002';
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const dkB = { privateKey, publicKey: Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64') };
   fake.tables.sf_machines.push({ id: A, name: 'laptop' }, { id: B, name: 'mini', name_tag: nameTag(keys, B, 'mini'), last_seen: new Date().toISOString(), device_key: dkB.publicKey, device_key_tag: keyTag(keys, B, dkB.publicKey) });
-  const client = await new RemoteClient({ sb, keys, cfg: { url: '', anonKey: '', machineId: A, machineName: 'laptop' } }).init();
+  const client = await new RemoteClient({ api, keys, cfg: { address: '', machineId: A, machineName: 'laptop' } }).init();
   savePolicy({ enabled: true, start: true });
   // Codex through its own server, as on a real machine (without it, codex app-server runs as sf's child).
-  const svc = new RemoteService(sb, keys, dkB, B, { binaries: { claude: CLAUDE, codex: CODEX }, codexServer: true, sessions: () => listSessions() });
+  const svc = new RemoteService(api, keys, dkB, B, { binaries: { claude: CLAUDE, codex: CODEX }, codexServer: true, sessions: () => listSessions() });
 
   const converse = async (entry, made) => {
     const session = cloudId(B, entry.agent, entry.account, entry.nativeId);
@@ -417,7 +417,7 @@ async function remoteChecks() {
     // The session sf hosted above lets go of it, and its transcript looks quiet, as after a while.
     svc.closeAll();
     fs.utimesSync(entry.path, old, old);
-    const served = () => new RemoteService(sb, keys, dkB, B, { binaries: { codex: CODEX }, codexServer: true, sessions: () => listSessions() });
+    const served = () => new RemoteService(api, keys, dkB, B, { binaries: { codex: CODEX }, codexServer: true, sessions: () => listSessions() });
     let original;
     let one = served();
     let pump = setInterval(() => void one.tick().catch(() => undefined), 100);

@@ -1,16 +1,24 @@
 import type { Check } from '../doctor.js';
+import { stripControl } from '../util.js';
 import { remoteStatus } from '../remote/switch.js';
 import { backend } from './credstore.js';
 import { connect } from './connect.js';
 import { serviceStatus } from './daemon.js';
-import { BUCKET } from './engine.js';
-import { loadProject, projectBehind, signInEnded } from './supabase.js';
+import { missing, REQUIRED } from '../../../api/groups.js';
+import { installedProviders } from '../provider-setup.js';
+import { providerUpdate } from '../update.js';
+import { signInEnded } from './api.js';
+import { loadProvider, setupCommand } from './provider.js';
 
-/** What `sf doctor` says of sync from this machine alone. `ended`: Supabase no longer takes the sign-in saved here (cloudStatus). */
+/** What `sf doctor` says of sync from this machine alone. `ended`: the provider no longer takes the sign-in saved here (cloudStatus). */
 export function syncStatus(ended = false): Check[] {
-  const cfg = loadProject();
-  if (!cfg) return [{ ok: false, label: 'Sync with your other machines: not set up', fix: 'Run sf trust machine on a machine that is set up: it shows a code and the sf login command. First machine: sf login sessionfoundry.ai, or sf-setup for a Supabase project of your own.', who: 'user', optional: true }];
-  const checks: Check[] = [{ ok: true, label: `Supabase project ${new URL(cfg.url).hostname}` }];
+  return [...signedIn(ended), ...installedProviders().map((p) => ({ ok: true, label: `Set up a provider with ${stripControl(`${p.package} ${p.version} (${p.integrity}), from ${p.from}`)}` }))];
+}
+
+function signedIn(ended: boolean): Check[] {
+  const cfg = loadProvider();
+  if (!cfg) return [{ ok: false, label: 'Sync with your other machines: not set up', fix: 'Run sf trust machine on a machine that is set up: it shows a code and the sf login command. First machine: sf login sessionfoundry.ai, or sf setup for a provider of your own.', who: 'user', optional: true }];
+  const checks: Check[] = [{ ok: true, label: `Signed in to ${new URL(cfg.address).hostname}` }];
   const conn = connect();
   checks.push(
     ended
@@ -42,29 +50,39 @@ export function syncStatus(ended = false): Check[] {
   return checks;
 }
 
-/** What Supabase itself says for `sf doctor`; nothing when not signed in, undefined when it no longer takes this sign-in. */
+/** What the provider itself says for `sf doctor`; nothing when not signed in, undefined when it no longer takes this sign-in. */
 export async function cloudStatus(): Promise<Check[] | undefined> {
   const conn = connect();
   const checks: Check[] = [];
   if (!conn) return checks;
+  const { host } = conn.api;
   try {
-    await conn.sb.userId(); // asks Supabase about a saved sign-in, where one that was ended would only read as no rows
-    const [me] = await conn.sb.select<{ revoked_at: string | null }>('sf_machines', `select=revoked_at&id=eq.${conn.cfg.machineId}`);
+    const from = performance.now();
+    const about = await conn.api.about();
+    const { provider, version, operations } = about;
+    checks.push({ ok: true, label: `${host} answers in ${Math.round(performance.now() - from)} ms (${stripControl(provider)} ${stripControl(version)})` });
+    const lacks = missing(operations);
+    // A group that is left out whole is the provider's choice; one it has in part is an older version of it.
+    const without = lacks.filter((l) => l.none).map((l) => l.group);
+    if (without.length) checks.push({ ok: true, label: `${host} has no ${without.join(', ')}` });
+    const [{ machines: [me] }, { warnings }] = await Promise.all([
+      conn.api.call('machines', { ids: [conn.cfg.machineId], fields: ['revoked_at'] }),
+      operations.includes('doctor') ? conn.api.call('doctor', {}) : { warnings: [] },
+    ]);
     checks.push(
       me && !me.revoked_at
-        ? { ok: true, label: 'Supabase reachable, session valid' }
-        : { ok: false, label: me ? 'This machine was revoked' : 'This machine is missing from the project', fix: 'Run sf login to register it again.', who: 'user' },
+        ? { ok: true, label: 'This machine is registered, and its sign-in works' }
+        : { ok: false, label: me ? 'This machine was revoked' : 'The provider does not know this machine', fix: 'Run sf login to register it again.', who: 'user' },
     );
-    if (await projectBehind(conn.sb)) checks.push({ ok: false, label: 'Your Supabase project is older than this sf', fix: 'Run: sf-setup (once, on any machine)', who: 'user' });
-    // The one setting that opens every file, whatever the policies say: a switch in Supabase's dashboard.
-    checks.push(
-      (await conn.sb.isPublic(BUCKET))
-        ? { ok: false, label: `Files in Supabase can be downloaded by anyone: the ${BUCKET} bucket is public`, fix: `In Supabase, Storage > ${BUCKET} > Edit bucket, turn off "Public bucket".`, who: 'user' }
-        : { ok: true, label: 'Files in Supabase are private' },
-    );
+    const old = lacks.length > without.length || REQUIRED.some((o) => !operations.includes(o));
+    const update = await providerUpdate(about);
+    if (update) checks.push({ ok: false, ...update, who: 'user' });
+    else if (old) checks.push({ ok: false, label: `${host} is older than this sf`, fix: about.package ? `Run ${setupCommand(about.package)} in a terminal, on one machine` : 'Whoever runs it has to update it.', who: 'user' });
+    for (const w of warnings) checks.push({ ok: false, label: stripControl(w), who: 'user' });
   } catch (err) {
     if (signInEnded(err)) return undefined;
-    checks.push({ ok: false, label: `Supabase: ${(err as Error).message}`, fix: 'Check the network, or run sf login.', who: 'user' });
+    const { message } = err as Error;
+    checks.push({ ok: false, label: message.startsWith(host) ? message : `${host}: ${message}`, fix: 'Check the network, or run sf login.', who: 'user' });
   }
   return checks;
 }

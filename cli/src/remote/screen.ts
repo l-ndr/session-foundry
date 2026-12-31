@@ -13,7 +13,7 @@ import { Nudges, type WebSocketCtor } from './realtime.js';
 
 /**
  * sf attach's real screen: the session's own agent, live, from another
- * machine. The two ends meet on a private Realtime channel
+ * machine. The two ends meet on a private channel of the provider's live updates
  * (sf-screen:<user>:<channel>) that only their user may use, and everything
  * on it is encrypted with a fresh key that only the signed, encrypted
  * `screen` command carried. Nothing is stored, so none of it is searchable;
@@ -31,10 +31,10 @@ import { Nudges, type WebSocketCtor } from './realtime.js';
  *
  * Frames: kind (o output, i input, z size, p ping, x end with why, and from a
  * browser n and f, a file for the session: `receiver`), a
- * sequence number per side, then the bytes. Realtime may drop a message, so
+ * sequence number per side, then the bytes. The provider may drop a message, so
  * a gap ends the screen rather than garble it or Codex's WebSocket, and sf
  * attach opens a new one, which the agent draws whole (attachScreen).
- * Output is most of what sf sends through Realtime, so it goes together: every
+ * Output is most of what sf sends through live updates, so it goes together: every
  * BATCH_MS while the viewer types, else every WATCH_MS. And a pty nobody uses
  * closes (IDLE_MS).
  */
@@ -45,7 +45,7 @@ const WATCH_MS = 1000;
 /** What a key draws after a pause waits only this long: the rest of it. */
 const KEY_MS = 5;
 const TYPING_MS = 2000;
-/** Realtime takes up to 256 KB a message; base64 and the frame head fit below it. */
+/** A message there may have up to 256 KB: base64 and the frame head fit below it. */
 const CHUNK = 96 * 1024;
 const PING_MS = 15_000;
 /** Nothing heard for this long: the other end is gone. */
@@ -96,7 +96,7 @@ export class Pipe {
     private side: 'v' | 'm',
   ) {
     ch.onBroadcast = (event, payload) => event === 'f' && this.take(payload?.d);
-    ch.listener = () => !ch.live && this.end('the connection to Supabase Realtime ended', true);
+    ch.listener = () => !ch.live && this.end('the live connection ended', true);
     // The machine speaks first, to a viewer that joined before it asked, and ends when that viewer is never heard.
     // The viewer keeps quiet until it hears the machine (take): a ping sent before the machine has joined reaches
     // nobody, the machine would take the next frame's number for a lost message, and a machine that needs a
@@ -441,10 +441,10 @@ type Opened = { pipe: Pipe } | { none: string; unasked?: boolean } | { ask: stri
 interface AttachOptions { input: NodeJS.ReadStream; output: NodeJS.WriteStream; say: (s: string) => void; codex?: string; move?: boolean; WebSocket?: WebSocketCtor | null }
 
 /** Joins a fresh channel, asks the session's machine for its screen, and waits until it is ready. */
-async function openScreen(client: RemoteClient, conn: Pick<Connection, 'sb' | 'cfg'>, e: Entry, mode: 'pty' | 'codex', o: AttachOptions): Promise<Opened> {
+async function openScreen(client: RemoteClient, conn: Pick<Connection, 'api'>, e: Entry, mode: 'pty' | 'codex', o: AttachOptions): Promise<Opened> {
   const t = client.target(e);
   const { channel, key } = newScreen();
-  const ch = await conn.sb.userId().then((user) => Nudges.insist(conn.sb, conn.cfg, `sf-screen:${user}:${channel}`, o.WebSocket)).catch((err: Error) => err);
+  const ch = await Nudges.insist(conn.api, { screen: channel }, o.WebSocket).catch((err: Error) => err);
   if (ch instanceof Error) return { none: ch.message, unasked: true };
   const pipe = new Pipe(ch, key, 'v');
   let gone: string | undefined;
@@ -497,7 +497,7 @@ async function openScreen(client: RemoteClient, conn: Pick<Connection, 'sb' | 'c
  * AGAIN_MS, not twice in that time, and not for a pty nobody used lately
  * (IDLE_MS), which its machine would have closed.
  */
-export async function attachScreen(client: RemoteClient, conn: Pick<Connection, 'sb' | 'cfg'>, e: Entry, o: AttachOptions): Promise<{ ended: string } | { none: string } | { ask: string }> {
+export async function attachScreen(client: RemoteClient, conn: Pick<Connection, 'api'>, e: Entry, o: AttachOptions): Promise<{ ended: string } | { none: string } | { ask: string }> {
   // The machine's Codex server, drawn by Codex here: instant typing. Without codex here, its screen like Claude's.
   const mode = e.agent === 'codex' && o.codex ? 'codex' : 'pty';
   let r = await openScreen(client, conn, e, mode, o);

@@ -17,7 +17,7 @@ const { redact } = await import('../src/sync/redact.js');
 /** One transcript value, redacted. */
 const red1 = (v: unknown) => redact([v])[0];
 const keptWhole = (tok: string) => redact([`x ${tok} y`])[0] === `x ${tok} y`;
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { pull, remoteMessages, remoteSessions } = await import('../src/sync/engine.js');
 const { upload: send, slimLine } = await import('./upload.js');
@@ -25,6 +25,7 @@ const { cloudSearch } = await import('../src/sync/search.js');
 const found = async (sb: any, text: string) => new Set((await cloudSearch(sb, text)).hits.map((h) => h.session));
 const { listSessions } = await import('../src/catalog.js');
 const { readClaudeSession } = await import('../src/agents/claude.js');
+const { asked } = await import('./fake-api.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 
 const FIX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../cli/test/fixtures');
@@ -108,7 +109,7 @@ test('push stores the conversation in the database and the transcript as files; 
 
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const sb = new Api({ address: 'https://sf.example.test' }, fake.impl);
 
   const entries = listSessions();
   assert.equal(entries.length, 1);
@@ -261,34 +262,9 @@ test('push never clears a deletion made on another machine', async () => {
   const fake = fakeSupabase();
   rmSync(path.join(process.env.SF_STATE_DIR!, 'sync-state.json'), { force: true });
   await send(fake, { machineId: 'm-9' });
-  const sessionWrites = fake.requests.filter((r) => r.url.startsWith('/rest/v1/sf_sessions') && r.method === 'POST');
+  const sessionWrites = fake.requests.filter((r) => r.url.endsWith('/store_write'));
   assert.ok(sessionWrites.length > 0);
-  for (const w of sessionWrites) for (const row of w.body) assert.ok(!('deleted_at' in row));
-});
-
-test('sign-in by the link in a default Supabase email, opened or not', async () => {
-  const calls: any[] = [];
-  const impl = (async (url: string, init: any) => {
-    calls.push({ url, body: JSON.parse(init.body) });
-    return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt', expires_in: 3600, user: { id: 'u1' } }), { status: 200 });
-  }) as any;
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl);
-  const user = await sb.verifyLink('https://abc.supabase.co/auth/v1/verify?token=abc123hash&type=signup&redirect_to=http://localhost:3000');
-  assert.equal(user?.id, 'u1');
-  assert.equal(calls[0].url, 'https://abc.supabase.co/auth/v1/verify');
-  assert.deepEqual(calls[0].body, { token_hash: 'abc123hash', type: 'signup' });
-
-  // Opened in a browser already: the redirect carries the session in its fragment.
-  calls.length = 0;
-  await new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl).verifyLink(
-    'http://localhost:3000/#access_token=at2&expires_in=3600&refresh_token=rt2&token_type=bearer&type=magiclink',
-  );
-  assert.equal(calls.length, 0);
-  await assert.rejects(
-    new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl).verifyLink('http://localhost:3000/#error=access_denied&error_description=Email+link+is+invalid+or+has+expired'),
-    /invalid or has expired/,
-  );
-  await assert.rejects(new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl).verifyLink('https://example.com/'), /doesn't look like/);
+  for (const w of sessionWrites) for (const s of w.body.sessions) assert.ok(!('deleted_at' in s.record));
 });
 
 test('long records are compressed before encryption, and older records still read', () => {
@@ -322,10 +298,12 @@ test('a session the database refuses is reported, and the others still upload', 
   const fake = fakeSupabase();
   const real = fake.impl;
   fake.impl = (async (url: any, init: any) => {
-    // Both go up in one request; the one that is refused is found by trying each alone.
-    if (String(url).includes('/rest/v1/rpc/sf_replace_messages') && init.method === 'POST' && String(init.body).includes('hello aaaaaaaa-0000-4000-8000-000000000001'))
-      return new Response(JSON.stringify({ message: 'value too long' }), { status: 400 });
-    return real(url, init);
+    // Both go up in one request, whose answer says which one was refused.
+    if (!String(url).endsWith('/store_write')) return real(url, init);
+    const { sessions } = JSON.parse(init.body);
+    const bad = sessions.filter((s: any) => JSON.stringify(s.messages ?? []).includes('hello aaaaaaaa-0000-4000-8000-000000000001'));
+    const out = await (await real(url, { ...init, body: JSON.stringify({ sessions: sessions.filter((s: any) => !bad.includes(s)) }) })).json();
+    return new Response(JSON.stringify({ ...out, failed: bad.map((s: any) => ({ id: s.record.id, code: 'invalid', message: 'value too long' })) }), { status: 200 });
   }) as any;
   setSecret('refresh-token', 'rt');
   const entries = listSessions().filter((e) => e.cwd === '/tmp/other');
@@ -352,7 +330,7 @@ test('many new sessions go up in a few requests, not a few for each', async () =
   assert.deepEqual([r.sessions, r.failed.length], [60, 0]);
   assert.equal(fake.tables.sf_sessions.length, 60);
   assert.equal(fake.tables.sf_messages.length, 60);
-  assert.ok(fake.requests.filter((q) => q.url.startsWith('/rest/')).length <= 14, 'two lots of sessions, six requests or so each');
+  assert.equal(fake.requests.filter((q) => q.url.endsWith('/store_write')).length, 2, 'two lots of sessions');
   assert.equal((await send(fake, { entries, machineId: 'm-1', transcripts: 'off' })).sessions, 0, 'all up to date');
 });
 
@@ -385,7 +363,7 @@ function project(name: string) {
   };
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const sb = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const sync = () => send(fake, { entries: listSessions().filter((e) => e.cwd === `/tmp/${name}`), machineId: 'm-1' });
   const remote = async () => (await remoteSessions(sb, 'm-2'))[0];
   return { file, line, fake, sb, sync, remote };
@@ -433,7 +411,7 @@ test('an upload that fails half way leaves the previous version readable and no 
   appendFileSync(p.file, p.line('user', 'second'));
   const real = p.fake.impl;
   p.fake.impl = (async (url: any, init: any) =>
-    String(url).includes('/rest/v1/sf_messages') && init.method === 'POST' ? new Response(JSON.stringify({ message: 'boom' }), { status: 500 }) : real(url, init)) as any;
+    String(url).endsWith('/store_write') ? new Response(JSON.stringify({ message: 'boom' }), { status: 500 }) : real(url, init)) as any;
   assert.equal((await p.sync()).failed.length, 1);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 1);
@@ -447,16 +425,16 @@ test('a file replaced while the session downloads is found through the new list'
   writeFileSync(p.file, p.line('user', 'one'));
   await p.sync();
   const e = await p.remote();
-  const real = p.sb.download.bind(p.sb);
+  const real = p.fake.impl;
   let first = true;
-  (p.sb as any).download = async (b: string, n: string) => {
-    if (first) {
+  p.fake.impl = (async (url: any, init: any) => {
+    if (first && String(url).includes('/get/')) {
       first = false;
       appendFileSync(p.file, p.line('user', 'two'));
       await p.sync();
     }
-    return real(b, n);
-  };
+    return real(url, init);
+  }) as any;
   assert.equal(readFileSync(await pull(p.sb, e), 'utf8'), readFileSync(p.file, 'utf8'));
 });
 
@@ -469,10 +447,10 @@ test('push stops with instructions when an older sf set the project up, and when
   writeFileSync(lockFile, '999999999'); // a sync that was killed
   const real = p.fake.impl;
   p.fake.impl = (async (url: any, init: any) =>
-    String(url).includes('/rest/v1/sf_sessions') && init?.method === 'POST'
-      ? new Response(JSON.stringify({ code: '42703', message: 'column "progress" does not exist' }), { status: 400 })
+    String(url).endsWith('/store_write')
+      ? new Response(JSON.stringify({ code: 'unsupported', message: 'There is no store_write here.' }), { status: 501 })
       : real(url, init)) as any;
-  await assert.rejects(p.sync(), /run sf-setup/);
+  await assert.rejects(p.sync(), /run sf setup --provider supabase/);
   p.fake.impl = real;
   assert.equal(p.fake.files.size, 0);
   assert.equal((await p.sync()).sessions, 1, 'the lock was released');
@@ -504,11 +482,11 @@ test('a file that unpacks to more than sf writes is refused before it takes the 
   // A transcript's file: 4 MB and a line, of a transcript of 100 MB at most.
   const huge = await packed(201);
   assert.ok(huge.length < 100_000, `${huge.length} bytes`);
-  assert.throws(() => readBlob(huge), { message: 'A file in Supabase unpacks to more than 200 MB, which is more than sf writes, so it was not read.' });
+  assert.throws(() => readBlob(huge), { message: 'A file in the cloud unpacks to more than 200 MB, which is more than sf writes, so it was not read.' });
   // A document is 1 MB at most when it goes up, so sf files takes far less.
   const big = await packed(21);
-  const sb = { userId: async () => 'user-1', download: async () => big } as any;
-  await assert.rejects(fileText(sb, { session_id: 's1', machine_id: 'm-1', path: 'docs/notes.md', name: 'n1', size_bytes: 10, updated_at: '2026-12-01T00:00:00Z' }), /unpacks to more than 20 MB/);
+  const api = { files: async (_: string, _what: string, _names: string[], each: (d: Buffer) => void) => each(big) } as any;
+  await assert.rejects(fileText(api, { id: 'f1', session_id: 's1', machine_id: 'm-1', path: 'docs/notes.md', name: 'n1', size_bytes: 10, updated_at: '2026-12-01T00:00:00Z' }), /unpacks to more than 20 MB/);
   assert.equal(readBlob(big).length, 21 << 20, 'a transcript line may be that long');
   // What is no such file fails as before.
   assert.throws(() => readBlob(Buffer.from('c0.not brotli')), (err: any) => !/unpacks/.test(err.message));
@@ -540,7 +518,7 @@ test('a session over the size limit goes up without its transcript until the use
   }
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const sb = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const entries = () => listSessions().filter((e) => e.cwd === '/tmp/large');
   const bigPath = entries().find((e) => e.nativeId === big)!.path;
   const opts = (allow: string[] = []) => ({ entries: entries(), machineId: 'm-large', maxMB: 0.001, allow });
@@ -579,7 +557,7 @@ test('a Codex rename alone updates the title in the cloud, without uploading the
   cpSync(path.join(FIX, name), path.join(dir, name));
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const sb = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const nativeId = '019ad0a1-2b3c-7d4e-8f50-6a7b8c9d0e1f';
   const entries = () => listSessions().filter((e) => e.agent === 'codex' && e.nativeId === nativeId);
   const title = async () => (await remoteSessions(sb, 'm-2')).find((e) => e.nativeId === nativeId)?.title;
@@ -616,7 +594,7 @@ test('by default the console view goes up and no transcript; an old copy of one 
   const output = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join('\n');
   setSecret('refresh-token', 'rt');
   const fake = fakeSupabase();
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const sb = new Api({ address: 'https://sf.example.test' }, fake.impl);
   const entries = () => listSessions().filter((e) => e.cwd === '/tmp/console');
   const push = (transcripts: 'all' | 'off') => send(fake, { machineId: 'm-c', maxMB: 100, transcripts, entries: entries() });
   const reader = async () => (await remoteSessions(sb, 'reader')).find((e) => e.cwd === '/tmp/console')!;
@@ -669,7 +647,6 @@ test('a session row that is not readable is listed by its id, and its messages a
   const e = (await remoteSessions(p.sb, 'm-9')).find((x) => x.remoteId === 'sealed')!;
   assert.equal(e.title, undefined);
   await assert.rejects(remoteMessages(p.sb, e), /Unknown record format/);
-  // The list is read by owner first: by id alone, Postgres walks every session of the project in id order.
-  const lists = p.fake.requests.slice(before).filter((r: { url: string }) => r.url.startsWith('/rest/v1/sf_sessions?'));
-  assert.ok(lists.length > 0 && lists.every((r: { url: string }) => /&order=owner_id\.asc,id\.asc(&|$)/.test(r.url)), JSON.stringify(lists));
+  // Its machine is this person's, so nobody is asked who else there is.
+  assert.deepEqual(asked(p.fake.requests.slice(before)), ['ls', 'store_read']);
 });

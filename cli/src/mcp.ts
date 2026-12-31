@@ -3,10 +3,10 @@
  * (claude mcp add sf -- sf mcp). One command, one tool: every tool has its
  * command's name (sf skills show is skills_show) and takes that command's
  * arguments and flags (a long flag's dashes are underscores); cli/test/commands.test.ts
- * checks it. The tools that only read what is in the cloud live in the sf-api
- * Edge Function (setup/supabase/functions/sf-api); this passes each JSON-RPC line to
+ * checks it. The tools that only read what is in the cloud are the
+ * provider's own (`mcp` in api/openapi.json); this passes each JSON-RPC line to
  * it with this machine's sign-in and writes the answer back. The ones in TOOLS
- * (tools.ts there, since an app that connects to sf-api has some of them too)
+ * (api/tools.ts, since an app that connects to the provider has some of them too)
  * need the machine: remote commands are signed by its device key and encrypted
  * with the content key, and what a session says is decrypted with it. Each
  * runs the command itself, with --json, so a tool can't do more, or anything
@@ -18,12 +18,12 @@
  * something in is a person's.
  *
  * `sf mcp --manager` is for the manager session alone: it talks to
- * sf-api/mcp/manager, which adds the skill tools and the saved skills' names
- * to its instructions, and only then are the skill tools that write added
+ * the provider as the manager, which adds the skill tools and the saved skills'
+ * names to its instructions, and only then are the skill tools that write added
  * here. Other sessions never see the skills.
  *
- * `sf mcp --local` is the same on a running sf local, in place of a Supabase
- * project: this computer's sessions alone, with no account (localTools).
+ * `sf mcp --local` is the same on the provider that runs on this computer (local.ts), in place of the signed-in
+ * provider: this computer's sessions alone, with no account (localTools).
  *
  * Replies and alerts reach the chat by themselves where its agent can take
  * them, both extensions of MCP 2026-07-28 (mcp-push.ts): a command to another
@@ -33,12 +33,12 @@
  */
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../setup/supabase/functions/sf-api/tools.js';
+import { RUNNING, toolFailure, toolResult, TOOLS, type Tool } from '../../api/tools.js';
 import { Events, Tasks, type Need } from './mcp-push.js';
-import { type Supabase } from './sync/supabase.js';
+import type { Api } from './sync/api.js';
 import { cliFile } from './util.js';
 
-/** The tools under sf local (sf mcp --local), where there is one machine: none for looking after others, and new starts here. */
+/** The tools of sf mcp --local, where there is one machine: none for looking after others, and new starts here. */
 export function localTools(machine: string): Record<string, Tool> {
   const { accounts, accounts_add, accounts_login, accounts_rename, accounts_rm, trust, upgrade, ...tools } = TOOLS;
   const { on, ...input } = tools.new.input;
@@ -104,22 +104,22 @@ const MODERN = '2026-07-28';
 const LEGACY = '2025-11-25';
 const META = 'io.modelcontextprotocol/';
 
-/** What the chat needs to know to run the others, after what sf-api says of the tools. */
+/** What the chat needs to know to run the others, after what the provider says of the tools. */
 const CHAT =
   `${RUNNING} ` +
   'send, new, approve, deny, stop and upgrade return at once; the reply comes as the result of the task where your client takes tasks, else ask replies. ' +
   'When the user wants to hear as soon as a session needs them, subscribe to session.needs_you where your client takes MCP events, else call inbox with wait, and again after each answer. ' +
   'Never call status in a loop: one inbox covers every session, and each look counts against a monthly limit.';
 
-const LOCAL = 'This is sf local: the sessions of this computer alone, with nothing in the cloud. A session open in a terminal can be read, not written to; the others can. ';
+const LOCAL = 'This is sf mcp --local: the sessions of this computer alone, with nothing in the cloud. A session open in a terminal can be read, not written to; the others can. ';
 
 export interface BridgeOptions {
   manager?: boolean;
-  /** Under sf local: the name of this machine, the one there is. */
+  /** With --local: the name of this machine, the one there is. */
   local?: string;
   input?: NodeJS.ReadableStream;
   write?: (s: string) => void;
-  /** The id in Supabase of a session, by the short id sf shows it under here. sf-api would have to read every session to find it. */
+  /** The id in the cloud of a session, by the short id sf shows it under here. The provider would have to read every session to find it. */
   cloudIdOf?: (short: string) => string | undefined;
   /** Calls back each time a session comes to need the user, until the signal ends it. */
   watch?: (event: (n: Need) => void, signal: AbortSignal) => Promise<void>;
@@ -127,9 +127,10 @@ export interface BridgeOptions {
   heartbeatMs?: number;
 }
 
-export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], stdin?: string) => Promise<unknown> = runCommand, opts: BridgeOptions = {}): Promise<void> {
+export function mcpBridge(api: Pick<Api, 'call'>, run: (argv: string[], stdin?: string) => Promise<unknown> = runCommand, opts: BridgeOptions = {}): Promise<void> {
   const { input = process.stdin, write = (s: string) => void process.stdout.write(s + '\n') } = opts;
-  const fn = opts.manager ? 'sf-api/mcp/manager' : 'sf-api/mcp';
+  /** What the provider answers to a message; nothing to a notification, so none is sent. */
+  const ask = async (msg: Record<string, unknown>): Promise<any> => (msg.id === undefined ? undefined : api.call('mcp', { ...msg, ...(opts.manager && { manager: true }) }));
   const local = Object.fromEntries(Object.entries(opts.local ? localTools(opts.local) : TOOLS).filter(([, t]) => opts.manager || !t.manager));
   const chat = opts.local ? LOCAL + CHAT : CHAT;
   const send = (msg: object) => write(JSON.stringify({ jsonrpc: '2.0', ...msg }));
@@ -156,9 +157,9 @@ export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], st
     const reply = (result: object) => ({ id: msg.id, result: { resultType: 'complete', ...result } });
     if (version !== MODERN) return fail(-32022, `Unsupported protocol version ${version}`, { supported: [MODERN], requested: version });
     if (msg.method === 'server/discover') {
-      // The instructions, with the manager's skills in them, are sf-api's.
-      const hello: any = await sb.invoke(fn, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: LEGACY, capabilities: {} } });
-      if (!hello?.result) return fail(-32603, hello?.error?.message ?? 'sf-api did not answer');
+      // The instructions, with the manager's skills in them, are the provider's.
+      const hello: any = await ask({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: LEGACY, capabilities: {} } });
+      if (!hello?.result) return fail(-32603, hello?.error?.message ?? 'The provider did not answer');
       return reply({
         supportedVersions: [MODERN],
         capabilities: { tools: {}, extensions: { [`${META}tasks`]: {}, ...(opts.watch && { [`${META}events`]: {} }) } },
@@ -186,13 +187,13 @@ export function mcpBridge(sb: Pick<Supabase, 'invoke'>, run: (argv: string[], st
     return reply({ ...out.result, ...(msg.method === 'tools/list' && { ttlMs: 3600_000, cacheScope: 'private' }) });
   };
 
-  /** The versions with a handshake: this machine's tools here, the rest from sf-api. */
+  /** The versions with a handshake: this machine's tools here, the rest from the provider. */
   const older = async (msg: any): Promise<object | undefined> => {
     if (msg.method === 'tools/call' && Object.hasOwn(local, String(msg.params?.name))) return { id: msg.id, result: await call(msg.params.name, msg.params.arguments ?? {}, false) };
     const id = msg.method === 'tools/call' ? msg.params?.arguments?.id : undefined;
     const cloud = typeof id === 'string' ? opts.cloudIdOf?.(id.trim().toLowerCase()) : undefined;
     if (cloud) msg = { ...msg, params: { ...msg.params, arguments: { ...msg.params.arguments, id: cloud } } };
-    const out: any = await sb.invoke(fn, msg);
+    const out: any = await ask(msg);
     if (msg.method === 'initialize' && out?.result) out.result.instructions = `${out.result.instructions}\n\n${chat}`;
     if (msg.method === 'tools/list' && out?.result?.tools) {
       out.result.tools.push(

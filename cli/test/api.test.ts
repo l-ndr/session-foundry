@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { brotliCompressSync } from 'node:zlib';
-import { handle, OPS } from '../../setup/supabase/functions/sf-api/index.js';
+import { handle, OPS } from '../../providers/supabase/functions/sf-api/index.js';
 import { mcpBridge } from '../src/mcp.js';
-import { TOOLS } from '../../setup/supabase/functions/sf-api/tools.js';
+import { TOOLS } from '../../api/tools.js';
 import { shortHash } from '../src/util.js';
 import { fakeSupabase } from './fake-supabase.js';
 
@@ -278,10 +278,10 @@ test('MCP: the same operations as tools', async () => {
 test('sf mcp passes lines through, adds its own tools, and answers each by id', async () => {
   const input = new PassThrough();
   const out: any[] = [];
-  const sb = { invoke: async (fn: string, msg: unknown) => (await call(`/${fn.replace('sf-api/', '')}`, msg)).json().catch(() => undefined) };
+  const api = { call: async (op: string, msg: unknown) => (await call(`/${op}`, msg)).json().catch(() => undefined) };
   const ran: any[] = [];
   const run = async (argv: string[], stdin?: string) => (ran.push([argv, stdin]), argv[0] === 'inbox' ? [] : { state: 'sent' });
-  const done = mcpBridge(sb as any, run, { input, write: (s: string) => void out.push(JSON.parse(s)) });
+  const done = mcpBridge(api as any, run, { input, write: (s: string) => void out.push(JSON.parse(s)) });
   input.write('{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n');
   input.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   input.write('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send","arguments":{"id":"abc123","text":"--hi","now":true}}}\n');
@@ -311,8 +311,8 @@ test('a short id costs sf mcp one session, and sf-api the few columns its hash i
     const input = new PassThrough();
     const out: any[] = [];
     const from = fake.requests.length;
-    const sb = { invoke: async (fn: string, msg: unknown) => (await call(`/${fn.replace('sf-api/', '')}`, msg)).json() };
-    const done = mcpBridge(sb as any, async () => ({}), { input, cloudIdOf, write: (s: string) => void out.push(JSON.parse(s)) });
+    const api = { call: async (op: string, msg: unknown) => (await call(`/${op}`, msg)).json() };
+    const done = mcpBridge(api as any, async () => ({}), { input, cloudIdOf, write: (s: string) => void out.push(JSON.parse(s)) });
     input.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'status', arguments: { id: short } } }) + '\n');
     await done;
     assert.equal(out[0].result.structuredContent.session.id, 'abc123');
@@ -328,8 +328,8 @@ test('a short id costs sf mcp one session, and sf-api the few columns its hash i
 function modern(run: (argv: string[]) => Promise<unknown>, watch?: any) {
   const input = new PassThrough();
   const out: any[] = [];
-  const sb = { invoke: async (fn: string, msg: any) => (assert.equal(msg.params?._meta, undefined, 'sf-api speaks the older versions'), (await call(`/${fn.replace('sf-api/', '')}`, msg)).json().catch(() => undefined)) };
-  const done = mcpBridge(sb as any, run, { input, write: (s: string) => void out.push(JSON.parse(s)), watch, heartbeatMs: 10 });
+  const api = { call: async (op: string, msg: any) => (assert.equal(msg.params?._meta, undefined, 'sf-api speaks the older versions'), (await call(`/${op}`, msg)).json().catch(() => undefined)) };
+  const done = mcpBridge(api as any, run, { input, write: (s: string) => void out.push(JSON.parse(s)), watch, heartbeatMs: 10 });
   const until = async (is: (m: any) => boolean) => {
     for (let i = 0; i < 300; i++) {
       const m = out.find(is);

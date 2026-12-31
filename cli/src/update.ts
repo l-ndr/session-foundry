@@ -4,14 +4,16 @@ import path from 'node:path';
 import { refreshAgents } from './remote/switch.js';
 import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck, runnerFile } from './sync/daemon.js';
-import { projectBehind } from './sync/supabase.js';
-import { cliFile, oldNode, PACKAGE_ROOT } from './util.js';
+import type { Discovery } from '../../api/types.js';
+import { onNpm, PACKAGE_NAME, run, VERSION_NUMBER } from './npm.js';
+import { setupCommand } from './sync/provider.js';
+import { cliFile, oldNode, PACKAGE_ROOT, stripControl } from './util.js';
 
 /**
  * sf upgrade: updates this machine's sf the way it was installed (a git
  * checkout, for working on sf, or a global npm install), then has the new
  * build finish the job, since the hooks and the daemon must come from the new
- * code. The Supabase project is sf-setup's; this only says when it is behind. It refuses rather than touch a
+ * code. The provider has its own setup program; this only says when it is behind. It refuses rather than touch a
  * checkout with changes or on another branch.
  */
 
@@ -21,14 +23,6 @@ const BRANCH = 'main';
 export interface Updated {
   from: string;
   to: string;
-}
-
-function run(cmd: string, args: string[], cwd: string, o: SpawnSyncOptions = {}): string {
-  // npm is a .cmd script on Windows, which only starts through a shell.
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' && cmd === 'npm', ...o });
-  if (r.error) throw new Error(`${cmd} ${args.join(' ')}: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed${r.stderr ? `: ${String(r.stderr).trim().split('\n').slice(-3).join(' ')}` : ''}`);
-  return String(r.stdout ?? '').trim();
 }
 
 /** Output goes to the terminal, or with the rest of the log when sf updates itself in the background. */
@@ -155,7 +149,7 @@ function moveRunning(dir: string, npmDir: string): () => void {
  * for people (commands.ts), who have sf upgrade.
  *
  * The build that is there now, new or not, puts the hooks and the skill right and
- * looks whether the Supabase project is behind. With capture, what it printed
+ * looks whether the provider is behind. With capture, what it printed
  * comes back too, to report to the machine that asked.
  */
 export function finishUpgrade(o: { capture?: boolean } = {}): { code: number; output: string } {
@@ -181,10 +175,25 @@ export async function finish(): Promise<void> {
   const conn = connect();
   if (!conn) return;
   try {
-    if (await projectBehind(conn.sb)) out('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine.');
+    const old = await providerUpdate(await conn.api.about());
+    if (old) out(`${old.label}. ${old.fix}`);
   } catch (err) {
-    out(`Could not check the Supabase project: ${(err as Error).message}`);
+    out(`Could not check the provider: ${(err as Error).message}`);
   }
+}
+
+/**
+ * Whether the package that set the provider up has a newer version, or takes back the one it runs: that is how
+ * its makers announce a security fix (npm deprecate). sf keeps no list of providers or versions; npm is asked about the
+ * package the provider itself names, and told nothing else. One that names none is not for its people to update.
+ * Without an answer nothing is said.
+ */
+export async function providerUpdate({ package: pkg, version }: Pick<Discovery, 'package' | 'version'>, fetchImpl?: typeof fetch): Promise<{ label: string; fix: string } | undefined> {
+  if (!pkg || !PACKAGE_NAME.test(pkg) || !VERSION_NUMBER.test(version)) return undefined;
+  const [latest, now] = await Promise.all([onNpm(pkg, 'latest', fetchImpl), onNpm(pkg, version, fetchImpl)]);
+  const fix = `Run ${setupCommand(pkg)} in a terminal, on one machine`;
+  if (typeof now?.deprecated === 'string' && now.deprecated) return { label: `Your provider runs ${pkg} ${version}, which must not be used any more: ${stripControl(now.deprecated).slice(0, 300)}`, fix };
+  if (typeof latest?.version === 'string' && newer(latest.version, version)) return { label: `Your provider runs ${pkg} ${version}, and ${stripControl(latest.version)} is out`, fix };
 }
 
 const daemonInstalled = () => existsSync(runnerFile());

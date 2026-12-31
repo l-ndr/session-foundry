@@ -25,6 +25,7 @@ const PAGES = [
   { file: 'agents.html', source: 'docs/agents.md', name: 'For agents', about: 'The sf MCP server and API, saved chats, cloud sessions and skills.' },
   { file: 'teams.html', source: 'docs/teams.md', name: 'Teams', about: 'Share coding agent sessions with the people you work with.' },
   { file: 'addons.html', source: 'docs/addons.md', name: 'Add-ons', about: 'Bring sf more than coding agent sessions, such as WhatsApp chats, and make an add-on of your own.' },
+  { file: 'providers.html', source: 'docs/providers.md', name: 'Providers', about: 'Where your sessions sync to: the two that come from sf, and how to make another.' },
   { file: 'commands.html', name: 'Commands', about: 'Every sf command and its flags.' },
   { file: 'security.html', source: 'SECURITY.md', name: 'Security', about: 'What sf protects, against whom, and what it does not.' },
 ];

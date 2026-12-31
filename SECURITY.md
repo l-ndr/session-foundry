@@ -16,7 +16,8 @@ Only the latest release gets fixes. `sf upgrade` installs it.
 
 ## In short
 
-- sf sends your data to your own Supabase project and nowhere else.
+- sf sends your data to the provider you signed in to and nowhere else. This page tells of a Supabase project
+  of your own. With [another provider](docs/providers.md) the same leaves your machine, and whoever runs it can read what it stores.
 - Secrets are removed on your machine before anything is uploaded.
 - **Session history is then stored readable, not encrypted**, so that it can be
   searched. Anyone who can read your Supabase project can read it.
@@ -221,7 +222,7 @@ into a chat, where a transcript would keep it.
 
 A code from the web app's **Add a machine** page is the same, except that it doesn't bring the key
 for remote control: once you have a machine, whoever has only such a code can read
-and change your saved sessions, but not command your machines. It ends with the sign-in that made it. A code from `sf-setup` is of this
+and change your saved sessions, but not command your machines. It ends with the sign-in that made it. A code from `sf setup --provider supabase` is of this
 kind too. `sf login <website>` trusts that website to name the
 project your sessions go to, so check its address, and the account that sf shows.
 
@@ -230,9 +231,9 @@ don't know appears, run `sf trust rm`.
 
 ## The API, MCP and tokens
 
-- **The API only reads**, and saves chats. It can't send, start or approve
-  anything, so a leaked token can read your sessions but not act on your
-  machines. It runs with the caller's own access. The one exception is an app you let in, next.
+- **A token only reads**, and saves chats. It can't send, start or approve
+  anything, so a leaked one can read your sessions but not act on your
+  machines. It runs with its owner's own access. The one exception is an app you let in, next.
 - **An app you let in can act.** The Claude app, connected with a code from `sf trust app`, can start,
   message, approve, stop and trash your sessions through that one machine, which needs `sf remote on`. It can't sign
   an agent in, add an account, update a machine or change who has access. That machine takes only commands encrypted with the
@@ -273,9 +274,19 @@ don't know appears, run `sf trust rm`.
   `gh attestation verify <that path> --repo l-ndr/session-foundry`.
   In a clone, `npm run native` builds it, or downloads it and checks its
   SHA-256 against the list in the same release.
+- **A provider's setup program** (`sf setup --provider`) is a package of its own, which runs as you. sf asks
+  before it runs a new version, installs it with install scripts off, and only a person at a terminal
+  can start it. A short name, such as `local`, is one of sf's own, and has to prove it: `npm audit signatures`
+  must pass where sf installed it, and the certificate of its provenance must be that of this
+  repository's `provider.yml`, at the tag of that provider and version, for the very hash that was
+  installed. If any of it is missing, wrong or can't be reached, sf doesn't run it. So a stranger's package with a
+  matching name doesn't pass, nor one that was published around the release workflow. What
+  this leaves is a registry that lies, to sf and npm alike, and that one could already give you a false
+  sf. By its full name or its folder, sf runs anyone's provider: it shows who published it,
+  and the rest is your trust in them. `sf doctor` shows the version and hash of each it ran.
 - **Dependencies.** The Node side of sf has none; the web app has its own (`web/package.json`).
-  `sf local` downloads those the first time it runs, and a database that runs inside Node
-  (`local/package.json`), at the versions in their lockfiles. The native program uses the Rust
+  The local provider downloads those the first time it runs, and brings a database that runs inside Node
+  (`providers/local/package.json`), at the versions in their lockfiles. The native program uses the Rust
   crates serde_json, regex, regex-automata, brotli, sha2, base64, getrandom, ureq,
   rustls, ring, webpki-roots and libc.
 
@@ -298,7 +309,8 @@ don't know appears, run `sf trust rm`.
 - What lets a browser in is a device key's signature over the machine's id and the
   browser's, kept on the browser's row. That row is never deleted, only marked
   removed, so the same browser can't be let in a second time.
-- Supabase is reached only over https.
+- A provider is reached only over https, but for one on this same computer. sf sends its sign-in to the site of
+  the address you gave, whatever that says of itself, and follows no redirect.
 - If sf can't read your login shell's variables, it can't recognise the secrets
   in them, so it uploads nothing. A damaged content key stops uploads too.
 - sf uses only the native program made for its version, so an old one never

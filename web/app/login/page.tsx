@@ -15,10 +15,12 @@ const ERRORS: Record<string, string> = {
   provider: 'That sign-in is not available.',
   email: 'That does not look like an email address.',
   send: 'We could not send a code to that address. Only an invited address can sign in.',
+  down: 'Your provider did not answer. Try again in a minute.',
   slow: 'No more codes can be sent for now. The last one you got may still work; if not, try again in an hour.',
   code: 'That code is not right, or it has expired. Check the latest email.',
   expired: 'That took too long. Enter your email again.',
   invite: 'That account has not been invited.',
+  browser: 'That link opened in another browser than the one you asked from, so it could not sign you in, and it is used up. Enter your email here, then open the link of the new email in this browser: copy it from the email and paste it into the address bar.',
   callback: 'That sign-in link has expired or was already used. Get a new one, or a code by email.',
 };
 
@@ -39,7 +41,7 @@ const OPTIONS = [
   { id: 'claude', label: 'Continue with Claude', mark: <AgentMark agent="claude" className="claude-mark" /> },
 ];
 
-// Only what is switched on in Supabase Auth is offered (SIGN_IN_WITH); an emailed code always works.
+// Only what is switched on at the provider is offered (SIGN_IN_WITH); an emailed code always works.
 const offered = () => (DEMO ? OPTIONS : OPTIONS.filter((o) => (process.env.SIGN_IN_WITH ?? '').split(',').some((p) => p.trim() === o.id)));
 
 export default async function Login({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -57,7 +59,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<Re
         <div className="card stack" style={{ padding: 32, borderRadius: 22, '--gap': '12px' } as React.CSSProperties}>
           <h1 className="serif" style={{ fontSize: 40, textAlign: 'center', lineHeight: 1 }}>{coding ? 'Check your email' : LOCAL ? 'Your sessions' : 'Sign in'}</h1>
           <p style={{ textAlign: 'center', fontSize: 15, marginBottom: 10 }}>
-            {coding ? <>We sent a code to <b style={{ color: 'var(--ink)' }}>{email}</b>. If the email has a link instead, open it in this browser.</> : LOCAL ? <>Open the link that <code>sf local</code> shows in its terminal. After that, this address is enough.</> : SIGN_IN_LINE}
+            {coding ? <>We sent a code to <b style={{ color: 'var(--ink)' }}>{email}</b>. If the email has a link instead, copy it and paste it into the address bar of this browser: it works in no other one.</> : LOCAL ? <>Open the link that <code>sf setup --provider local</code> shows in its terminal. After that, this address is enough.</> : SIGN_IN_LINE}
           </p>
           {error && !LOCAL && <p role="alert" className="alert">{Object.hasOwn(ERRORS, error) ? ERRORS[error] : ERRORS.oauth}</p>}
           {LOCAL ? null : coding ? (

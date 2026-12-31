@@ -1,4 +1,4 @@
-//! sf's one redactor (../../src/redact.rs) for the sf-api Edge Function, where
+//! sf's one redactor (../../src/redact.rs) for a provider's server, where
 //! what a chat or a cloud session sends comes in without a machine of the user's
 //! to clean it first. The rules are the same file, compiled to WebAssembly; what
 //! is missing is what only a machine has: the values of its variables and .env files.

@@ -6,7 +6,7 @@ import { here } from '@/lib/sf';
 
 export type Did = { id?: string; says?: string; error?: string };
 
-/** A button of sf local: runs the command on this computer, then shows every page as it is now. */
+/** A button of the local provider: runs the command on this computer, then shows every page as it is now. */
 export async function act(command: string, given: Record<string, unknown>): Promise<Did> {
   try {
     const did = await here(command, given);

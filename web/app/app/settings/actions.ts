@@ -1,8 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { removeBrowser } from '@/lib/browsers';
-import { createToken, revokeToken, tokenName } from '@/lib/tokens';
+import { createToken, remove, tokenName } from '@/lib/trust';
 
 export type Made = { token?: string; name?: string; error?: string };
 
@@ -19,11 +18,11 @@ export async function makeToken(_: Made, form: FormData): Promise<Made> {
 }
 
 export async function dropBrowser(form: FormData) {
-  await removeBrowser(String(form.get('id')));
+  await remove('browser', String(form.get('id')));
   revalidatePath('/app/settings');
 }
 
 export async function dropToken(form: FormData) {
-  await revokeToken(String(form.get('id')));
+  await remove('token', String(form.get('id')));
   revalidatePath('/app/settings');
 }

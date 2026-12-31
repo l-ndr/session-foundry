@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { startPg, type Pg } from './pg.js';
 
 /**
- * Teams in a real Postgres: setup/supabase/schema.sql loaded as sf-setup
+ * Teams in a real Postgres: providers/supabase/schema.sql loaded as the setup
  * loads it, then a team (Alice owns it, Ben is Admin, Carol
  * and Eve run groups, Dan is in a group under Carol's, Fay is a contractor),
  * every check made through the same functions and policies the API uses.
@@ -72,7 +72,7 @@ after(() => pg?.stop());
 
 test('the schema can be applied again', { skip }, () => {
   // startPg applied it once; a second time must change nothing and not fail.
-  let sql = readFileSync(new URL('../../../setup/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
+  let sql = readFileSync(new URL('../../../providers/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
   if (!pg.sql(`select 1 from pg_type where typname = 'halfvec'`)) sql = sql.replace(/halfvec_cosine_ops/g, 'vector_cosine_ops').replace(/halfvec/g, 'vector');
   pg.sql(sql);
 });
@@ -1179,7 +1179,7 @@ test('who may not read the permissions sees their own part of them', { skip }, (
 });
 
 test('every action a role can give is asked for somewhere', { skip }, () => {
-  const sql = ['schema.sql', 'functions/sf-api/index.ts'].map((f) => readFileSync(new URL(`../../../setup/supabase/${f}`, import.meta.url), 'utf8')).join('\n')
+  const sql = ['schema.sql', 'functions/sf-api/index.ts'].map((f) => readFileSync(new URL(`../../../providers/supabase/${f}`, import.meta.url), 'utf8')).join('\n')
     .replace(/create or replace function public\.(sf_actions|sf_builtin_roles)\b[\s\S]*?\$\$;/g, '');
   for (const action of JSON.parse(pg.sql(`select to_json(public.sf_actions())`))) assert.match(sql, new RegExp(`'${action}'`), action);
 });
@@ -1472,7 +1472,7 @@ test('a search reads the first 1,000 characters of a query and 16 words of them,
 });
 
 test('waiting messages are shared out over as many calls as they need, each to one of them', { skip }, () => {
-  const sql = readFileSync(new URL('../../../setup/supabase/auto-embed.sql', import.meta.url), 'utf8').replace(/create extension .*;/g, '').replace('{{project_url}}', 'https://abc.supabase.co');
+  const sql = readFileSync(new URL('../../../providers/supabase/auto-embed.sql', import.meta.url), 'utf8').replace(/create extension .*;/g, '').replace('{{project_url}}', 'https://abc.supabase.co');
   pg.sql(`create schema net; create table net.sent (body jsonb);
     create function net.http_post(url text, body jsonb, headers jsonb, timeout_milliseconds integer) returns bigint language sql as $$ insert into net.sent values (body) returning 1::bigint $$;
     ${sql}`);

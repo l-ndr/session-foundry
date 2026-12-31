@@ -13,8 +13,10 @@ sf has a dashed outline and says who sent it. A session has the name that
 ## On one computer, without an account
 
 ```sh
-sf local
+sf setup --provider local
 ```
+
+sf downloads this [provider](providers.md) the first time, and asks before it runs it.
 
 This shows the sessions of this computer. Read them, search them by keyword, see what is
 running and open the documents they wrote. Start a session, write to one, allow or refuse what
@@ -26,7 +28,7 @@ project, no sign-in and nothing to fill in. It opens your browser, and Ctrl-C st
 - While it runs, the database and the page use about 600 MB of memory.
 - What a session you started here does shows within seconds. The others are read every 15 seconds.
 - A session you start runs in the background, with that agent's own settings and permissions.
-  It goes on when you stop `sf local` (open it with `claude agents` or `codex resume`), except on Windows.
+  It goes on when you stop it (open it with `claude agents` or `codex resume`), except on Windows.
 - A session that is open in a terminal can be read here, not written to. Close it there, and
   a message here goes on with it.
 - Deleting moves a session to sf's trash, the same one `sf rm` uses. Nothing else here changes your sessions.
@@ -35,9 +37,9 @@ project, no sign-in and nothing to fill in. It opens your browser, and Ctrl-C st
   To start over, or to remove it, delete that folder while it is stopped.
 - Secrets are removed before anything is stored there, as for a real project, and only you
   can open the page: its link signs your browser in.
-- It is at port 4350, or the next free one. `PORT=5000 sf local` chooses another.
+- It is at port 4350, or the next free one. `PORT=5000 sf setup --provider local` chooses another.
 
-**An agent can use it too.** While `sf local` runs, this gives Claude Code or Codex the same
+**An agent can use it too.** While it runs, this gives Claude Code or Codex the same
 sessions as tools, on this computer only:
 
 ```sh
@@ -67,7 +69,7 @@ The first start takes a minute, while it builds the app. Then it shows a link th
 opens the app with you signed in. There is nothing to fill in: both the project and the
 sign-in come from `sf`. Next time, http://127.0.0.1:3000 is enough. Ctrl-C stops it.
 
-The link works once, for 10 minutes, or an hour if Supabase didn't let `sf-setup` shorten it.
+The link works once, for 10 minutes, or an hour if Supabase didn't let its setup shorten it.
 For a new one, start the app again, or run
 `sf login --web http://127.0.0.1:3000`. You can also sign in with a code by email.
 
@@ -112,15 +114,15 @@ git pull && npm install && npm start
 If `sf` runs from this same folder (you installed it from source), use
 `sf upgrade` in place of `git pull`: it pulls too, and rebuilds `sf`.
 
-If the app needs a newer Supabase project than yours, it says so at the top of the
-page. Run `sf upgrade`, then `sf-setup`.
+If your provider lacks something the app needs, the page that needs it says so. `sf doctor` says what
+updates the provider, for a Supabase project: `sf setup --provider supabase`.
 
 ## Let someone else in
 
 Each person runs the app on their own computer. To let someone use your project:
 
 ```sh
-sf-setup --email <their email>
+sf setup --provider supabase --email <their email>
 ```
 
 They see only their own sessions. To share some, make a [team](teams.md), on the
@@ -130,12 +132,11 @@ Team page or with `sf team`. Inviting someone to a team allows their email too.
 
 | What you see | What to do |
 | --- | --- |
-| "sf is not signed in on this computer" | Run `sf login`, or `sf-setup` first if you have no Supabase project yet. |
-| "We could not send a code to that address" | Use an email the project allows: `sf-setup --email <email>`. Supabase's own email service also sends only a few an hour. |
+| "sf is not signed in on this computer" | Run `sf login`, or `sf setup --provider supabase` first if you have no project yet. |
+| "We could not send a code to that address" | Use an email the project allows: `sf setup --provider supabase --email <email>`. Supabase's own email service also sends only a few an hour. |
 | No link when it starts | sf could not reach Supabase. Ask for an emailed code on the sign-in page, or start the app again. |
 | "No more codes can be sent for now" | Supabase's own email service sends only a few an hour. Use the link instead. |
-| The email has a link, not a code | That is Supabase's free plan. Open the link in the browser where you asked for it. |
+| The email has a link, not a code | That is Supabase's free plan. Copy it and paste it into the browser where you asked for it: it works in no other one, and only once. |
 | The link opens the wrong address | In Supabase, under Authentication, URL Configuration, add `http://127.0.0.1:3000/auth/callback**` to the redirect URLs. Then ask for a new email. |
-| "Your Supabase project is older than this app" | Run `sf-setup`. |
 | Port 3000 is taken | `PORT=3001 npm start`. For links in emails, add that address to the redirect URLs too. |
 | No sessions | Run `sf doctor` on a machine that should show up. |

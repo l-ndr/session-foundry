@@ -3,7 +3,7 @@ import { cache } from 'react';
 import { DEMO } from '@/lib/demo';
 import { fromAddon } from '@/lib/format';
 import { record } from '@/lib/stored';
-import { supabase } from '@/lib/supabase';
+import { ask } from '@/lib/sf';
 
 /**
  * The icon an add-on brings (docs/addons.md), from the newest of its sessions, once a page. It is only the shape
@@ -11,8 +11,8 @@ import { supabase } from '@/lib/supabase';
  */
 const iconOf = cache(async (agent: string): Promise<string | null> => {
   if (DEMO) return null;
-  const { data } = await (await supabase()).from('sf_sessions').select('meta').eq('agent', agent).order('updated_at', { ascending: false }).limit(1);
-  const meta = record(data?.[0]?.meta ?? null) as { icon?: unknown } | null;
+  const { sessions } = await ask('ls', { agent, order: 'updated', limit: 1, fields: ['meta'] });
+  const meta = record(sessions[0]?.meta ?? null) as { icon?: unknown } | null;
   return typeof meta?.icon === 'string' ? meta.icon : null;
 });
 

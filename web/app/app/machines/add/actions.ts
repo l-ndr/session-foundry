@@ -2,7 +2,7 @@
 
 import { DEMO } from '@/lib/demo';
 import { codeRow, newCode } from '@/lib/machine-code';
-import { rpc } from '@/lib/rpc';
+import { ask } from '@/lib/sf';
 
 export type Code = { code?: string; until?: string; error?: string };
 
@@ -11,7 +11,7 @@ export async function getCode(): Promise<Code> {
   const code = newCode();
   if (DEMO) return { code, until: new Date(Date.now() + 600_000).toISOString() };
   try {
-    return { code, until: await rpc<string>('app_pair_create', await codeRow(code)) };
+    return { code, until: (await ask('pair_create', await codeRow(code))).expires };
   } catch (err) {
     return { error: (err as Error).message };
   }

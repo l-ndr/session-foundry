@@ -4,7 +4,7 @@ import { LOCAL } from './lib/local';
 
 const signedIn = signedInFor(['/app']);
 
-// What sf local has: Now, Sessions, a session and starting one. Every other page is about more machines, more people or a
+// What the local provider has: Now, Sessions, a session and starting one. Every other page is about more machines, more people or a
 // sign-in (lib/local.ts), and would only mislead there, so its address leads back to Now.
 const IN_LOCAL = /^\/app(\/all|\/new|\/s\/.+)?$/;
 

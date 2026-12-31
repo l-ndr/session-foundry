@@ -3,7 +3,7 @@ import { CopyButton } from '@/components/copy';
 import { kept } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { Face, Said, TeamHead } from '@/components/team';
-import { origin } from '@/app/login/actions';
+import { origin } from '@/lib/enter';
 import { invitation } from '@/edition';
 import { DOCS } from '@/lib/join';
 import { personName } from '@/lib/overlap';

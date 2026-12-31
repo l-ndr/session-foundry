@@ -4,7 +4,7 @@ import type { Source } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { ACTIVE_WITHIN_MS } from '../sync/progress.js';
-import { untilAnswered } from '../sync/supabase.js';
+import { untilAnswered } from '../sync/api.js';
 import { cloudId, LOG_SAYS_WHY, makeStateDir, relativeTime, sfStateDir, writeJson } from '../util.js';
 import type { Outcome, RemoteClient, Seen, Sent } from './client.js';
 import { isHidden, pendingAfter, requestId, type LiveEvent, type LoginStarted, type Started, type UpgradeStarted, type Waiting } from './protocol.js';
@@ -14,7 +14,7 @@ import { Nudges, type WebSocketCtor } from './realtime.js';
  * sf send (and approve, deny, new --on, stop) return as soon as the command is
  * queued; the reply comes later. Each command sent from here is remembered in
  * the state folder (sent/<command id>.json: ids and names, no text). sf replies
- * shows them; with --wait it waits for the next one, woken by Supabase Realtime
+ * shows them; with --wait it waits for the next one, woken by the provider
  * (see realtime.ts), and only listens while it runs.
  *
  * Each chat has its own list (chatId), so two chats on one machine never take
@@ -93,9 +93,9 @@ function loginSteps(l: LoginStarted, machineName: string): string {
 export const FINISHED: ReadonlySet<ReplyState> = new Set(['done', 'waiting', 'error', 'rejected']);
 /** An update that hasn't said how it went in this long never will: it may wait a day (EXPIRY_MS), then takes minutes. */
 const UPGRADE_GIVE_UP_MS = 26 * 3600_000;
-/** Without Realtime, how often --wait looks. */
+/** Without live updates, how often --wait looks. */
 export const POLL_MS = 5000;
-/** With Realtime, it still looks this often, in case a nudge was lost. */
+/** With live updates, it still looks this often, in case a nudge was lost. */
 const SAFETY_MS = 60_000;
 /** A command nobody picked up in this long has expired on the target (EXPIRY_MS.send) and is dropped. */
 const FORGET_MS = 25 * 3600_000;
@@ -284,13 +284,13 @@ async function lookUpgrade(client: RemoteClient, w: Watch, message: string): Pro
 }
 
 /**
- * Where everything sent from this chat stands. With waitMs, waits (on Realtime
+ * Where everything sent from this chat stands. With waitMs, waits (on live updates
  * where it can) until one finishes that wasn't shown before, none is left to
  * wait for, or the time is up.
  */
 export async function replies(
   client: RemoteClient,
-  conn: Pick<Connection, 'sb' | 'cfg'>,
+  conn: Pick<Connection, 'api'>,
   o: { waitMs?: number; pollMs?: number; WebSocket?: WebSocketCtor | null; log?: (s: string) => void; only?: string[] } = {},
 ): Promise<Reply[]> {
   let pending = pendingSent().filter((r) => !o.only || o.only.includes(r.command));
@@ -326,7 +326,7 @@ export async function replies(
       }
       if (!tried) {
         tried = true;
-        nudges = await Nudges.open(conn.sb, conn.cfg, `sf-replies:${await conn.sb.userId()}`, { WebSocket: o.WebSocket, log: o.log }).catch(() => undefined);
+        nudges = await Nudges.open(conn.api, { replies: true }, { WebSocket: o.WebSocket, log: o.log });
         // Anything that happened while joining.
         due = pending;
         continue;
@@ -361,7 +361,7 @@ export interface Expect {
 
 /** A session that waits on you, by a report older than this, may not any more. */
 const STATE_FRESH_MS = 30 * 60_000;
-/** Something happened there this recently, so its machine is listening (Realtime, or a hosted session's quick polling). */
+/** Something happened there this recently, so its machine is listening (live updates, or a hosted session's quick polling). */
 const ACTIVE_MS = 10 * 60_000;
 
 export function expectReply(
@@ -378,8 +378,8 @@ export function expectReply(
   const busy = o.state === 'running' && age(o.stateAt) < ACTIVE_WITHIN_MS;
   const active = age(o.stateAt) < ACTIVE_MS || age(o.updatedAt) < ACTIVE_MS;
   const pickupSeconds = active ? 10 : 60;
-  // Every machine waits on Realtime, idle or not; a minute only where that can't reach it (Realtime off).
-  const pickup = active ? 'within seconds' : 'within seconds (about a minute if Realtime doesn\'t reach it)';
+  // Every machine waits on live updates, idle or not; a minute only where they can't reach it.
+  const pickup = active ? 'within seconds' : 'within seconds (about a minute if live updates don\'t reach it)';
   let then: string;
   if (fresh && o.state === 'waiting') then = 'It is waiting on an approval or a question: its user answers a question (sf send --request passes their answer on; any other message is read after it), sf approve or sf deny an approval.';
   else if (busy && o.now) then = 'It is in the middle of a turn; --now stops it before its next step (a command already running finishes first), so a reply usually follows within a minute or two.';

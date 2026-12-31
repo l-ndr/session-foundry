@@ -92,7 +92,7 @@ export async function remoteUpgrade(id: string, log = (s: string) => process.std
   const ev = upgradeOutcome(updated, finish, failed);
   ev.k === 'error' ? log(`upgrade: ${ev.text}`) : log(`upgrade: ${ev.text ?? 'done'}`);
   const text = redactText((ev as { text: string }).text);
-  await conn.sb.insert('sf_live', sealEvent(conn.keys, dk, conn.cfg.machineId, id, { ...ev, text } as LiveEvent));
+  await conn.api.call('live_send', { events: [sealEvent(conn.keys, dk, conn.cfg.machineId, id, { ...ev, text } as LiveEvent)] });
   markPosted(id);
   // Last: when the daemon's service changed, reinstalling it ends this run, so it runs on its own.
   reinstallDaemon({ detached: true });

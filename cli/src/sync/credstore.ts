@@ -4,7 +4,7 @@ import path from 'node:path';
 import { makeStateDir, sfStateDir, writePrivate } from '../util.js';
 
 /**
- * Secrets (the Supabase refresh token and the content key) live in the OS
+ * Secrets (the token that renews the sign-in and the content key) live in the OS
  * credential store: Keychain on macOS, Secret Service on Linux, DPAPI on
  * Windows. Where none is available (a bare Linux server) they go in a file
  * only this user can read, and `sf doctor` says so.

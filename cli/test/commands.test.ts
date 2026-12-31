@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { OPS } from '../../setup/supabase/functions/sf-api/index.js';
+import { OPS } from '../../providers/supabase/functions/sf-api/index.js';
 import { onScreen } from '../src/cli/common.js';
-import { TOOLS } from '../../setup/supabase/functions/sf-api/tools.js';
+import { TOOLS } from '../../api/tools.js';
 import { commandLine, localTools, runCommand } from '../src/mcp.js';
 import { cliFile, shellQuote } from '../src/util.js';
 
@@ -204,7 +204,7 @@ test('a new user: what sf says with no sessions, with one in another folder, and
   const fresh = { ...env, SF_HOME_OVERRIDE: home, SF_STATE_DIR: path.join(home, 'state'), CLAUDE_CONFIG_DIR: '', CODEX_HOME: '' };
   const sf = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { env: fresh, encoding: 'utf8', cwd: home });
   assert.match(sf().stdout, /^No sessions yet\./);
-  assert.match(sf('inbox').stderr, /Run sf login, or sf-setup first/);
+  assert.match(sf('inbox').stderr, /Run sf login <address>, or sf setup first/);
   const dir = path.join(home, '.claude', 'projects', '-home-dev-app');
   mkdirSync(dir, { recursive: true });
   const id = '5f0c8e7a-1b2c-4d3e-8f40-a1b2c3d4e5f6';
@@ -219,11 +219,11 @@ test('a new user: what sf says with no sessions, with one in another folder, and
 test('sf sync set shows and keeps what uploads include', () => {
   assert.match(sf('sync', 'set').stderr, /sf login/);
   mkdirSync(state, { recursive: true });
-  writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url: 'https://x.example', anonKey: 'anon' }));
+  writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ address: 'https://x.example' }));
   assert.deepEqual(JSON.parse(sf('sync', 'set', '--json').stdout), { transcripts: 'off', files: 'on' });
   for (const [k, x] of [['transcripts', 'on'], ['files', 'off']]) assert.equal(sf('sync', 'set', k, x).status, 0);
   // What the native upload reads.
-  assert.deepEqual(JSON.parse(readFileSync(path.join(state, 'supabase.json'), 'utf8')).upload, { transcripts: 'all', files: 'off' });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(state, 'provider.json'), 'utf8')).upload, { transcripts: 'all', files: 'off' });
   sf('sync', 'set', 'files', 'on');
   assert.equal(JSON.parse(sf('sync', 'set', '--json').stdout).files, 'on');
   assert.match(sf('sync', 'set', 'files', 'maybe').stderr, /usage: sf sync set files on\|off/);

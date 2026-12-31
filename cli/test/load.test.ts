@@ -68,16 +68,15 @@ test('fetchLoads counts recent sessions where they run and measures this machine
     { machine_id: 'me', host_machine: 'mini' },
     { machine_id: 'me', host_machine: null },
   ];
-  const queries: string[] = [];
-  const sb = {
-    async userId() { return 'mine'; },
-    async selectAll(table: string, q: string) {
-      queries.push(`${table}?${q}`);
-      return (table === 'sf_machines' ? machines : sessions) as any[];
+  const asks: { op: string; q: any }[] = [];
+  const api = {
+    async all(op: string, q: object) {
+      asks.push({ op, q });
+      return (op === 'machines' ? [...machines, { ...row('web', 1, 1, 1), platform: 'web' }] : sessions) as any[];
     },
   };
-  const loads = await fetchLoads(sb, keys, 'me', now);
-  assert.ok(queries.every((q) => q.includes('owner_id=eq.mine')));
+  const loads = await fetchLoads(api, keys, 'me', now);
+  assert.deepEqual(asks.map((a) => [a.op, a.q.whose]), [['machines', 'mine'], ['ls', 'mine']]);
   assert.deepEqual(loads.map((m) => m.name), ['me', 'mini', 'cccccccc']);
   const mini = loads.find((m) => m.name === 'mini')!;
   const me = loads.find((m) => m.name === 'me')!;
@@ -86,8 +85,7 @@ test('fetchLoads counts recent sessions where they run and measures this machine
   assert.ok(me.thisMachine);
   // Measured now, not the 99 the row says.
   assert.notEqual(me.load1, 99);
-  assert.ok(queries.some((q) => q.startsWith('sf_sessions?') && q.includes('updated_at=gte.')));
-
+  assert.equal(asks[1].q.updated_since, new Date(now - 15 * 60_000).toISOString());
 });
 
 test('sf new --on a busy machine starts nothing and names the ones with room; -y starts it anyway', async () => {
@@ -112,7 +110,7 @@ test('sf new --on a busy machine starts nothing and names the ones with room; -y
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks);
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, body: raw.length ? raw.toString() : undefined } as any);
+    const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: raw.length ? raw.toString() : undefined } as any);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(Buffer.from(await r.arrayBuffer()));
   });
@@ -120,7 +118,7 @@ test('sf new --on a busy machine starts nothing and names the ones with room; -y
   const url = `http://127.0.0.1:${(server.address() as any).port}`;
   try {
     const self = 'aaaaaaaa-0000-4000-8000-000000000001';
-    writeFileSync(path.join(stateDir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: self, machineName: 'here' }), { mode: 0o600 });
+    writeFileSync(path.join(stateDir, 'provider.json'), JSON.stringify({ address: url, machineId: self, machineName: 'here' }), { mode: 0o600 });
     const env = { ...process.env, SF_STATE_DIR: stateDir, SF_HOME_OVERRIDE: path.join(tmp, 'home'), SF_CREDSTORE: 'file' };
     const was = process.env.SF_STATE_DIR;
     process.env.SF_STATE_DIR = stateDir;

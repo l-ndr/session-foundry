@@ -15,7 +15,7 @@ delete process.env.CODEX_HOME;
 
 const { addAccount, findAccount, listAccounts, removeAccount, renameAccount } = await import('../src/accounts.js');
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { keyTag, nameTag } = await import('../src/remote/device.js');
 const { RemoteService } = await import('../src/remote/service.js');
@@ -89,24 +89,24 @@ test('sign-in prompts: the link, and Codex code, are found only once complete', 
 test('reports: each machine puts its accounts up encrypted, and they are read back', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB));
   let states = await checkAll(binaries);
   assert.deepEqual(states.map((s) => `${s.agent}/${s.account}:${s.state}`).sort(), ['claude/default:signed-out', 'codex/default:signed-out']);
   assert.ok(reportIsDue());
   writeFileSync(path.join(home, '.claude', 'fake-signed-in'), 'dev@example.test');
   states = await checkAll(binaries);
-  await sendReport(sb, keys, B, states);
+  await sendReport(api, keys, B, states);
   const row = fake.tables.sf_machines[0];
   assert.ok(row.accounts_at && !row.accounts.includes('dev@example.test'), 'stored encrypted');
   assert.ok(!reportIsDue(), 'not due right after');
-  const [m] = await readReports(sb, keys);
+  const [m] = await readReports(api, keys);
   assert.equal(m.machine, 'mini');
   const c = m.accounts.find((a) => a.agent === 'claude')!;
   assert.equal(c.state, 'signed-in');
   assert.equal(c.email, 'dev@example.test');
   // Another content key can't read it.
-  const [other] = await readReports(sb, deriveKeys(newContentKey()));
+  const [other] = await readReports(api, deriveKeys(newContentKey()));
   assert.equal(other.accounts.length, 0);
   assert.ok(other.problem);
 });
@@ -114,14 +114,14 @@ test('reports: each machine puts its accounts up encrypted, and they are read ba
 test('sign-in from another machine: Claude by link and code, Codex by device code', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: api(), keys, cfg: { address: 'https://sf.example.test', machineId: A } };
   const client = await new RemoteClient(conn).init();
   const mini = client.machine('mini');
   let reported = 0;
   const logs: string[] = [];
-  const svc = new RemoteService(sb(), keys, dkB, B, { binaries, log: (s) => logs.push(s), report: async () => void reported++ });
+  const svc = new RemoteService(api(), keys, dkB, B, { binaries, log: (s) => logs.push(s), report: async () => void reported++ });
   const pump = setInterval(() => void svc.tick().catch(() => undefined), 20);
   const look = (command: string, waitMs = 10_000) => replies(client, conn, { waitMs, pollMs: 20, only: [command], WebSocket: null });
   try {
@@ -205,9 +205,9 @@ test('sign-in from another machine: Claude by link and code, Codex by device cod
 test('sf upgrade --on: taken with remote control off, how it went comes back, other commands still refused', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: api(), keys, cfg: { address: 'https://sf.example.test', machineId: A } };
   const client = await new RemoteClient(conn).init();
   const mini = client.machine('mini');
   const { sealEvent } = await import('../src/remote/protocol.js');
@@ -219,11 +219,11 @@ test('sf upgrade --on: taken with remote control off, how it went comes back, ot
     new Promise<number>((resolve) => {
       ran.push(id);
       release = async (code) => {
-        if (code === 0) await sb().insert('sf_live', sealEvent(keys, dkB, B, id, upgradeOutcome({ from: '1.0.0', to: '1.1.0' }, { code: 0, output: 'Your Supabase project is up to date with this sf.\n' })));
+        if (code === 0) await api().call('live_send', { events: [sealEvent(keys, dkB, B, id, upgradeOutcome({ from: '1.0.0', to: '1.1.0' }, { code: 0, output: 'Your Supabase project is up to date with this sf.\n' }))] });
         resolve(code);
       };
     });
-  const svc = new RemoteService(sb(), keys, dkB, B, { binaries, upgrade });
+  const svc = new RemoteService(api(), keys, dkB, B, { binaries, upgrade });
   const pump = setInterval(() => void svc.tick().catch(() => undefined), 20);
   const look = (command: string, waitMs = 10_000) => replies(client, conn, { waitMs, pollMs: 20, only: [command], WebSocket: null });
   try {
@@ -259,7 +259,7 @@ test('sf upgrade --on: taken with remote control off, how it went comes back, ot
     const fourth = await client.toMachine(mini, { kind: 'upgrade' });
     remember(record(fourth, 'upgrade', {}));
     await new Promise((ok) => setTimeout(ok, 200));
-    await sb().insert('sf_live', sealEvent(keys, dkB, B, ran.at(-1)!, upgradeOutcome({ from: '1.1.0', to: '1.2.0' }, { code: 0, output: '' })));
+    await api().call('live_send', { events: [sealEvent(keys, dkB, B, ran.at(-1)!, upgradeOutcome({ from: '1.1.0', to: '1.2.0' }, { code: 0, output: '' }))] });
     markPosted(ran.at(-1)!);
     release(1);
     await new Promise((ok) => setTimeout(ok, 300));
@@ -335,12 +335,12 @@ test('an account taken off the list stays off, its folder stays, and adding it b
 test('accounts are renamed and taken off from another machine, with remote control on there', async () => {
   const fake = fakeSupabase();
   setSecret('refresh-token', 'rt');
-  const sb = () => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
+  const api = () => new Api({ address: 'https://sf.example.test' }, fake.impl);
   fake.tables.sf_machines.push(machine(B, 'mini', dkB), { id: A, name: 'laptop', platform: 'test', last_seen: new Date().toISOString() });
-  const conn = { sb: sb(), keys, cfg: { url: 'https://abc.supabase.co', anonKey: 'anon', machineId: A } };
+  const conn = { api: api(), keys, cfg: { address: 'https://sf.example.test', machineId: A } };
   const client = await new RemoteClient(conn).init();
   let reported = 0;
-  const svc = new RemoteService(sb(), keys, dkB, B, { binaries, report: async () => void reported++ });
+  const svc = new RemoteService(api(), keys, dkB, B, { binaries, report: async () => void reported++ });
   const ask = async (account: string, to?: string) => {
     const sent = await client.toMachine(client.machine('mini'), { kind: 'account', agent: 'claude', account, ...(to !== undefined && { to }) });
     remember(record(sent, 'account', { agent: 'claude', account }));

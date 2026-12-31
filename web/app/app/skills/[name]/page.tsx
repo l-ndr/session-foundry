@@ -29,7 +29,7 @@ export default kept(async function SkillPage({ params, searchParams }: { params:
       <>
         <Link href={here} className="link back"><Icon name="back" />{s.name}</Link>
         <PageHead title={old ? `Go back to version ${s.version}` : 'Edit skill'} sub={old ? 'Saving makes this the newest version. The others are kept.' : undefined} />
-        <Editor key={s.version} name={s.name} text={s.body} base={newest} back={here} />
+        <Editor key={s.version} name={s.name} text={s.body} revision={s.revision} back={here} />
       </>
     );
   }

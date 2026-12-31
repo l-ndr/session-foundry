@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.6.5';
+export const VERSION = '0.7.0';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every coding agent session (Claude Code, Codex) on every machine, in one place
@@ -23,7 +23,6 @@ Find, start and remove sessions:
   sf fork [id]            start a new session from an old one, in any agent or account
   sf rm <id>              move a session to the trash
   sf restore [id]         bring it back; alone, list the trash
-  sf local                your sessions as a web page, on this computer only: no account, no setup
 
 Work with running sessions, on any machine:
   sf inbox                what needs you and what is running
@@ -34,7 +33,9 @@ Work with running sessions, on any machine:
   sf attach <id>          sit at a session
 
 This machine:
-  sf login <address>      join, and start syncing. No project yet? Run sf-setup first
+  sf setup                set up a provider, where your sessions sync to, or --provider local: your
+                          sessions as a web page on this computer only, with no account
+  sf login <address>      join a provider, and start syncing. No address yet? Run sf setup first
   sf logout               leave, and undo everything sf set up here
   sf remote on|off        let your other machines and your agents use sf here, or not
   sf sync                 upload now; on|off for the background
@@ -82,12 +83,6 @@ Find and read sessions:
                               every session, or with an id that session's
   sf files <id> <path> [--json]
                               print one of them (a path, or the end of one, as sf files lists it)
-  sf local                    this computer's sessions as a web page, where you can also start, answer,
-                              stop and delete them. It needs no account and sends nothing anywhere: a
-                              database and the page run here, in about 600 MB of memory, until Ctrl-C.
-                              The first time takes a minute or two, and downloads the page's parts with
-                              npm. PORT=5000 sf local puts it at another port. For an agent:
-                              sf mcp --local
 
 Start and remove sessions:
   sf new <agent> [--account work] [--name "topic"] ["prompt"] [-y]
@@ -155,15 +150,28 @@ Work with running sessions, on any machine:
   --wait <minutes> waits for the outcome instead.
 
 This machine:
+  sf setup --provider <name, package or folder> [its own flags]
+                              set up a provider, or bring it up to date: sf installs its package with
+                              npm, asks before it runs a new version, and gives it the rest of the line
+                              (--help shows what it takes). A short name is one of sf's own, listed in
+                              docs/providers.md, and runs only if sf's repository built it. Anyone
+                              else's goes by its package's full name, or its folder. For a person at a
+                              terminal
+       --provider local       this computer's sessions as a web page, where you can also start, answer,
+                              stop and delete them. It needs no account and sends nothing anywhere: a
+                              database and the page run here, in about 600 MB of memory, until Ctrl-C.
+                              The first time takes a minute or two, and downloads the page's parts with
+                              npm. PORT=5000 in front of it chooses the port. For an agent:
+                              sf mcp --local
   sf login <address> [--email <you>]
-                              join this machine: sessionfoundry.ai, or <project-ref>.supabase.co for a
-                              project of your own. It asks for a one-time code, from sf trust machine on a
-                              machine that is in, from the website's Add a machine page, or from sf-setup,
+                              join this machine: sessionfoundry.ai, or the address that
+                              sf setup printed. It asks for a one-time code, from sf trust machine on a
+                              machine that is in, from the website's Add a machine page, or from sf setup,
                               and whether your other machines and your agents may use sf here. Then it
                               starts background sync and lists what is left to do. The first machine shows
                               a recovery code to save; after that, only a code from sf trust machine works
                               without it. --email, or Enter in place of a code, signs in with an emailed
-                              code, in a project of your own
+                              code, at a provider of your own
        [--web <address>]      instead, on a machine that is in: print a link that signs you in to the web
                               app on this computer, once (npm start in web/ does this for you)
   sf logout                   leave: stop background sync, turn remote control off, take sf's skill and
@@ -193,7 +201,7 @@ This machine:
                               remove whole transcripts from the cloud that their own machines still have
                               (--dry-run: only say how many. -y skips the question)
   sf upgrade                  update sf here, and repair its hooks and background sync. It says when the
-                              update also needs a newer Supabase project: then run sf-setup, once
+                              provider needs an update too, and how
        [--on <machine>]       update another of your machines instead; sf replies says how it went
        [--all]                every other machine, then this one (--wait <minutes>, --json)
   sf doctor [--json]          check this machine, and give the fix for anything that doesn't work or is
@@ -294,9 +302,10 @@ For agents:
                               give an agent here sf's commands as tools, over stdio, with this machine's
                               sign-in (claude mcp add sf -- sf mcp; codex mcp add sf -- sf mcp). Each tool
                               is the command of the same name, with the same inputs. The ones that only
-                              read are the sf-api Edge Function's too, for scripts (docs/agents.md)
+                              read are the provider's too, for scripts (docs/agents.md)
        --manager              also the saved skills, for the one session that manages the others
-       --local                this computer's sessions alone, with no account, while sf local runs
+       --local                this computer's sessions alone, with no account, while
+                              sf setup --provider local runs
                               (claude mcp add sf-local -- sf mcp --local)
   sf skills [--json]          the procedures your manager session saved, for it on any machine
   sf skills show <name> [<version>] [--json]
@@ -357,7 +366,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   new: ['account', 'name', 'on', 'dir', 'yes', ...REMOTE_WAIT],
   rm: ['yes', 'json'],
   restore: ['json'],
-  local: [],
+  setup: ['provider'],
   doctor: ['json'],
   upgrade: ['json', 'on', 'all', 'wait'],
   login: ['email', 'web'],
@@ -399,6 +408,7 @@ export const OPTIONS = {
   on: { type: 'string' },
   email: { type: 'string' },
   local: { type: 'boolean' },
+  provider: { type: 'string' },
   remove: { type: 'boolean' },
   manager: { type: 'boolean' },
   always: { type: 'boolean' },

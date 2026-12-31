@@ -10,8 +10,8 @@ account, on another machine, or in a different agent.
 
 It reads the transcripts Claude Code and Codex already write, so you keep
 running `claude`, `codex` or the VS Code extension as usual. Sync goes through
-a Supabase project you own. Secrets are removed on your machine before anything
-is uploaded. Your sessions are then stored readable in your project, so you can
+a [provider](docs/providers.md), such as a Supabase project you own. Secrets are removed on your machine
+before anything is uploaded. Your sessions are then stored readable there, so you can
 search them, and commands between your machines are encrypted and signed.
 
 > Status: early. Used every day across several machines. Runs on macOS, Linux and
@@ -44,7 +44,7 @@ version without a native release, install [Rust](https://rustup.rs) and run
 git clone https://github.com/l-ndr/session-foundry && cd session-foundry
 npm install && npm run build
 npm run native      # builds sf's small background program, or downloads it
-npm link            # puts `sf` and `sf-setup` on your PATH; then open a new terminal
+npm link            # puts `sf` on your PATH; then open a new terminal
 ```
 
 Or open Claude Code or Codex in the clone and say "set up Session Foundry": it
@@ -68,7 +68,7 @@ sf rm <id>                  # trash a local file for 7 days or hide a cloud sess
 sf restore [id]             # bring it back; alone, it lists the trash
 ```
 
-**In a browser.** `sf local` opens the same sessions as a web page: read and
+**In a browser.** `sf setup --provider local` opens the same sessions as a web page: read and
 search them, start new ones, write to them, allow what they ask, stop and delete
 them. It needs no account: a database runs on your computer while it does, in
 about 600 MB of memory, and sends nothing anywhere. An agent can do the same
@@ -101,14 +101,15 @@ them. The first saves the WhatsApp chats you pick, on a Mac. [Use one, or make o
 `sf login sessionfoundry.ai` and type the code. The rest of this section is for a
 project of your own.
 
-**First machine.** Create a dedicated [Supabase](https://supabase.com/dashboard) project
+**First machine.** sf syncs through a provider: a server at an address, which keeps your sessions.
+This one is a database of your own; [others](docs/providers.md) work the same way. Create a dedicated [Supabase](https://supabase.com/dashboard) project
 (the free plan is fine). The sign-up allowlist applies to the entire project. Run
 
 ```sh
-sf-setup
+sf setup --provider supabase
 ```
 
-It asks for a Supabase [access token](https://supabase.com/dashboard/account/tokens),
+sf downloads that provider's setup program, and asks before it runs it. The program asks for a Supabase [access token](https://supabase.com/dashboard/account/tokens),
 which project to use and your email, and sets the project up so that only you can
 use it. Then it shows the `sf login` command that signs this machine in, and a
 one-time code for it. `sf login` shows a recovery code: save it. You need it only
@@ -122,7 +123,7 @@ to add a machine when you have none at hand.
 
    ```sh
    npm install -g session-foundry
-   sf login <project-ref>.supabase.co
+   sf login <project-ref>.supabase.co/functions/v1/sf-api
    ```
 
    Or paste the line it also prints into Claude Code or Codex there, which does
@@ -149,8 +150,8 @@ session from any machine, even when the other one is off.
 [You can send more or less](docs/how-it-works.md#what-goes-up).
 
 **Update** with `sf upgrade` here, which also repairs sf's hooks and background sync, or `sf upgrade --all` for every machine
-(`sf replies --wait 15` shows how each went). When an update also needs a newer
-Supabase project, sf says so: run `sf-setup` again, once, on any machine.
+(`sf replies --wait 15` shows how each went). When your provider needs an update
+too, sf says so, with the command: run it once, on any machine.
 
 ## Work on other machines
 
@@ -219,7 +220,7 @@ Your sessions are not touched. What you uploaded stays in your Supabase project,
 and the machine stays in `sf machines`, offline. sf's own folder stays too:
 `~/Library/Application Support/session-foundry` on a Mac,
 `~/.local/state/session-foundry` on Linux, `%LOCALAPPDATA%\session-foundry` on
-Windows. If you let `sf-setup` keep your Supabase access token, revoke it
+Windows. If you let the setup keep your Supabase access token, revoke it
 [in Supabase](https://supabase.com/dashboard/account/tokens).
 
 ## More
@@ -228,6 +229,7 @@ All of this is on the [documentation site](https://l-ndr.github.io/session-found
 
 - [How sf works](docs/how-it-works.md): what goes up, what runs in the
   background, search, and working on other machines.
+- [Providers](docs/providers.md): where your sessions sync to, and how to make a provider of your own.
 - [sf for agents](docs/agents.md): the MCP server, the API, and saving chats and
   cloud sessions.
 - [Teams](docs/teams.md): sharing sessions with others.

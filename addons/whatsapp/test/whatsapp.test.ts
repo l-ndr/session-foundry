@@ -154,16 +154,14 @@ test('only a person at a terminal chooses a chat', { skip }, () => {
   assert.deepEqual(JSON.parse(sf('whatsapp', '--json').stdout).map((c: any) => [c.name, c.kind, c.saved]), [['Ana', 'person', true], ['Allotment', 'group', true], ['Bank', 'person', false]]);
 });
 
-test('every message goes up under its turn, redacted, and only to a project that keeps chats out of teams', { skip }, async () => {
+test('every message goes up under its turn, redacted', { skip }, async () => {
   const token = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
   say(1, 'them', 201, `use ${token}`);
   const fake = fakeSupabase();
-  let version = '21';
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
-    if (req.url!.endsWith('/rpc/sf_setup_version')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(version));
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+    const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
     res.writeHead(r.status, { 'content-type': 'application/json' }).end(Buffer.from(await r.arrayBuffer()));
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -175,9 +173,6 @@ test('every message goes up under its turn, redacted, and only to a project that
     // --sync, as the scheduled check runs it.
     const sync = () => new Promise<string>((ok) => execFile(BIN!, ['--sync', state], { env: { ...process.env, SHELL: '/bin/sh', SF_NODE: process.execPath } }, (_e, out, err) => ok(out + err)));
     const rows = () => (fake.tables.sf_messages ?? []) as any[];
-    await sync();
-    assert.deepEqual((fake.tables.sf_sessions as any[]).map((s) => s.agent), ['claude'], 'an older project gets the fork, and no chat');
-    version = '22';
     const said = await sync();
     const chat = (fake.tables.sf_sessions as any[]).find((s) => s.native_id === ids.ana);
     assert.ok(chat, said + (existsSync(path.join(state, 'daemon.log')) ? readFileSync(path.join(state, 'daemon.log'), 'utf8') : ''));

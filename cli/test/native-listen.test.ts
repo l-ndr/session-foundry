@@ -9,10 +9,10 @@ import type { Duplex } from 'node:stream';
 import { test } from 'node:test';
 
 /**
- * sf-check waits for commands through Supabase Realtime (cli/native/src/listen.rs)
+ * sf-check waits for commands through the provider's live updates (cli/native/src/listen.rs)
  * instead of asking once a minute, and keeps waiting while the machine is idle.
- * These tests run it against a fake Realtime server on loopback: it must join
- * this machine's private channel with the login's token, start Node's look for
+ * These tests run it against a fake live server on loopback: it must join
+ * this machine's topic with the ticket the provider gives, start Node's look for
  * commands on each nudge and for replies a hook left, keep running the
  * scheduled check meanwhile, end only when the connection drops, and fall back
  * to what the check asked for once when the channel is refused.
@@ -26,6 +26,7 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 const { setSecret, getSecret } = await import('../src/sync/credstore.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
+const { asked } = await import('./fake-api.js');
 const { realtimeRefused } = await import('../src/remote/terminal.js');
 
 const BIN = nativeCheck();
@@ -39,7 +40,7 @@ interface Frame {
   ref: string | null;
 }
 
-/** A WebSocket server, just enough to speak Realtime's JSON protocol with one client. */
+/** A WebSocket server, just enough to speak the frames of api/openapi.json with one client. */
 function realtime(server: Server, onJoin: (f: Frame) => { status: 'ok' | 'error'; response?: any }) {
   const got: Frame[] = [];
   let socket: Duplex | undefined;
@@ -85,7 +86,7 @@ async function serve(onJoin: Parameters<typeof realtime>[1]) {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const raw = Buffer.concat(chunks).toString();
-    const r = await fake.impl(`http://x${req.url}`, { method: req.method, body: raw || undefined } as any);
+    const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: raw || undefined } as any);
     res.writeHead(r.status, { 'content-type': 'application/json' });
     res.end(Buffer.from(await r.arrayBuffer()));
   });
@@ -109,7 +110,7 @@ function state(name: string, url: string) {
   process.env.SF_STATE_DIR = dir;
   mkdirSync(path.join(dir, 'terminals'), { recursive: true, mode: 0o700 });
   mkdirSync(path.join(dir, 'outbox'), { recursive: true });
-  writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId: MACHINE }), { mode: 0o600 });
+  writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ address: url, machineId: MACHINE }), { mode: 0o600 });
   writeFileSync(path.join(dir, 'remote.json'), JSON.stringify({ enabled: true, terminals: true }));
   writeFileSync(path.join(dir, 'terminals', 'claude-abc'), JSON.stringify({ state: 'idle' }));
   setSecret('refresh-token', 'rt');
@@ -149,13 +150,13 @@ async function until(what: string, ok: () => boolean, ms = 8000) {
   }
 }
 
-test('waits for commands through Realtime, idle or not, until the connection drops', { skip }, async () => {
+test('waits for commands through live updates, idle or not, until the connection drops', { skip }, async () => {
   const sv = await serve(() => ({ status: 'ok' }));
   const s = state('ok', sv.url);
   // The once-a-minute ask (peek) is what starts it on an idle machine.
   const p = listen(s, { SF_LOOK: '', SF_PEEK: '1' });
   try {
-    // Joined this machine's private channel with the login's access token.
+    // Joined this machine's topic with the ticket.
     await until('the join', () => sv.rt.got.some((f) => f.event === 'phx_join'));
     const join = sv.rt.got.find((f) => f.event === 'phx_join')!;
     assert.equal(join.topic, `realtime:sf:${MACHINE}`);
@@ -193,7 +194,7 @@ test('waits for commands through Realtime, idle or not, until the connection dro
     // the next check starts it again.
     sv.rt.o.mute = true;
     assert.equal(await Promise.race([p.done, new Promise((r) => setTimeout(() => r('still running'), 20_000))]), 0);
-    assert.match(p.log(), /stopped waiting for commands \(Realtime stopped answering\)/);
+    assert.match(p.log(), /stopped waiting for commands \(live updates stopped answering\)/);
     assert.equal(existsSync(path.join(s.dir, 'listen.lock')), false);
   } finally {
     p.kill();
@@ -251,14 +252,14 @@ test("looks less often at a reply Node couldn't pass on, and not at a background
   }
 });
 
-test('falls back to one look when the channel is refused, and leaves Realtime alone for a while', { skip }, async () => {
+test('falls back to one look when the channel is refused, and leaves live updates alone for a while', { skip }, async () => {
   const sv = await serve(() => ({ status: 'error', response: { reason: 'Unauthorized: You do not have permissions to read from this Channel topic' } }));
   const s = state('refused', sv.url);
   try {
     const p = listen(s);
     assert.equal(await p.done, 0);
     assert.deepEqual(s.calls(), ['1'], 'looked once, as before');
-    assert.match(p.log(), /refused the channel: Unauthorized/);
+    assert.match(p.log(), /live updates refused this machine: Unauthorized/);
     assert.ok(existsSync(path.join(s.dir, 'realtime-off')));
     assert.match(realtimeRefused() ?? '', /Unauthorized/, 'sf remote shows why');
     assert.equal(realtimeRefused(Date.now() + 31 * 60_000), undefined);
@@ -273,7 +274,7 @@ test('falls back to one look when the channel is refused, and leaves Realtime al
   }
 });
 
-test('Realtime is tried again within minutes when only the network was down', { skip }, async () => {
+test('live updates are tried again within minutes when only the network was down', { skip }, async () => {
   const sv = await serve(() => ({ status: 'ok' }));
   const s = state('down', sv.url);
   sv.close();
@@ -305,7 +306,7 @@ test('a look that found another run at work is made again once that one ends', {
   }
 });
 
-test('without Realtime, asks once a minute whether a command waits, and starts Node only if one does', { skip }, async () => {
+test('without live updates, asks once a minute whether a command waits, and starts Node only if one does', { skip }, async () => {
   const sv = await serve(() => ({ status: 'error', response: { reason: 'Realtime is off' } }));
   const s = state('peek', sv.url);
   try {
@@ -317,18 +318,18 @@ test('without Realtime, asks once a minute whether a command waits, and starts N
     assert.deepEqual(s.calls(), [], 'nothing queued: Node never started');
     const peek = Number(/^peek\t(\d+)$/m.exec(readFileSync(path.join(s.dir, 'schedule'), 'utf8'))![1]);
     assert.ok(peek > Date.now() + 50_000, 'the next ask is a minute away');
-    const asks = sv.fake.requests.filter((r) => r.url.startsWith('/rest/v1/sf_commands')).length;
-    assert.equal(sv.fake.requests.filter((r) => r.url.startsWith('/auth/')).length, 1);
+    const asks = asked(sv.fake.requests).filter((op) => op === 'beat').length;
+    assert.equal(asked(sv.fake.requests).filter((op) => op === 'login_renew').length, 1);
     sv.fake.tables.sf_commands.push({ id: 'c1', target_machine: MACHINE, status: 'queued' });
     assert.equal(await run(), 0);
     assert.deepEqual(s.calls(), ['1'], 'a command waits: Node looks (SF_LOOK only)');
-    assert.equal(sv.fake.requests.filter((r) => r.url.startsWith('/rest/v1/sf_commands')).length, asks + 1);
+    assert.equal(asked(sv.fake.requests).filter((op) => op === 'beat').length, asks + 1);
     // The second run used the saved access token: still only one sign-in refresh.
-    assert.equal(sv.fake.requests.filter((r) => r.url.startsWith('/auth/')).length, 1);
+    assert.equal(asked(sv.fake.requests).filter((op) => op === 'login_renew').length, 1);
     // Remote control off: it still asks, since updates and sign-ins from your machines come either way.
     writeFileSync(path.join(s.dir, 'remote.json'), JSON.stringify({ enabled: false }));
     assert.equal(await run(), 0);
-    assert.equal(sv.fake.requests.filter((r) => r.url.startsWith('/rest/v1/sf_commands')).length, asks + 2);
+    assert.equal(asked(sv.fake.requests).filter((op) => op === 'beat').length, asks + 2);
   } finally {
     sv.close();
   }

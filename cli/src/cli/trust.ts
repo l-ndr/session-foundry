@@ -6,6 +6,7 @@
  */
 import { bold, dim, table, yellow } from '../render.js';
 import { relativeTime, shellQuote, stripControl as safe } from '../util.js';
+import { refused } from '../sync/api.js';
 import type { Connection } from '../sync/connect.js';
 import { machineNames, trustedMachines } from '../remote/device.js';
 import { vouchedFor } from '../remote/browser.js';
@@ -33,26 +34,22 @@ interface Scope {
 
 const narrowed = (s: Scope | null) => (s ? `only ${[s.projects && `projects ${s.projects.join(', ')}`, s.actions?.join(', ')].filter(Boolean).join('; ')}` : undefined);
 
-type Machine = { id: string; platform: string; last_seen: string; revoked_at: string | null };
-
 /** Everything that has access. The machines cut off before are apart: they have none, but their name still finds them (remove). */
 export async function access(conn: Connection): Promise<{ list: Access[]; revoked: { id: string; name: string }[] }> {
-  const mine = `owner_id=eq.${await conn.sb.userId()}`;
-  const [names, trusted, machines, browsers, tokens, [ring]] = await Promise.all([
-    machineNames(conn.sb, conn.keys),
-    trustedMachines(conn.sb, conn.keys),
-    conn.sb.selectAll<Machine>('sf_machines', `select=id,platform,last_seen,revoked_at&${mine}&order=last_seen.desc,id.asc`),
-    conn.sb.selectAll<{ id: string; name: string; machine_id: string; sig: string; created_at: string }>('sf_browsers', `select=id,name,machine_id,sig,created_at&${mine}&removed_at=is.null&order=created_at.desc,id.asc`),
-    // The database shows a person their own tokens alone.
-    conn.sb.selectAll<{ id: string; name: string; created_at: string; last_used_at: string | null; scope: Scope | null; app: string | null }>('sf_tokens', 'select=id,name,created_at,last_used_at,scope,app&order=created_at.desc,id.asc'),
-    conn.sb.select<{ created_at: string; rotated_at: string | null }>('sf_keyring', `select=created_at,rotated_at&${mine}`),
+  const [names, trusted, machines, { browsers, tokens }, { keyring: ring }] = await Promise.all([
+    machineNames(conn.api, conn.keys),
+    trustedMachines(conn.api, conn.keys),
+    conn.api.all('machines', { fields: ['platform', 'last_seen', 'revoked_at'] }),
+    // A provider without these lets nothing in but machines.
+    conn.api.has('trust').then((has) => (has ? conn.api.call('trust', {}) : { browsers: [], tokens: [] })),
+    conn.api.call('keyring_show', {}),
   ]);
   const nameOf = (id: string) => names.get(id) ?? id.slice(0, 8);
   const list: Access[] = [];
-  for (const m of machines.filter((m) => !m.revoked_at)) {
-    // Where the database keeps the chats saved from apps: it signs in nowhere, and removing it ends the saving.
-    if (m.platform === 'web') list.push({ id: m.id, name: 'web', kind: 'machine', access: 'none', note: 'keeps the chats you save from apps', letInBy: null, since: null, lastUsed: m.last_seen });
-    else list.push({ id: m.id, name: nameOf(m.id), kind: 'machine', access: 'full', letInBy: null, since: null, lastUsed: m.last_seen, ...(m.id === conn.cfg.machineId && { thisMachine: true as const }) });
+  for (const m of machines.filter((m) => !m.revoked_at).sort((a, b) => (b.last_seen ?? '').localeCompare(a.last_seen ?? ''))) {
+    // Where the provider keeps the chats saved from apps: it signs in nowhere, and removing it ends the saving.
+    if (m.platform === 'web') list.push({ id: m.id, name: 'web', kind: 'machine', access: 'none', note: 'keeps the chats you save from apps', letInBy: null, since: null, lastUsed: m.last_seen ?? null });
+    else list.push({ id: m.id, name: nameOf(m.id), kind: 'machine', access: 'full', letInBy: null, since: null, lastUsed: m.last_seen ?? null, ...(m.id === conn.cfg.machineId && { thisMachine: true as const }) });
   }
   const apps = new Map(tokens.flatMap((t) => (t.app ? [[t.app, t] as const] : [])));
   for (const b of browsers) {
@@ -63,7 +60,7 @@ export async function access(conn: Connection): Promise<{ list: Access[]; revoke
     else list.push({ ...base, access: 'control', letInBy: nameOf(b.machine_id) });
   }
   for (const t of tokens.filter((t) => !t.app || !browsers.some((b) => b.id === t.app))) {
-    list.push({ id: t.id, name: safe(t.name), kind: 'token', access: 'read', ...(t.scope && { note: narrowed(t.scope) }), letInBy: null, since: t.created_at, lastUsed: t.last_used_at });
+    list.push({ id: t.id, name: safe(t.name), kind: 'token', access: 'read', ...(t.scope && { note: narrowed(t.scope as Scope) }), letInBy: null, since: t.created_at, lastUsed: t.last_used_at ?? null });
   }
   // It opens the key your machines share, for whoever is signed in as you.
   if (ring) list.push({ id: 'recovery', name: 'recovery code', kind: 'recovery', access: 'full', note: 'with a sign-in of yours', letInBy: null, since: ring.rotated_at ?? ring.created_at, lastUsed: null });
@@ -130,30 +127,30 @@ async function token(conn: Connection, name: string, v: Pick<Flags, 'project' | 
   const listed = (x: string) => x.split(',').map((y) => y.trim()).filter(Boolean);
   const actions = v.action === undefined ? undefined : listed(v.action).map((a) => (a.startsWith('sf:') ? a : `sf:${a}`));
   const scope: Scope | undefined = v.project || actions ? { ...(v.project && { projects: listed(v.project) }), ...(actions && { actions }) } : undefined;
-  const made = await conn.sb.invoke<{ name: string; token: string }>('sf-api/tokens', { name, ...(scope && { scope }) });
-  const api = `${conn.cfg.url.replace(/\/$/, '')}/functions/v1/sf-api`;
+  const made = await conn.api.call('trust_token', { name, ...(scope && { scope: { ...scope } }) });
+  const base = await conn.api.base();
   // One that may only save is for cloud sessions, which send their telemetry; it could read nothing for an agent.
   const use =
     actions?.join() === 'sf:SaveSession'
-      ? `To have Claude Code's cloud sessions saved, add to the cloud environment's variables:\n${cloudVariables(api)}and to its allowed domains: ${new URL(api).host}\n`
-      : `To add it to an agent:\n  claude mcp add --transport http sf ${api}/mcp --header "Authorization: Bearer <token>"\n`;
+      ? `To have Claude Code's cloud sessions saved, add to the cloud environment's variables:\n${cloudVariables(base)}and to its allowed domains: ${new URL(base).host}\n`
+      : `To add it to an agent:\n  claude mcp add --transport http sf ${base}mcp --header "Authorization: Bearer <token>"\n`;
   process.stdout.write(`${made.token}\n\nShown once; keep it like a password. ${use}To remove it: sf trust rm ${shellQuote(made.name)}\n`);
 }
 
-/** What makes Claude Code send a cloud session's conversation to sf-api (docs/agents.md). */
-const cloudVariables = (api: string) =>
+/** What makes Claude Code send a cloud session's conversation to the provider (docs/agents.md). */
+const cloudVariables = (base: string) =>
   [
     'CLAUDE_CODE_ENABLE_TELEMETRY=1',
     'OTEL_LOGS_EXPORTER=otlp',
     'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
-    `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=${api}/telemetry`,
+    `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=${base}telemetry`,
     'OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer <token>',
     'OTEL_LOG_USER_PROMPTS=1',
     'OTEL_LOG_ASSISTANT_RESPONSES=1',
     'OTEL_LOG_TOOL_DETAILS=1',
   ].map((l) => `  ${l}\n`).join('');
 
-/** What removing a machine ends besides it, since Supabase can't end one sign-in alone. */
+/** What removing a machine ends besides it: nothing can tell which sign-in is that machine's, so none but this one stays. */
 const EVERY_OTHER = 'every other sign-in of yours: your other machines, every API token, the apps you connected and the web app';
 
 /**
@@ -170,25 +167,20 @@ export async function remove(conn: Connection, name: string, ask = confirm) {
   const again = one ? undefined : revoked.find(is);
   if (!one && !again) die(`Nothing named "${name}" has access. sf trust lists what has.`);
   if (one?.kind === 'recovery') die('There is always one recovery code. sf trust recovery makes a new one, and the old one stops working.');
-  if (one?.kind === 'token') await conn.sb.remove('sf_tokens', `id=eq.${one.id}`);
-  else if (one && one.kind !== 'machine') {
-    // An app's token goes with it: without it, the app can't even read.
-    if (one.kind === 'app') await conn.sb.remove('sf_tokens', `app=eq.${one.id}`);
-    await conn.sb.rpc('app_browser_remove', { p_id: one.id });
-  } else return revokeMachine(conn, one ?? again!, Boolean(again), ask);
+  if (!one || one.kind === 'machine') return revokeMachine(conn, one ?? again!, ask);
+  await conn.api.call('trust_rm', { kind: one.kind, id: one.id });
   process.stdout.write(`Removed ${one.name}. It has no access any more.\n`);
 }
 
 /**
  * The machine is cut off for good, and every other sign-in ends, at once
- * (the database asks whether a sign-in is still there, sf_session_live).
+ * (the provider refuses one that was ended from that moment).
  */
-async function revokeMachine(conn: Connection, m: { id: string; name: string }, again: boolean, ask: typeof confirm) {
+async function revokeMachine(conn: Connection, m: { id: string; name: string }, ask: typeof confirm) {
   if (m.id === conn.cfg.machineId) die('That is this machine; use sf logout here instead.');
   if (!(await ask(`Remove "${m.name}"? It is cut off for good, and this ends ${EVERY_OTHER}. Afterwards, run sf login on the machines you keep and make new tokens.`))) die('cancelled');
-  if (!again) await conn.sb.update('sf_machines', `id=eq.${m.id}`, { revoked_at: new Date().toISOString() });
-  // Supabase can't end one specific machine's sign-in, so end all others. If this fails, the same command does it again.
-  await conn.sb.signOutOthers().catch((err) => die(`"${m.name}" is removed, but it and your other sign-ins are not ended yet (${(err as Error).message}). Run this again.`));
+  // One call does both, and does again what an earlier one left. Without an answer, nobody knows how far it got.
+  await conn.api.call('machines_rm', { id: m.id }).catch((err) => die(refused(err) ? (err as Error).message : `"${m.name}" may be removed, but it and your other sign-ins are perhaps not ended yet (${(err as Error).message}). Run this again.`));
   process.stdout.write(
     `Removed "${m.name}" and ended ${EVERY_OTHER}.\n` +
       `Run sf login on the machines you keep, and make new tokens (sf trust token).\n` +

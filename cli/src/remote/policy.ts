@@ -4,10 +4,10 @@ import { makeStateDir, sfStateDir, writeJson } from '../util.js';
 
 /**
  * What this machine accepts from other machines and from teammates, beyond
- * looking after the machine itself. It lives in a local file, not in Supabase,
+ * looking after the machine itself. It lives in a local file, not in the cloud,
  * so nothing in the cloud can loosen it. Updating sf and signing agent
  * accounts in (MANAGE in protocol.ts) need no consent here: every machine
- * signed in to your project takes them from your other machines, signed, so
+ * signed in as you takes them from your other machines, signed, so
  * one machine can look after all of them.
  *
  * The database also keeps what a machine's owner offers a team

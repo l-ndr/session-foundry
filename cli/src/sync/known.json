@@ -1,0 +1,7 @@
+{
+  "why": "What sf still knows of one provider by name: how sf found it before it asked every provider for its address. Read by cli/native/src/api.rs too. It goes when nobody signs in with those any more.",
+  "settings": "supabase.json",
+  "host": ".supabase.co",
+  "path": "/functions/v1/sf-api",
+  "setup": "sf setup --provider supabase"
+}

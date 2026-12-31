@@ -1,22 +1,23 @@
 /**
  * `sf team`: teams, members, groups, roles, projects, single sessions,
  * guardrails, team machines and grants.
- * This is only a front end: every change and every check is a function in the
- * database (setup/supabase/schema.sql, sf_permission_*), which decides who may do
- * what, refuses escalation and self-service, and writes the audit log. sf
- * itself checks nothing, so the API, MCP and the web app get the same answers.
+ * This is only a front end: every change and every check is the provider's
+ * (the team operations of the sf API), which decides who may do what, refuses
+ * escalation and self-service, and writes the audit log. sf itself checks
+ * nothing, so agents' tools and the web app get the same answers.
  *
- * One thing is not the database's to give: that a machine takes teammates'
- * commands. The database keeps what its owner offers the team; the machine
+ * One thing is not the provider's to give: that a machine takes teammates'
+ * commands. It keeps what the machine's owner offers the team; the machine
  * agrees itself (remote/policy.ts), which takes the owner's keys. So put
- * machine and rm machine, once the database has answered, write that here
+ * machine and rm machine, once the provider has answered, write that here
  * when the machine is this one, and else send it there as a signed command.
  */
 import { readFileSync } from 'node:fs';
+import type { Operation, Operations } from '../../api/types.js';
 import { countOf, printJson, type Flags } from './cli/common.js';
 import { loginCommand } from './invite.js';
 import type { Connection } from './sync/connect.js';
-import { SupabaseError } from './sync/supabase.js';
+import { ApiError } from './sync/api.js';
 import { loadPolicy, savePolicy, teamConsent, teamLets } from './remote/policy.js';
 import { bold, cyan, dim, green, red, table, yellow } from './render.js';
 import { isCloudId, stripControl as safe } from './util.js';
@@ -48,22 +49,20 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
   const [sub, ...args] = rest;
   const machine = conn.cfg.machineId;
 
-  /** One database function; its refusals and errors become sf's own message. */
-  const call = async (fn: string, body: Record<string, unknown>): Promise<any> => {
-    let out: any;
+  type TeamOperation = Extract<Operation, 'team' | `team_${string}`>;
+  /** One operation; a refusal becomes sf's own message. */
+  const call = async <K extends TeamOperation>(op: K, body: Operations[K][0]): Promise<any> => {
     try {
-      out = await conn.sb.rpc(fn, body);
+      return await conn.api.call(op, body);
     } catch (err) {
-      if (!(err instanceof SupabaseError)) throw err;
-      die(err.message.replace(/^Supabase \w+ \S+: /, '').replace(/^sf_(not_found|invalid|denied): /, ''));
+      if (!(err instanceof ApiError)) throw err;
+      die(err.code === 'denied' ? `${err.message} sf team --team shows who may grant it.` : err.message);
     }
-    if (out?.error) die(`${out.error} sf team --team shows who may grant it.`);
-    return out;
   };
   /** --team, or the one team you're in. */
   const team = async (): Promise<string> => {
     if (v.team) return String(v.team);
-    const mine = (await call('sf_permission_ls', {})).teams as { team: string }[];
+    const mine = (await call('team', {})).teams as { team: string }[];
     if (mine.length === 1) return mine[0].team;
     die(mine.length ? `You are in ${mine.length} teams (${mine.map((t) => t.team).join(', ')}): say which with --team.` : 'You are in no team. sf team put team <name> makes one.');
   };
@@ -81,10 +80,10 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       const email = args[0] ?? '';
       if (!email.includes('@')) die('usage: sf team invite <email> [--team <team>]');
       const t = await team();
-      const out = await call('sf_permission_member', { team_name: t, who: email, machine });
+      const out = await call('team_invite', { team: t, email, machine });
       return done(
         out,
-        `Invited ${out.invited} to ${t} until ${String(out.until).slice(0, 10)}. They can now make an account on this Supabase project (${loginCommand(conn.cfg)}), ` +
+        `Invited ${out.invited} to ${t} until ${String(out.until).slice(0, 10)}. They can now make an account there (${loginCommand(conn.cfg)}), ` +
           `and join with: sf team join ${t}`,
       );
     }
@@ -105,8 +104,8 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       const t = await team();
       const broad = sub === 'grant' && (role === 'Owner' || role === 'Admin');
       if (broad && !v.yes && !(await confirm(`${role} can do everything in ${t}${role === 'Admin' ? ' but billing' : ''}, for ${who}. Grant it?`))) die('Nothing changed (--yes grants without asking).');
-      const until = v.until === undefined ? null : (untilTime(String(v.until)) ?? die('--until is a time (2027-01-31T18:00) or a length from now (90m, 12h, 7d)'));
-      const out = await call('sf_permission_grant', { team_name: t, who, role_name: role, on_scope: String(v.on), machine, undo: sub === 'revoke', until });
+      const until = v.until === undefined ? undefined : (untilTime(String(v.until)) ?? die('--until is a time (2027-01-31T18:00) or a length from now (90m, 12h, 7d)'));
+      const out = await call('team_grant', { team: t, who, role, on: String(v.on), machine, undo: sub === 'revoke', until });
       const ends = out.until ? `, until ${String(out.until).slice(0, 16).replace('T', ' ')} UTC` : '';
       return done(out, sub === 'grant' ? `${who} now has ${role} on ${v.on} in ${t}${ends}.` : `${who} no longer has ${role} on ${v.on} in ${t}.`);
     }
@@ -115,7 +114,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       const [action, resource] = args;
       if (!action || !resource) die('usage: sf team check [--as <email>] <action> <resource>, such as sf:ReadTranscript session/<id>');
       const res = resource.startsWith('sfn:') ? resource : `sfn:${await team()}:${await sessionId(resource)}`;
-      const out = await call('sf_permission_check', { act: action.startsWith('sf:') ? action : `sf:${action}`, res, as_email: v.as ?? null });
+      const out = await call('team_check', { action: action.startsWith('sf:') ? action : `sf:${action}`, resource: res, as: v.as });
       if (v.json) return printJson(out);
       const colour = out.decision === 'ALLOW' ? green : out.decision === 'DENY' ? red : yellow;
       process.stdout.write(`${colour(out.decision)} ${out.action} on ${out.resource}${out.sid ? dim(` (from ${out.sid})`) : ''}\n`);
@@ -127,7 +126,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     case 'log': {
       const t = await team();
       const n = countOf(v.n, 50);
-      const rows = await call('sf_permission_log', { team_name: t, n });
+      const { entries: rows } = await call('team_log', { team: t, limit: n });
       if (v.json) return printJson(rows);
       if (!rows.length) return void process.stdout.write('Nothing logged yet.\n');
       process.stdout.write(
@@ -157,26 +156,26 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     try {
       return `session/${inCloud(conn, await sessionById(id))}`;
     } catch {
-      return resource; // the database says what it is, or that there is none
+      return resource; // the provider says what it is, or that there is none
     }
   }
 
   /** Shares one of your sessions with the team, or ends that; and what to say of it. */
   async function share(t: string, id: string, on: boolean): Promise<[unknown, string]> {
-    const out = await call('sf_permission_session', { team_name: t, session: (await sessionId(`session/${id}`)).slice('session/'.length), machine, share: on });
+    const out = await call('team_put_session', { team: t, session: (await sessionId(`session/${id}`)).slice('session/'.length), machine, share: on });
     if (on) return [out, `${id} is shared with ${t}: whoever has a role on ${out.project ? `project ${out.project} or ` : ''}the whole team can read all of it, later messages too. sf team rm session ${id} ends that.`];
     return [out, out.team ? `${id} is no longer shared by itself, but its folder or machine is ${out.team}'s, so the team still sees it.` : `${id} is yours alone again.`];
   }
 
   /** Accepts an invite: only the invited person can. */
   async function join(t: string) {
-    const out = await call('sf_permission_member', { team_name: t, who: 'me', machine });
+    const out = await call('team_join', { team: t, machine });
     return done(out, out.already ? `You are already in ${t}.` : `Joined ${t}. Your sessions in its shared folders are now the team's. sf team --team ${t} shows those folders, which its Owners and Admins choose.`);
   }
 
   async function put(kind: string, name: string, file?: string) {
     if (kind === 'team') {
-      const out = await call('sf_permission_team', { team_name: name, machine, base: v.base ?? null, domain: v.domain ?? null });
+      const out = await call('team_put_team', { team: name, machine, base: v.base, domain: v.domain });
       return done(
         out,
         out.created
@@ -186,7 +185,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     }
     const t = await team();
     if (kind === 'group') {
-      const out = await call('sf_permission_group', { team_name: t, group_name: name, machine, parent: v.parent ?? null, add_members: list(v.member), remove_members: [] });
+      const out = await call('team_put_group', { team: t, group: name, machine, parent: v.parent, add: list(v.member) });
       return done(out, `Group ${name} in ${t}${v.parent ? `, inside ${v.parent}` : ''}${v.member ? `; added ${list(v.member).join(', ')}` : ''}.`);
     }
     if (kind === 'role' || kind === 'policy') {
@@ -206,15 +205,15 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       doc[field] ??= name;
       if (doc[field] !== name) die(`The file names the ${kind} ${doc[field]}, not ${name}.`);
       if (kind === 'policy') {
-        const out = await call('sf_permission_policy', { team_name: t, doc, machine });
+        const out = await call('team_put_policy', { team: t, policy: doc, machine });
         return done(out, `Guardrail ${out.policy} in ${t} denies, for everyone in it: ${out.denies.join(', ')} (where its conditions hold).`);
       }
-      const out = await call('sf_permission_role', { team_name: t, doc, machine });
+      const out = await call('team_put_role', { team: t, role: doc, machine });
       const does = [out.actions.length && `allows ${out.actions.length} ${out.actions.length === 1 ? 'action' : 'actions'}: ${out.actions.join(', ')}`, out.denies.length && `denies ${out.denies.join(', ')}`];
       return done(out, `Role ${out.role} in ${t} ${does.filter(Boolean).join('; and ')}.`);
     }
     if (kind === 'machine') {
-      const out = await call('sf_permission_machine', { team_name: t, machine_name: name, machine, join_team: true, commands: onOff('commands', v.commands, die), start: onOff('start', v.start, die) });
+      const out = await call('team_put_machine', { team: t, name, machine, join: true, commands: onOff('commands', v.commands, die), start: onOff('start', v.start, die) });
       const lets = teamLets(out);
       const told = await agree(out);
       const head = `${out.machine} is ${t}'s now: its sessions (${out.sessions}) are the team's.`;
@@ -233,39 +232,39 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     const repos = list(v.repo);
     const machines = list(v.machine);
     if (!repos.length && !machines.length) die('usage: sf team put project <name> --repo <folder pattern,...> [--machine <machine pattern,...>]');
-    const out = await call('sf_permission_project', { team_name: t, project_name: name, machine, repos, machines });
+    const out = await call('team_put_project', { team: t, project: name, machine, repos, machines });
     return done(out, `Project ${name} in ${t}: ${out.sessions} ${out.sessions === 1 ? 'session' : 'sessions'} of its members are in it now.`);
   }
 
   async function remove(kind: string, name: string) {
     if (kind === 'team') {
       if (!v.yes && !(await confirm(`Remove team ${name}? Its grants, groups, roles, projects and audit log go; its sessions become personal again.`))) die('Nothing changed (--yes removes without asking).');
-      return done(await call('sf_permission_team_rm', { team_name: name, machine }), `Removed ${name}.`);
+      return done(await call('team_rm_team', { team: name, machine }), `Removed ${name}.`);
     }
     const t = await team();
     if (kind === 'member') {
-      const out = await call('sf_permission_member_rm', { team_name: t, who: name, machine });
+      const out = await call('team_rm_member', { team: t, name, machine });
       return done(out, `${out.removed} is out of ${t}: their grants and groups are gone, and their sessions are personal again.`);
     }
     if (kind === 'group') {
       if (v.member) {
-        const out = await call('sf_permission_group', { team_name: t, group_name: name, machine, parent: null, add_members: [], remove_members: list(v.member) });
+        const out = await call('team_put_group', { team: t, group: name, machine, remove: list(v.member) });
         return done(out, `Took ${list(v.member).join(', ')} out of ${name}.`);
       }
-      return done(await call('sf_permission_group_rm', { team_name: t, group_name: name, machine }), `Removed group ${name} and its grants.`);
+      return done(await call('team_rm_group', { team: t, name, machine }), `Removed group ${name} and its grants.`);
     }
     if (kind === 'session') return done(...(await share(t, name, false)));
-    if (kind === 'role') return done(await call('sf_permission_role_rm', { team_name: t, role_name: name, machine }), `Removed role ${name}.`);
-    if (kind === 'policy') return done(await call('sf_permission_policy_rm', { team_name: t, policy_name: name, machine }), `Removed guardrail ${name}.`);
+    if (kind === 'role') return done(await call('team_rm_role', { team: t, name, machine }), `Removed role ${name}.`);
+    if (kind === 'policy') return done(await call('team_rm_policy', { team: t, name, machine }), `Removed guardrail ${name}.`);
     if (kind === 'machine') {
-      const out = await call('sf_permission_machine', { team_name: t, machine_name: name, machine, join_team: false });
+      const out = await call('team_put_machine', { team: t, name, machine, join: false });
       return done({ ...out, ...(await agree(out)) }, `${out.machine} is yours alone again; teammates can't send to it.`);
     }
-    return done(await call('sf_permission_project_rm', { team_name: t, project_name: name, machine }), `Removed project ${name}; its sessions are personal again.`);
+    return done(await call('team_rm_project', { team: t, name, machine }), `Removed project ${name}; its sessions are personal again.`);
   }
 
   /**
-   * Carries what the database now offers to the machine itself, which takes a
+   * Carries what the provider now offers to the machine itself, which takes a
    * teammate's command only for an offer it agreed to. This machine writes it
    * down; another of this person's machines gets it as a command signed here,
    * and like every command to another machine this returns once it is queued.
@@ -275,7 +274,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
   async function agree(out: any): Promise<{ state: 'done' } | { state: 'sent'; message: string; expect: { pickupSeconds: number | null; text: string } } | { state: 'not sent'; next: string }> {
     const wanted = Boolean(out.commands || out.start);
     const team = wanted ? teamConsent({ id: out.team_id, name: out.team, offer: out.offer, commands: out.commands, start: out.start }) : undefined;
-    if (!out.machine_id || (wanted && !team)) die('Your Supabase project is older than this sf: run sf-setup in a terminal, on one machine, then this command again.');
+    if (!out.machine_id || (wanted && !team)) die('The provider named no machine or no offer that sf can agree to, so nothing was agreed.');
     if (out.machine_id === machine) {
       savePolicy({ team });
       return { state: 'done' };
@@ -284,7 +283,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
     const { record, remember } = await import('./remote/replies.js');
     const client = await remoteFor(conn);
     const m = client.trusted.get(out.machine_id);
-    // A machine that takes no commands holds no yes worth ending, and the database lets nobody through now.
+    // A machine that takes no commands holds no yes worth ending, and the provider lets nobody through now.
     if (!m) return wanted ? { state: 'not sent', next: `${out.machine} takes no commands from your machines, so it could not be asked. Run sf remote on there, then this command again; or run this command there.` } : { state: 'done' };
     const sent = await client.toMachine(m, { kind: 'team', team });
     remember(record(sent, 'team', {}));
@@ -296,7 +295,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       const days = Number(v.unused);
       if (!Number.isInteger(days) || days < 1) die('--unused takes a number of days, such as 90');
       const t = name ?? (await team());
-      const answer = await call('sf_permission_unused', { team_name: t, days });
+      const { unused: answer } = await call('team', { team: t, unused_days: days });
       if (v.json) return printJson(answer);
       const rows = shown(answer);
       if (!rows.length) return void process.stdout.write(`Everyone with a grant in ${t} used sf in the last ${days} days.\n`);
@@ -307,7 +306,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       return;
     }
     if (!name) {
-      const out = await call('sf_permission_ls', {});
+      const out = await call('team', {});
       if (out.teams.length === 1 && !out.invites.length && !v.json) return ls(out.teams[0].team);
       if (v.json) return printJson(out);
       if (!out.teams.length && !out.invites.length) return void process.stdout.write('You are in no team; your sessions are yours alone. sf team put team <name> makes one.\n');
@@ -315,7 +314,7 @@ export async function teamCommand(rest: string[], v: Flags, conn: Connection, di
       for (const i of shown(out.invites)) process.stdout.write(`${yellow('invited')} to ${bold(i.team)} until ${String(i.until).slice(0, 10)}: sf team join ${i.team}\n`);
       return;
     }
-    const answer = await call('sf_permission_ls', { team_name: name });
+    const answer = await call('team', { team: name });
     const kept = (answer.grants as any[]).filter((g) => (!v.who || g.who === who(v.who)) && (!v.on || g.on === v.on));
     if (v.json) return printJson({ ...answer, grants: kept });
     const { grants, ...t } = shown({ ...answer, grants: kept });

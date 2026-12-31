@@ -7,31 +7,32 @@ use crate::js::{one_line, str_of, trim, truncate_middle, truthy};
 use crate::redact::{Redactor, Redactors, REDACT_VERSION};
 use crate::slim::{slim_line, SLIM_VERSION};
 use crate::steps::{Steps, MAX_MESSAGE};
-use crate::supabase::{is_timeout, Error, Supabase};
+use crate::api::{Api, Code, Error, Link};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Instant;
 
-pub const BUCKET: &str = "sf-traces";
 /// engine.ts MAX_MB: the transcript of a session bigger than this on disk goes up only once allowed.
 pub const MAX_MB: f64 = 100.0;
-/// Bytes of transcript per Storage file; about 0.7 MB once compressed.
+/// Bytes of transcript per file; about 0.7 MB once compressed.
 const FILE_BYTES: usize = 4_000_000;
 const TAIL_CHECK: u64 = 4096;
-/// Sessions saved together: at most this many, or this much text. Saving takes six
-/// requests however many there are, so a first upload isn't six round trips a session.
+/// Sessions saved together: at most this many, or this much text. A request has a session's record and all its
+/// rows, so a first upload is one round trip for fifty sessions.
 const BATCH_SESSIONS: usize = 50;
-const BATCH_BYTES: usize = 2_000_000;
-/// Messages replaced in one request: more than a batch has, unless one session alone is larger.
-const REPLACE_BYTES: usize = 2 * BATCH_BYTES;
+const BATCH_BYTES: usize = 1_500_000;
+/// The contract takes 2 MB a request, and a provider may count it with other spaces than sf's.
+const REQUEST_BYTES: usize = 1_700_000;
+/// Links to put files are asked for this many at a time.
+const LINKS_AT_ONCE: usize = 8;
 
 pub fn cloud_id(machine: &str, agent: Agent, account: &str, native_id: &str) -> String {
     sha256_hex(format!("{machine}:{}:{account}:{native_id}", agent.name()).as_bytes())[..32].to_string()
 }
 
-/// What stops the whole run (signed out, or a project an older sf set up), or only one session.
+/// What stops the whole run (signed out, an older provider, or no answer: but see alone_unanswered), or only one session.
 pub enum Failure {
     Fatal(Error),
     Session(String),
@@ -39,7 +40,7 @@ pub enum Failure {
 
 impl From<Error> for Failure {
     fn from(e: Error) -> Self {
-        if e.behind || [401, 402, 403].contains(&e.status) {
+        if e.passes() || matches!(e.code, Code::SignedOut | Code::Denied | Code::Unsupported | Code::Moved) {
             Failure::Fatal(e)
         } else {
             Failure::Session(e.message)
@@ -152,17 +153,12 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
     prev.get("size").and_then(Value::as_u64) != Some(st.len()) || prev.get("mtimeMs").and_then(Value::as_f64) != Some(mtime_ms(&st))
 }
 
-/// The setup of the project (SETUP_VERSION in setup/src/provision.ts) that keeps add-ons' sessions out of every team.
-const SETUP_FOR_ADDONS: u64 = 22;
-
-pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
+pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.
     let _lock = if o.dry_run {
         None
     } else {
-        Some(crate::work::Lock::take("sync.lock").ok_or_else(|| Error {
-            message: "Another sync is already running on this machine.".into(), status: 0, behind: false,
-        })?)
+        Some(crate::work::Lock::take("sync.lock").ok_or_else(|| Error::local("Another sync is already running on this machine."))?)
     };
     let mut state = load_state();
     let started = Instant::now();
@@ -170,21 +166,24 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
     let steps = |n| format!("{SLIM_VERSION}@{}+{REDACT_VERSION}+s{n}:{}", o.machine_id, sb.project_id());
     let (codex, claude) = (steps(3), steps(4));
     let version = |e: &SessionInfo| if e.agent == Some(Agent::Codex) { codex.as_str() } else { claude.as_str() };
+    // A provider can be without files: then it has the conversations, and the transcripts stay here.
+    // A dry run asks nothing of it.
+    let files = (o.files || o.transcripts || !o.allow.is_empty()) && (o.dry_run || sb.has("files_put"));
     let mut held = vec![];
     // Those held back go up without their transcript files.
-    let mut todo: Vec<(&SessionInfo, bool)> = entries
+    let todo: Vec<(&SessionInfo, bool)> = entries
         .iter()
         .filter_map(|e| {
-            let large = o.transcripts && over_limit(e, &state, o);
+            let large = files && o.transcripts && over_limit(e, &state, o);
             if large {
                 held.push(e.path.clone());
             }
-            let local = large || !(o.transcripts || o.allow.contains(&e.path));
+            let local = large || !files || !(o.transcripts || o.allow.contains(&e.path));
             changed(e, checkpoint(&state, e, o.machine_id), version(e), local).then_some((e, local))
         })
         .collect();
     let mut result = PushResult { sessions: 0, lines: 0, skipped: entries.len() - todo.len(), pending: 0, pending_bytes: 0, failed: vec![], failed_paths: vec![], held, files: 0 };
-    let file_entries = if o.files { entries } else { &[] };
+    let file_entries = if o.files && files { entries } else { &[] };
     let files_pending = crate::files::pending(sb, file_entries, o.machine_id);
     if o.dry_run {
         result.pending = todo.len();
@@ -196,16 +195,6 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
         return Ok(result);
     }
     clear_interrupted(sb, &mut state)?;
-    // An older project would show an add-on's sessions to the team this machine is in.
-    let read = |e: &SessionInfo| matches!(e.agent, Some(Agent::Addon(_)));
-    if todo.iter().any(|(e, _)| read(e)) && sb.setup_version()? < SETUP_FOR_ADDONS {
-        todo.retain(|(e, _)| {
-            if read(e) {
-                result.fail(e.id_label(), &e.path, "this Supabase project is too old for add-ons. Run sf-setup, once on any machine.".into());
-            }
-            !read(e)
-        });
-    }
     let mut redactors = Redactors::default();
     let mut batch: Vec<Ready> = Vec::new();
     for (i, &(e, local)) in todo.iter().enumerate() {
@@ -243,6 +232,7 @@ pub fn push(sb: &mut Supabase, entries: &[SessionInfo], o: &PushOptions) -> Resu
                     save(sb, &mut batch, &mut state, &mut result)?;
                 }
             }
+            Err(Failure::Fatal(f)) if sb.alone_unanswered(&f, false) => result.fail(e.id_label(), &e.path, f.message),
             Err(Failure::Fatal(f)) => {
                 // What was read before it still goes up, if it can.
                 let _ = save(sb, &mut batch, &mut state, &mut result);
@@ -342,6 +332,8 @@ struct Ready {
     row: Value,
     /// Nothing of it was known to be up: what an earlier upload may have left is taken away.
     first: bool,
+    /// Without transcript files of its own.
+    local: bool,
     messages: Vec<Value>,
     steps: Vec<Value>,
     /// How much text that is, about.
@@ -349,42 +341,35 @@ struct Ready {
     lines: u64,
     /// For sync-state.json, once it is saved.
     entry: Value,
-    folder: String,
     /// Files this run added, deleted again if the rows can't be saved, and those they replace.
     uploaded: Vec<String>,
     replaced: Vec<String>,
 }
 
-/// Saves the sessions read so far and empties the list. If that fails, each is
-/// tried alone, so one that Supabase refuses doesn't hold up the others.
-fn save(sb: &mut Supabase, batch: &mut Vec<Ready>, state: &mut Map<String, Value>, result: &mut PushResult) -> Result<(), Error> {
-    let ready = std::mem::take(batch);
+/// Saves the sessions read so far and empties the list. One that is refused doesn't hold up the others.
+fn save(sb: &mut Api, batch: &mut Vec<Ready>, state: &mut Map<String, Value>, result: &mut PushResult) -> Result<(), Error> {
+    let mut ready = std::mem::take(batch);
     if ready.is_empty() {
         return Ok(());
     }
+    let mut fatal = None;
+    // The files that sessions read whole had before: an earlier upload's, which this machine knows nothing of.
+    let whole: Vec<String> = ready.iter().filter(|r| r.first && !r.local).map(|r| r.id.clone()).collect();
+    if !whole.is_empty() {
+        match manifests(sb, &whole) {
+            Ok(mut had) => ready.iter_mut().filter(|r| r.first && !r.local).for_each(|r| r.replaced = had.remove(&r.id).unwrap_or_default()),
+            Err(e) if matches!(Failure::from(e.clone()), Failure::Fatal(_)) => fatal = Some(e),
+            Err(_) => {} // the old ones stay, which costs only room
+        }
+    }
     // Written down before any row lets go of them, so that they are deleted later if this run ends in between.
-    let replaced: Vec<String> = ready.iter().flat_map(|r| r.replaced.iter().map(|n| format!("{}/{n}", r.folder))).collect();
+    let replaced: Vec<String> = ready.iter().flat_map(|r| paths(&r.id, &r.replaced)).collect();
     if !replaced.is_empty() {
         unsettled(&replaced, true);
     }
     let mut saved: Vec<&Ready> = Vec::new();
-    let mut fatal = None;
-    match save_rows(sb, &ready.iter().collect::<Vec<_>>()) {
-        Ok(()) => saved.extend(&ready),
-        Err(Failure::Fatal(f)) => fatal = Some(f),
-        Err(Failure::Session(msg)) if ready.len() == 1 => result.fail(ready[0].title.clone(), &ready[0].path, msg),
-        Err(Failure::Session(_)) => {
-            for r in &ready {
-                match save_rows(sb, &[r]) {
-                    Ok(()) => saved.push(r),
-                    Err(Failure::Session(msg)) => result.fail(r.title.clone(), &r.path, msg),
-                    Err(Failure::Fatal(f)) => {
-                        fatal = Some(f);
-                        break;
-                    }
-                }
-            }
-        }
+    if fatal.is_none() {
+        fatal = save_rows(sb, &ready.iter().collect::<Vec<_>>(), &mut saved, result);
     }
     if let Err(e) = retire_renamed(sb, &saved, state) {
         // Not written down as saved, so the next upload does both again.
@@ -399,24 +384,20 @@ fn save(sb: &mut Supabase, batch: &mut Vec<Ready>, state: &mut Map<String, Value
     if !saved.is_empty() {
         save_state(state);
     }
-    // A gateway may lose the acknowledgement after the database committed.
-    // On failure retain anything still referenced or whose status we cannot check.
-    let none = vec![];
     for r in &ready {
-        let gone = if saved.iter().any(|s| std::ptr::eq(*s, r)) {
-            &r.replaced
-        } else {
-            if r.uploaded.is_empty() { continue }
-            let Ok(current) = manifest(sb, &r.id) else { continue };
-            if r.uploaded.iter().any(|name| current.contains(name)) { &none } else { &r.uploaded }
-        };
-        let paths = |names: &[String]| names.iter().map(|n| format!("{}/{n}", r.folder)).collect::<Vec<_>>();
-        if !std::ptr::eq(gone, &r.uploaded) {
-            unsettled(&paths(&r.uploaded), false); // in use
+        // The answer that it was saved may be what got lost, so the provider decides: it keeps what the session has.
+        let ok = saved.iter().any(|s| std::ptr::eq(*s, r));
+        if ok {
+            unsettled(&paths(&r.id, &r.uploaded), false); // in use
         }
-        discard(sb, &paths(gone));
+        discard(sb, &r.id, if ok { &r.replaced } else { &r.uploaded });
     }
     fatal.map_or(Ok(()), Err)
+}
+
+/// Files as `uploading` has them.
+fn paths(id: &str, names: &[String]) -> Vec<String> {
+    names.iter().map(|n| format!("{id}/{n}")).collect()
 }
 
 /// Transcript files whose session may not say yet that it has them, or no longer: written down before each
@@ -434,129 +415,187 @@ fn unsettled(files: &[String], add: bool) {
     let _ = if lines.is_empty() { std::fs::remove_file(&at) } else { crate::paths::write_private(&at, (lines.join("\n") + "\n").as_bytes()) };
 }
 
-/// Deletes files no session has, or leaves them for clear_interrupted.
-fn discard(sb: &mut Supabase, files: &[String]) {
-    if !files.is_empty() {
-        let failed = sb.delete_files(BUCKET, files).is_err();
-        unsettled(files, failed);
+/// Deletes files their session doesn't have, or leaves them for clear_interrupted.
+fn discard(sb: &mut Api, id: &str, names: &[String]) {
+    if !names.is_empty() {
+        let failed = sb.delete_files(id, "transcript", names).is_err();
+        unsettled(&paths(id, names), failed);
     }
 }
 
-/// Deletes what an upload that was killed left in Storage, which no session has. One killed right after its
+/// Deletes what an upload that was killed left behind, which no session has. One killed right after its
 /// session was saved never wrote that down here: that session is read again whole, which replaces the files it
 /// has now, not those it had before.
-fn clear_interrupted(sb: &mut Supabase, state: &mut Map<String, Value>) -> Result<(), Error> {
+fn clear_interrupted(sb: &mut Api, state: &mut Map<String, Value>) -> Result<(), Error> {
     let left = std::fs::read_to_string(crate::paths::state("uploading")).unwrap_or_default();
-    let mut sessions: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut sessions: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for file in left.lines() {
-        let folder = file.rsplit_once('/').map_or("", |(f, _)| f);
-        sessions.entry(folder).or_default().push(file.into());
+        // Written by an sf before 2.26, the person's id comes first.
+        let mut parts = file.rsplit('/').skip(1);
+        sessions.entry(parts.next().unwrap_or_default()).or_default().push(file);
     }
-    let user = if sessions.is_empty() { return Ok(()) } else { sb.user_id()? };
-    for (folder, files) in sessions {
-        let Some((_, id)) = folder.split_once('/').filter(|(u, _)| *u == user) else {
-            unsettled(&files, false); // another sign-in's, which this one can't touch
-            continue;
-        };
-        // No record of it yet: left for the next upload, which makes one.
-        let Ok(has) = manifest(sb, id) else { continue };
-        let (kept, gone): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| has.iter().any(|n| f.ends_with(&format!("/{n}"))));
-        if !kept.is_empty() {
-            state.retain(|_, s| s["id"] != id || s["files"] == json!(has));
+    for (id, files) in sessions {
+        let names: Vec<String> = files.iter().filter_map(|f| f.rsplit('/').next()).map(String::from).collect();
+        let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+        match sb.delete_files(id, "transcript", &names) {
+            Ok(kept) => {
+                if !kept.is_empty() {
+                    let knows = |s: &Value| kept.iter().all(|k| s["files"].as_array().is_some_and(|f| f.iter().any(|n| n == k)));
+                    state.retain(|_, s| s["id"] != id || knows(s));
+                }
+                unsettled(&files, false);
+            }
+            // Another sign-in's, which this one can't touch.
+            Err(e) if matches!(e.code, Code::NotFound | Code::Invalid) => unsettled(&files, false),
+            Err(e) if matches!(Failure::from(e.clone()), Failure::Fatal(_)) => return Err(e),
+            Err(_) => {}
         }
-        unsettled(&kept, false);
-        discard(sb, &gone);
     }
     Ok(())
 }
 
 /// A session's id in the cloud has its account's name in it, so after sf accounts rename its sessions go up as
 /// new ones. Each takes the place of the one it was, which is hidden as sf rm does.
-fn retire_renamed(sb: &mut Supabase, saved: &[&Ready], state: &Map<String, Value>) -> Result<(), Error> {
+fn retire_renamed(sb: &mut Api, saved: &[&Ready], state: &Map<String, Value>) -> Result<(), Error> {
     let was: Vec<(&str, &Ready)> = saved.iter().filter_map(|r| Some((state.get(&r.path)?["id"].as_str().filter(|id| *id != r.id)?, *r))).collect();
     let Some((_, one)) = was.first() else { return Ok(()) };
     let olds: Vec<&str> = was.iter().map(|(id, _)| *id).collect();
     // Of this machine only: one that signed in again as a new machine leaves the old one's sessions as they are.
-    let shown = format!("id=in.({})&machine_id=eq.{}&deleted_at=is.null", olds.join(","), one.row["machine_id"].as_str().unwrap_or_default());
-    let rows = sb.select("sf_sessions", &format!("select=id&{shown}"))?;
-    let back: Vec<&str> = was.iter().filter(|(id, _)| rows.iter().any(|x| x["id"] == *id)).map(|(_, r)| r.id.as_str()).collect();
+    let r = sb.call("ls", &json!({ "ids": olds, "machines": [one.row["machine_id"]], "fields": ["id"] }))?;
+    let shown: Vec<&str> = r["sessions"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str()).collect();
+    let back: Vec<&str> = was.iter().filter(|(id, _)| shown.contains(id)).map(|(_, r)| r.id.as_str()).collect();
     if back.is_empty() {
         return Ok(());
     }
     // Shown before the old one is hidden: under a name it had before, it was hidden itself.
-    sb.update("sf_sessions", &format!("id=in.({})", back.join(",")), json!({ "deleted_at": null }))?;
-    sb.update("sf_sessions", &shown, json!({ "deleted_at": "now" }))
+    sb.call("restore", &json!({ "ids": back }))?;
+    sb.call("rm", &json!({ "ids": shown })).map(|_| ())
 }
 
-fn manifest(sb: &mut Supabase, id: &str) -> Result<Vec<String>, Failure> {
-    let rows = sb.select("sf_sessions", &format!("select=chunks&id=eq.{id}"))?;
-    let Some(row) = rows.first() else { return Err(Failure::Session("Missing session record".into())) };
-    if row["chunks"].is_null() { return Ok(vec![]) }
-    let json = row["chunks"].as_str().and_then(|s| s.strip_prefix("p1.")).unwrap_or("");
-    let names: Vec<String> = serde_json::from_str(json).map_err(|e| Failure::Session(e.to_string()))?;
-    Ok(names.into_iter().filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).collect())
-}
-
-/// Removes the messages this session had before and has no more.
-fn remove_other_messages(sb: &mut Supabase, r: &Ready) -> Result<(), Error> {
-    let kept: HashSet<i64> = r.messages.iter().filter_map(|m| m["seq"].as_i64()).collect();
-    let mut last = -1;
-    loop {
-        let page = sb.select("sf_messages", &format!("select=seq&session_id=eq.{}&seq=gt.{last}&order=seq.asc&limit=1000", r.id))?;
-        let seqs: Vec<i64> = page.iter().filter_map(|m| m["seq"].as_i64()).collect();
-        let Some(&end) = seqs.last() else { return Ok(()) };
-        last = end;
-        let gone: Vec<String> = seqs.iter().filter(|s| !kept.contains(s)).map(i64::to_string).collect();
-        if !gone.is_empty() {
-            sb.remove("sf_messages", &format!("session_id=eq.{}&seq=in.({})", r.id, gone.join(",")))?;
+/// The transcript files each of these sessions has.
+fn manifests(sb: &mut Api, ids: &[String]) -> Result<HashMap<String, Vec<String>>, Error> {
+    let mut had = HashMap::new();
+    for deleted in [false, true] {
+        let left: Vec<&String> = ids.iter().filter(|id| !had.contains_key(*id)).collect();
+        if left.is_empty() { break }
+        let r = sb.call("ls", &json!({ "ids": left, "fields": ["chunks"], "deleted": deleted }))?;
+        for s in r["sessions"].as_array().into_iter().flatten() {
+            let names = s["chunks"].as_str().and_then(|c| c.strip_prefix("p1.")).and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+            had.insert(s["id"].as_str().unwrap_or_default().to_string(), names);
         }
     }
+    Ok(had)
 }
 
-fn save_rows(sb: &mut Supabase, ready: &[&Ready]) -> Result<(), Failure> {
-    let first: Vec<&&Ready> = ready.iter().filter(|r| r.first).collect();
-    let all = |of: fn(&Ready) -> &Vec<Value>| ready.iter().flat_map(|r| of(r).iter().cloned()).collect::<Vec<_>>();
-    // The record first: the other rows refer to it. Without line_count, it says that the rest isn't there yet.
-    let records = first.iter().map(|r| without(&r.row, &["line_count", "chunks"])).collect();
-    sb.ensure_sessions(records)?;
-    sb.upsert("sf_messages", ready.iter().filter(|r| !r.first).flat_map(|r| r.messages.iter().cloned()).collect())?;
-    if !first.is_empty() {
-        let ids: Vec<&str> = first.iter().map(|r| r.id.as_str()).collect();
-        let messages: Vec<&Value> = first.iter().flat_map(|r| &r.messages).collect();
-        let size: usize = messages.iter().map(|m| m["body"].as_str().map_or(0, str::len)).sum();
-        let sent = if size > REPLACE_BYTES { None } else { Some(sb.rpc("sf_replace_messages", json!({"sessions": ids, "items": messages}))) };
-        match sent {
-            Some(Err(e)) if !is_timeout(&e) => return Err(e.into()),
-            Some(Ok(())) => {}
-            // One long session can have more than a single request takes. What it had is removed
-            // last: if this stops halfway, readers miss nothing that was there.
-            _ => {
-                sb.upsert("sf_messages", messages.iter().map(|m| (*m).clone()).collect())?;
-                for r in &first {
-                    remove_other_messages(sb, r)?;
-                }
+/// Saves these sessions, as many in a request as go in one. Those that are in go to `saved`, those that were
+/// refused to `result`; what stops the run is given back.
+fn save_rows<'a>(sb: &mut Api, ready: &[&'a Ready], saved: &mut Vec<&'a Ready>, result: &mut PushResult) -> Option<Error> {
+    let mut rest = ready.iter().map(|r| (*r, parts(r))).peekable();
+    while let Some((r, own)) = rest.next() {
+        let mut together = vec![r];
+        let mut body = own;
+        // One that takes several requests has them to itself.
+        if body.len() == 1 {
+            let mut size = body[0].len();
+            while let Some((_, next)) = rest.peek().filter(|(_, p)| p.len() == 1 && size + p[0].len() < REQUEST_BYTES) {
+                size += next[0].len() + 1;
+                let (r, mut next) = rest.next().unwrap();
+                together.push(r);
+                body[0].push(',');
+                body[0].push_str(&next.remove(0));
             }
         }
-        sb.remove("sf_steps", &format!("session_id=in.({})", ids.join(",")))?;
+        let sent = body.iter().try_fold(json!({}), |_, part| {
+            let r = sb.call_text("store_write", &format!("{{\"sessions\":[{part}]}}"))?;
+            // A part that was refused: what follows it would say that all of it is there.
+            if together.len() == 1 && !r["failed"].as_array().is_none_or(Vec::is_empty) { Err(Stop::Refused(r)) } else { Ok(r) }
+        });
+        let answer = match sent {
+            Ok(r) | Err(Stop::Refused(r)) => r,
+            // It may be the size of the request that got no answer. Alone, each is as small as it gets.
+            Err(Stop::Failed(e)) if e.passes() && together.len() > 1 => {
+                for r in together {
+                    if let Some(e) = save_rows(sb, &[r], saved, result) {
+                        return Some(e);
+                    }
+                }
+                continue;
+            }
+            Err(Stop::Failed(e)) if together.len() == 1 && sb.alone_unanswered(&e, true) => {
+                result.fail(r.title.clone(), &r.path, e.message);
+                continue;
+            }
+            Err(Stop::Failed(e)) => match Failure::from(e) {
+                Failure::Fatal(e) => return Some(e),
+                Failure::Session(why) => {
+                    together.iter().for_each(|r| result.fail(r.title.clone(), &r.path, why.clone()));
+                    continue;
+                }
+            },
+        };
+        sb.answered();
+        let failed = answer["failed"].as_array().cloned().unwrap_or_default();
+        for r in together {
+            match failed.iter().find(|f| f["id"] == r.id.as_str()) {
+                None => saved.push(r),
+                // This machine was removed: so it is for all of them.
+                Some(f) if f["code"] == "denied" => return Some(Error::of(f)),
+                Some(f) => result.fail(r.title.clone(), &r.path, Error::of(f).message),
+            }
+        }
     }
-    sb.upsert("sf_steps", all(|r| &r.steps))?;
-    // From here on readers use the new files. Rows sent together must have the same columns, and only some have files.
-    let (with, without): (Vec<Value>, Vec<Value>) = ready.iter().map(|r| {
-        let mut row = r.row.clone();
-        row["synced_at"] = "now".into();
-        row
-    }).partition(|r| r.get("chunks").is_some());
-    sb.upsert("sf_sessions", with)?;
-    sb.upsert("sf_sessions", without)?;
-    Ok(())
+    None
 }
 
-fn without(row: &Value, keys: &[&str]) -> Value {
-    let mut row = row.clone();
-    if let Some(o) = row.as_object_mut() {
-        keys.iter().for_each(|k| drop(o.remove(*k)));
+enum Stop {
+    Failed(Error),
+    Refused(Value),
+}
+
+impl From<Error> for Stop {
+    fn from(e: Error) -> Self {
+        Stop::Failed(e)
     }
-    row
+}
+
+/// A session as store_write takes it: whole, or in parts that each fit in a request. Each part of a first
+/// upload says what the session has from its first row up to the next part's, so that whatever was there goes
+/// without a moment in which readers miss something, and a part can be sent twice. Only the last says it is all there.
+fn parts(r: &Ready) -> Vec<String> {
+    let mut parts: Vec<Map<String, Value>> = vec![Map::new()];
+    let record = r.row.to_string().len() + 200;
+    let mut size = record;
+    for (kind, rows) in [("messages", &r.messages), ("steps", &r.steps)] {
+        let replace = |part: &mut Map<String, Value>, from: &Value| {
+            if r.first {
+                part.entry("replace").or_insert_with(|| json!({}))[kind] = json!({ "from": from });
+            }
+        };
+        replace(parts.last_mut().unwrap(), &json!(0));
+        for row in rows {
+            let bytes = row.to_string().len() + 1;
+            if size + bytes > REQUEST_BYTES && size > record {
+                let was = parts.last_mut().unwrap();
+                if r.first {
+                    was["replace"][kind]["to"] = row["seq"].clone();
+                }
+                parts.push(Map::new());
+                replace(parts.last_mut().unwrap(), &row["seq"]);
+                size = record;
+            }
+            size += bytes;
+            let list = parts.last_mut().unwrap().entry(kind).or_insert_with(|| json!([]));
+            list.as_array_mut().unwrap().push(row.clone());
+        }
+    }
+    let last = parts.len() - 1;
+    parts.into_iter().enumerate().map(|(i, mut part)| {
+        part.insert("record".into(), r.row.clone());
+        if i < last {
+            part.insert("partial".into(), true.into());
+        }
+        Value::Object(part).to_string()
+    }).collect()
 }
 
 // Most appends extend one chain. Only a rewind needs the earlier links.
@@ -632,7 +671,7 @@ fn claude_chain(path: &str, from: u64, to: u64, mut cursor: ClaudeCursor) -> Res
 /// Reads what is new of a session and uploads its transcript files; with `local`
 /// it has none. None when the transcript is gone.
 fn read_session(
-    sb: &mut Supabase,
+    sb: &mut Api,
     e: &SessionInfo,
     o: &PushOptions,
     version: &str,
@@ -643,7 +682,6 @@ fn read_session(
     let Ok(st) = std::fs::metadata(&e.path) else { return Ok(None) };
     let agent = e.agent.unwrap_or(Agent::Claude);
     let id = cloud_id(o.machine_id, agent, &e.account, &e.native_id);
-    let folder = format!("{}/{id}", sb.user_id()?);
     let saved = checkpoint(state, e, o.machine_id);
     let mut prev = prev_state(saved, version, st.len(), &e.path, local);
     let (cursor, active) = if agent == Agent::Claude {
@@ -692,8 +730,11 @@ fn read_session(
         "updated_at": e.updated_at,
     });
     if prev.is_none() && !local {
-        // Storage takes files only for a session that is there.
-        sb.ensure_sessions(vec![row.clone()])?;
+        // Files are taken only for a session that is there. One that is keeps its record until all of it is up.
+        let r = sb.call("store_write", &json!({ "sessions": [{ "record": row, "partial": true }] }))?;
+        if let Some(f) = r["failed"].get(0) {
+            return Err(Error::of(f).into());
+        }
     }
 
     let partial = prev.as_ref().is_some_and(|p| p.open_from < p.bytes);
@@ -703,7 +744,7 @@ fn read_session(
         None => vec![],
     };
     // Without files of its own it replaces none: the copy that was up stays, until sf sync prune.
-    let mut replaced: Vec<String> = match &prev {
+    let replaced: Vec<String> = match &prev {
         Some(p) if partial && !local => p.files.last().cloned().into_iter().collect(),
         _ => vec![],
     };
@@ -725,6 +766,12 @@ fn read_session(
     let mut open_lines = 0u64;
     let mut buf: Vec<u8> = Vec::with_capacity(FILE_BYTES + (1 << 20));
 
+    // Named beforehand, so that where to put them is asked for together: as many as there can be, and a last one more.
+    let names: Vec<String> = if local { vec![] } else {
+        (files.len()..=files.len() + (st.len() - bytes) as usize / FILE_BYTES + 1).map(|i| format!("{i:06}-{}", crate::crypto::hex(&random::<6>()))).collect()
+    };
+    let had = files.len();
+
     let mut run = || -> Result<(), Failure> {
         // A full file is compressed and uploaded on a second thread
         // while the next one is redacted, so the two take turns on two cores
@@ -734,12 +781,27 @@ fn read_session(
             // The upload thread says when it has finished a file, so a very long line
             // can wait for it instead of being held in memory at the same time.
             let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-            let (sb, uploaded, folder) = (&mut *sb, &mut uploaded, &folder);
+            let (sb, uploaded, id, names) = (&mut *sb, &mut uploaded, &id, &names);
+            let mut links: Vec<Link> = Vec::new();
             let worker = s.spawn(move || -> Result<(), Failure> {
                 for (name, buf) in rx {
                     let data = plain_blob(buf);
-                    unsettled(&[format!("{folder}/{name}")], true);
-                    sb.upload(BUCKET, &format!("{folder}/{name}"), data)?;
+                    unsettled(&paths(id, &[name.clone()]), true);
+                    // Asked for with those that come next, and again for one that waited until it was no longer good.
+                    let mut link = links.iter().find(|l| l.name == name).cloned();
+                    if link.is_none() {
+                        let mut next: Vec<String> = names.iter().skip_while(|n| **n != name).take(LINKS_AT_ONCE).cloned().collect();
+                        if next.is_empty() {
+                            next.push(name.clone());
+                        }
+                        links = sb.links(id, "transcript", &next)?;
+                        link = links.iter().find(|l| l.name == name).cloned();
+                    }
+                    let mut put = link.map_or(Ok(()), |l| sb.put(&l, &data));
+                    if matches!(&put, Err(e) if !e.passes()) {
+                        put = sb.links(id, "transcript", &[name.clone()])?.first().map_or(Ok(()), |l| sb.put(l, &data));
+                    }
+                    put?;
                     uploaded.push(name);
                     let _ = done_tx.send(());
                 }
@@ -750,8 +812,9 @@ fn read_session(
                 if buf.is_empty() {
                     return Ok(());
                 }
-                let index = files.len();
-                let name = format!("{index:06}-{}", crate::crypto::hex(&random::<6>()));
+                // Redaction can make a transcript longer, though hardly by a whole file.
+                let i = files.len();
+                let name = names.get(i - had).cloned().unwrap_or_else(|| format!("{i:06}-{}", crate::crypto::hex(&random::<6>())));
                 files.push(name.clone());
                 let full = std::mem::replace(buf, Vec::with_capacity(FILE_BYTES + (1 << 20)));
                 // Fails only when the upload thread stopped; its own error is the one returned.
@@ -835,8 +898,7 @@ fn read_session(
         })
     };
     if let Err(err) = run() {
-        let gone: Vec<String> = uploaded.iter().map(|n| format!("{folder}/{n}")).collect();
-        discard(sb, &gone);
+        discard(sb, &id, &uploaded);
         return Err(err);
     }
 
@@ -849,21 +911,18 @@ fn read_session(
             if let Some(ts) = &m.ts {
                 body.insert("ts".into(), ts.clone());
             }
-            json!({ "session_id": id, "seq": seq, "body": plain_text(&Value::Object(body).to_string()) })
+            json!({ "seq": seq, "body": plain_text(&Value::Object(body).to_string()) })
         })
         .collect();
     let tools = std::mem::take(&mut steps.tools);
     let steps: Vec<Value> = std::mem::take(&mut steps.rows)
         .into_iter()
-        .map(|r| json!({ "session_id": id, "seq": r.seq, "turn": r.turn, "body": plain_text(&Value::Array(r.steps).to_string()) }))
+        .map(|r| json!({ "seq": r.seq, "turn": r.turn, "body": plain_text(&Value::Array(r.steps).to_string()) }))
         .collect();
     row["line_count"] = lines.into();
     // Without files of its own, the session keeps whatever transcript was up before, until sf sync prune.
     if !local {
         row["chunks"] = plain_text(&json!(files).to_string()).into();
-        if prev.is_none() {
-            replaced = manifest(sb, &id).unwrap_or_default();
-        }
     }
     let mut entry = json!({
         "size": st.len(),
@@ -890,11 +949,11 @@ fn read_session(
         title: meta.get("title").and_then(Value::as_str).map(String::from),
         row,
         first: prev.is_none(),
+        local,
         messages,
         steps,
         lines: lines - prev.as_ref().map_or(0, |p| p.lines),
         entry,
-        folder,
         uploaded,
         replaced,
     }))

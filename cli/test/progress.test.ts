@@ -15,7 +15,7 @@ Object.assign(process.env, { SF_STATE_DIR: path.join(tmp, 'state'), SF_HOME_OVER
 
 const { newContentKey, deriveKeys } = await import('../src/sync/crypto.js');
 const { setSecret } = await import('../src/sync/credstore.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
 const { activeSessions, atWorkHere, movedAt, progressLine, progressTime } = await import('../src/sync/progress.js');
 const { requestId, sealEvent } = await import('../src/remote/protocol.js');
@@ -106,7 +106,7 @@ const fake = fakeSupabase();
 const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
-  const r = await fake.impl(`http://x${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+  const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
   res.writeHead(r.status, { 'content-type': 'application/json' });
   res.end(Buffer.from(await r.arrayBuffer()));
 });
@@ -116,7 +116,7 @@ const url = `http://127.0.0.1:${(server.address() as any).port}`;
 const signIn = (dir: string, machineId: string) => {
   process.env.SF_STATE_DIR = dir;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(path.join(dir, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', machineId, machineName: machineId === HERE ? 'laptop' : 'mini' }), { mode: 0o600 });
+  writeFileSync(path.join(dir, 'provider.json'), JSON.stringify({ address: url, machineId, machineName: machineId === HERE ? 'laptop' : 'mini' }), { mode: 0o600 });
   setSecret('refresh-token', 'rt');
   setSecret('content-key', contentKey.toString('base64'));
 };
@@ -126,7 +126,7 @@ fake.tables.sf_machines.push(
 );
 // The other machine's own key, so what it says is trusted here.
 signIn(path.join(tmp, 'mini'), MINI);
-const mini = await ensureDeviceKey(new Supabase({ url, anonKey: 'anon' }, fake.impl), keys, { machineId: MINI, machineName: 'mini' });
+const mini = await ensureDeviceKey(new Api({ address: url }, fake.impl), keys, { machineId: MINI, machineName: 'mini' });
 signIn(path.join(tmp, 'laptop'), HERE);
 
 const p1 = (o: object) => 'p1.' + JSON.stringify(o);
@@ -148,7 +148,7 @@ function sf(args: string[], env: Record<string, string> = {}): Promise<{ out: st
 }
 
 test('active sessions: those of the last two hours, latest first', async () => {
-  const list = await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl));
+  const list = await activeSessions(new Api({ address: url }, fake.impl));
   assert.deepEqual(list.map((a) => a.session[0]), ['c', 'd']);
 });
 
@@ -200,7 +200,7 @@ test('a session that waits on a long command is not idle: here, and by its last 
   // Confirmed 20 minutes ago by its machine, and quiet for three hours before that.
   add('e', 'Train it', { state: 'idle', state_at: ago(300), progress_at: ago(20), progress: p1({ since: ago(200), moved: ago(190), last: 'waiting for the training run' }) });
   try {
-    const [e] = (await activeSessions(new Supabase({ url, anonKey: 'anon' }, fake.impl))).filter((a) => a.last?.includes('training'));
+    const [e] = (await activeSessions(new Api({ address: url }, fake.impl))).filter((a) => a.last?.includes('training'));
     assert.equal(e.movedAt, ago(190));
     assert.match(progressTime(e, now), /quiet for 3 h 10 min/);
   } finally {

@@ -29,7 +29,7 @@ export default kept(async function Skills({ searchParams }: { searchParams: Prom
       <>
         <Link href="/app/skills" className="link back"><Icon name="back" />Skills</Link>
         <PageHead title={<>Write a <em>skill.</em></>} sub="Steps for your agent to follow again. It picks a skill by its description, so say there when to use it." />
-        <Editor text={STARTER} base={0} back="/app/skills" />
+        <Editor text={STARTER} back="/app/skills" />
       </>
     );
   }

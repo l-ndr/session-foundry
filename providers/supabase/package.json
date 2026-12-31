@@ -1,0 +1,39 @@
+{
+  "name": "session-foundry-supabase",
+  "version": "0.1.0",
+  "description": "Session Foundry on a Supabase project of your own: sf setup --provider supabase.",
+  "license": "MIT",
+  "author": "Session Foundry <support@sessionfoundry.ai>",
+  "homepage": "https://github.com/l-ndr/session-foundry#readme",
+  "bugs": "https://github.com/l-ndr/session-foundry/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/l-ndr/session-foundry.git",
+    "directory": "providers/supabase"
+  },
+  "type": "module",
+  "session-foundry": {
+    "setup": "dist/providers/supabase/src/cli.js"
+  },
+  "files": [
+    "dist/providers/root.js",
+    "dist/providers/supabase/src",
+    "providers/supabase/schema.sql",
+    "providers/supabase/auto-embed.sql",
+    "providers/supabase/functions",
+    "api/tools.ts",
+    "cli/native/bin/redact.wasm.js",
+    "cli/native/redact/Cargo.toml"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "session-foundry": ">=0.7.0"
+  },
+  "peerDependenciesMeta": {
+    "session-foundry": {
+      "optional": true
+    }
+  }
+}

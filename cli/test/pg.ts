@@ -6,7 +6,7 @@ import path from 'node:path';
 /**
  * A throwaway Postgres with just enough of Supabase (auth.uid(), auth.jwt(),
  * auth.sessions, the anon/authenticated roles, Storage's tables, realtime.send) to load
- * setup/supabase/schema.sql and check its policies and functions for real, which the
+ * providers/supabase/schema.sql and check its policies and functions for real, which the
  * fake REST server in fake-supabase.ts can't. pg_cron is a stand-in too. Every
  * user is signed in from the start, in a session with the user's own id, which
  * `as` puts in the token; a test ends that sign-in by deleting the row from
@@ -68,7 +68,10 @@ create schema realtime;
 create function realtime.send(payload jsonb, event text, topic text, private boolean) returns void language sql as $$ select $$;
 `;
 
-export function startPg(): { pg?: Pg; why?: string } {
+/** A project made since Supabase grants its API roles nothing of a new table by itself: the schema has to. One from before has it all, which is what the schema has to take away. */
+export const NEW_PROJECT = STAND_INS.replace(/^alter default privileges.*\n/gm, '');
+
+export function startPg(standIns = STAND_INS): { pg?: Pg; why?: string } {
   if (process.getuid?.() === 0) return { why: 'Postgres does not run as root' };
   const bin = binDir();
   if (!bin) return { why: 'no Postgres binaries (initdb, postgres)' };
@@ -84,7 +87,7 @@ export function startPg(): { pg?: Pg; why?: string } {
   );
   const psql = path.join(bin, 'psql');
   const run = (text: string) => {
-    const r = spawnSync(psql, ['-h', dir, '-p', port, '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'], { input: text, encoding: 'utf8' });
+    const r = spawnSync(psql, ['-h', dir, '-p', port, '-U', 'postgres', '-d', 'postgres', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1'], { input: text, encoding: 'utf8', maxBuffer: 64 << 20 });
     if (r.status !== 0) throw new Error((r.stderr || r.stdout).trim());
     return r.stdout.trim();
   };
@@ -102,13 +105,13 @@ export function startPg(): { pg?: Pg; why?: string } {
     spawnSync('sleep', ['0.1']);
   }
   try {
-    run(ROLES + STAND_INS);
+    run(ROLES + standIns);
     run('create extension vector with schema extensions');
   } catch (err) {
     stop();
     return { why: `pgvector is missing: ${(err as Error).message.slice(0, 200)}` };
   }
-  let schema = readFileSync(new URL('../../../setup/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
+  let schema = readFileSync(new URL('../../../providers/supabase/schema.sql', import.meta.url), 'utf8').replace('create extension if not exists pg_cron;', '');
   // halfvec came in pgvector 0.7; older ones (Ubuntu 24.04 ships 0.6) get vector, which works the same here.
   if (!run(`select 1 from pg_type where typname = 'halfvec'`)) schema = schema.replace(/halfvec_cosine_ops/g, 'vector_cosine_ops').replace(/halfvec/g, 'vector');
   try {

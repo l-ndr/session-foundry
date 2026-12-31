@@ -1,6 +1,6 @@
-// Sample data for a preview without a Supabase project (SF_DEMO=1), so the
+// Sample data for a preview without a provider (SF_DEMO=1), so the
 // dashboard can be looked at, designed and screenshotted before any account
-// exists. Never on in production: the dashboard then reads only sf-api.
+// exists. Never on in production: the dashboard then reads only the provider.
 
 import { inProject, SHARED, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
 import type { Account } from './live';
@@ -133,7 +133,7 @@ export function demo(op: keyof Ops, input: any): unknown {
     case 'skills_show': {
       const s = SKILLS.find((x) => x.name === input.name) ?? SKILLS[0];
       const versions = Array.from({ length: s.version - 1 }, (_, i) => s.version - 1 - i);
-      return { ...s, versions, ...(input.version && input.version < s.version && { version: input.version, current_version: s.version }) };
+      return { ...s, revision: String(s.version), versions, ...(input.version && input.version < s.version && { version: input.version, current_version: s.version }) };
     }
     case 'skills_save': return { name: input.name ?? SKILLS[0].name, version: 1, redacted: false };
     case 'skills_rm': return { name: input.name };

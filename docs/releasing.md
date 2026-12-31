@@ -1,11 +1,12 @@
 # Releasing sf
 
-For maintainers. Three things are published, each once per version:
+For maintainers. Four things are published, each once per version:
 
 | What | Tag | When |
 | --- | --- | --- |
 | The npm package `session-foundry` | `v0.4.0` | You push the tag (`release.yml`) |
 | An add-on, such as `session-foundry-whatsapp` | `whatsapp-v0.1.1` | You push the tag (`addon.yml`) |
+| A provider, such as `session-foundry-supabase` | `provider-supabase-v0.1.0` | You push the tag (`provider.yml`) |
 | The native program `sf-check` | `native-v2.21.2` | A new version in `cli/native/Cargo.toml` reaches main (`native.yml`) |
 
 The npm package brings the native program from its own release, so that one comes first.
@@ -35,6 +36,14 @@ after the system, so it never counts as "CI passed".
 4. Approve the run when GitHub asks: the `npm` environment waits for you.
 5. Approve the version on npmjs.com, in the package's **Staged Packages** tab, with your second factor.
    Until then nobody can install it.
+
+**When a provider changes with it**, that goes first, since people run its setup again before the new sf works with it:
+
+1. The pull request also raises the provider's version. Where the provider needs this sf, `peerDependencies` names it:
+   an older sf then says to upgrade.
+2. After the merge, wait for the native program's release, then [release the provider](#a-provider).
+3. Bring the projects you run for others up to date. The sf and the web app that people have keep working with them.
+4. Release sf.
 
 `release.yml` checks the tag, builds the package, checks that the native programs in it
 are the ones `native.yml` built on main, tries it, makes the GitHub
@@ -77,6 +86,39 @@ npx -y npm@11.21 trust github session-foundry-<name> --file addon.yml --repo l-n
 Then allow the tags `<name>-v*` in the `npm` environment, and add them to the ruleset for `v*`
 (both under Repository settings, below). On npmjs.com, set the package's publishing access as sf's.
 
+## A provider
+
+A provider in `providers/` has its own version and package too, and can be released without sf. As for an add-on:
+
+1. In a pull request: `cd providers/<name> && npm version patch --no-git-tag-version` (or `minor`). Merge it.
+2. Tag main, and approve the run, then the version on npmjs.com:
+
+   ```sh
+   git switch main && git pull
+   tag="provider-<name>-v$(node -p 'require("./providers/<name>/package.json").version')"
+   git tag "$tag" && git push origin "$tag"
+   ```
+
+`provider.yml` checks the tag, makes the package (`node providers/pack.mjs <name>`), tries it, makes the GitHub
+release and hands the package to npm. The redactor in a package comes from the native program's release, so that one goes first.
+A security fix is a new version, and the one before is marked with the reason, which `sf doctor` then shows:
+`npm deprecate session-foundry-<name>@<version> "<reason>"`.
+
+**The short name runs only what this workflow built** at that tag, so a version published by hand can't be used by it. The
+package has to exist before npm trusts the workflow, so put an empty version there by hand first, and then
+release the real one with a tag:
+
+```sh
+mkdir /tmp/empty && cd /tmp/empty && npm init -y && npm pkg set name=session-foundry-<name> version=0.0.0
+npm login && npm publish --access public
+npx -y npm@11.21 trust github session-foundry-<name> --file provider.yml --repo l-ndr/session-foundry --env npm --allow-stage-publish
+```
+
+Then allow the tags `provider-*` in the `npm` environment, and add them to the ruleset for `v*`. Set the package's publishing access as sf's.
+
+One that uses something new of `session-foundry/provider` waits for the sf release that has it, and
+raises `peerDependencies` to that version: an older sf then says to upgrade.
+
 ## The documentation site
 
 https://l-ndr.github.io/session-foundry/ is README.md, SECURITY.md, the files in `docs/` (but
@@ -95,8 +137,8 @@ On npmjs.com, in the settings of `session-foundry`:
   Leave "Allow npm publish" off, so that the workflow can only stage a version and npm asks you before it is public.
 - **Publishing access:** "Require two-factor authentication and disallow tokens", so that no token can publish.
 
-`sf-setup` is a command of this package, not a package of its own. The name is taken on npm with an
-empty version, because `npx sf-setup` would run whatever has it, and `sf-setup` is given a Supabase
+The name `sf-setup`, a command of this package until 0.6, is taken on npm with an
+empty version, because `npx sf-setup` would run whatever has it, and it was given a Supabase
 access token. Keep it, with the same publishing access.
 
 ## Repository settings
@@ -111,7 +153,7 @@ GitHub keeps these outside the files. All are under Settings.
   send reports there. On the same page, **Dependabot alerts** and **Dependabot security
   updates**, which are all that `.github/dependabot.yml` asks for in `cli/native/` and `web/`.
 - **Environments: `npm`,** with yourself as a required reviewer, and under "Deployment
-  branches and tags" only the tag patterns `v*` and, for each add-on, `<name>-v*`. npm trusts the name of the workflow file
+  branches and tags" only the tag patterns `v*` `provider-*` and, for each add-on, `<name>-v*`. npm trusts the name of the workflow file
   and this environment, and a pushed tag runs the `release.yml` of its own commit. So
   your approval is what stands between a tag and npm, where a version waits for you once more. Leave "Prevent self-review"
   off if you are the only maintainer.
@@ -121,7 +163,7 @@ GitHub keeps these outside the files. All are under Settings.
   id. Give workflows a read-only token, don't let them approve pull requests, and require
   approval to run workflows for every contributor from outside.
 - **Advanced Security: secret scanning with push protection, and CodeQL's default setup.**
-- **Rules, Rulesets: two for tags.** For `v*` and each add-on's `<name>-v*`: restrict creations, updates and deletions,
+- **Rules, Rulesets: two for tags.** For `v*`, `provider-*` and each add-on's `<name>-v*`: restrict creations, updates and deletions,
   and block force pushes, with organization admins on the bypass list. Then only the owner
   can start a release. For `native-v*`: restrict updates and deletions and block force
   pushes, with nobody on the bypass list. Leave its creations open, since `native.yml`

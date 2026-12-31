@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 /**
- * Shared skills (cli/src/sync/skills.ts): saved redacted through sf_skill_save,
+ * Shared skills (cli/src/sync/skills.ts): saved redacted,
  * read back with their versions, and read by agents through sf-api.
  */
 
@@ -14,17 +14,17 @@ process.env.SF_STATE_DIR = path.join(tmp, 'state');
 process.env.SF_CREDSTORE = 'file';
 process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const sk = await import('../src/sync/skills.js');
-const { handle } = await import('../../setup/supabase/functions/sf-api/index.js');
-const { checkSkill, parseSkill } = await import('../../setup/supabase/functions/sf-api/tools.js');
+const { handle } = await import('../../providers/supabase/functions/sf-api/index.js');
+const { checkSkill, parseSkill } = await import('../../api/tools.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
 
 setSecret('refresh-token', 'rt');
 const fake = fakeSupabase();
-const sb = new Supabase({ url: 'http://127.0.0.1:1', anonKey: 'anon' } as any, fake.impl);
+const api = new Api({ address: 'http://127.0.0.1:1' }, fake.impl);
 const machine = 'm1';
 // Stands in for the native redactor; built here so secret scanners don't flag the repo.
 const secret = 'ghp' + '_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8xx';
@@ -34,9 +34,10 @@ const skill = (name: string, steps: string, description = 'Deploy the shop to st
 
 test('skill history remains complete on projects with a one-row limit', async () => {
   const small = fakeSupabase(1);
-  small.tables.sf_skill_versions.push(...[1, 2, 3].map((version) => ({ name: 'shop', version })));
-  const client = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, small.impl);
-  assert.deepEqual((await sk.skillVersions(client, 'shop')).map((v) => v.version), [3, 2, 1]);
+  small.tables.sf_skill_versions.push(...[1, 2, 3].map((version) => ({ name: 'shop', version, updated_at: '2026-12-01T00:00:00Z' })));
+  small.tables.sf_skills.push({ name: 'shop', version: 4 });
+  const client = new Api({ address: 'https://sf.example.test' }, small.impl);
+  assert.deepEqual((await sk.getSkill(client, 'shop')).versions, [3, 2, 1]);
 });
 
 test('frontmatter: one-line, quoted and folded descriptions; names Claude Code accepts', () => {
@@ -56,35 +57,35 @@ test('frontmatter: one-line, quoted and folded descriptions; names Claude Code a
 });
 
 test('save: redacted, versioned, unchanged text keeps its version, a stale base is refused', async () => {
-  const first = await sk.saveSkill(sb, machine, skill('deploy', `Use ${secret} to push.`), { redactor });
+  const first = await sk.saveSkill(api, machine, skill('deploy', `Use ${secret} to push.`), { redactor });
   assert.deepEqual(first, { name: 'deploy', version: 1, redacted: true });
   assert.ok(!JSON.stringify(fake.tables.sf_skills).includes(secret), 'no secret in the cloud');
-  assert.equal((await sk.saveSkill(sb, machine, skill('deploy', 'Use [REDACTED:github_token] to push.'), { redactor })).version, 1);
+  assert.equal((await sk.saveSkill(api, machine, skill('deploy', 'Use [REDACTED:github_token] to push.'), { redactor })).version, 1);
 
-  const second = await sk.saveSkill(sb, machine, skill('deploy', 'Run make deploy.'), { base: 1, redactor });
+  const second = await sk.saveSkill(api, machine, skill('deploy', 'Run make deploy.'), { base: 1, redactor });
   assert.equal(second.version, 2);
-  await assert.rejects(sk.saveSkill(sb, machine, skill('deploy', 'Stale edit.'), { base: 1, redactor }), /at version 2.*another session/);
-  await assert.rejects(sk.saveSkill(sb, machine, skill('fresh', 'x'), { base: 3, redactor }), /at version 0/);
+  await assert.rejects(sk.saveSkill(api, machine, skill('deploy', 'Stale edit.'), { base: 1, redactor }), /at version 2.*another session/);
+  await assert.rejects(sk.saveSkill(api, machine, skill('fresh', 'x'), { base: 3, redactor }), /at version 0/);
 
-  assert.match((await sk.getSkill(sb, 'deploy')).body!, /make deploy/);
-  assert.match((await sk.getSkill(sb, 'deploy', 1)).body!, /REDACTED/);
-  await assert.rejects(sk.getSkill(sb, 'deploy', 7), /no version 7/);
-  assert.deepEqual((await sk.skillVersions(sb, 'deploy')).map((v) => v.version), [1]);
-  assert.deepEqual((await sk.listSkills(sb)).map((s) => [s.name, s.version]), [['deploy', 2]]);
+  assert.match((await sk.getSkill(api, 'deploy')).skill.body!, /make deploy/);
+  assert.match((await sk.getSkill(api, 'deploy', 1)).skill.body!, /REDACTED/);
+  await assert.rejects(sk.getSkill(api, 'deploy', 7), /no version 7/);
+  assert.deepEqual((await sk.getSkill(api, 'deploy')).versions, [1]);
+  assert.deepEqual((await sk.listSkills(api)).map((s) => [s.name, s.version]), [['deploy', 2]]);
 });
 
 test('remove and restore; saving a removed one brings it back', async () => {
-  await sk.saveSkill(sb, machine, skill('review', 'Read the diff.', 'Review a pull request.'), { redactor });
-  await sk.removeSkill(sb, machine, 'review');
-  assert.ok(!(await sk.listSkills(sb)).some((s) => s.name === 'review'));
-  assert.deepEqual((await sk.listSkills(sb, { deleted: true })).map((s) => s.name), ['review']);
-  await assert.rejects(sk.getSkill(sb, 'review'), /No skill/);
-  await assert.rejects(sk.removeSkill(sb, machine, 'review'), /No skill/);
-  await sk.restoreSkill(sb, machine, 'review');
-  assert.ok((await sk.listSkills(sb)).some((s) => s.name === 'review'));
-  await sk.removeSkill(sb, machine, 'review');
-  assert.equal((await sk.saveSkill(sb, machine, skill('review', 'Read the diff, then test.', 'Review a pull request.'), { redactor })).version, 2);
-  await sk.removeSkill(sb, machine, 'deploy');
+  await sk.saveSkill(api, machine, skill('review', 'Read the diff.', 'Review a pull request.'), { redactor });
+  await sk.removeSkill(api, machine, 'review');
+  assert.ok(!(await sk.listSkills(api)).some((s) => s.name === 'review'));
+  assert.deepEqual((await sk.listSkills(api, { deleted: true })).map((s) => s.name), ['review']);
+  await assert.rejects(sk.getSkill(api, 'review'), /No skill/);
+  await assert.rejects(sk.removeSkill(api, machine, 'nope'), /No skill/);
+  await sk.restoreSkill(api, machine, 'review');
+  assert.ok((await sk.listSkills(api)).some((s) => s.name === 'review'));
+  await sk.removeSkill(api, machine, 'review');
+  assert.equal((await sk.saveSkill(api, machine, skill('review', 'Read the diff, then test.', 'Review a pull request.'), { redactor })).version, 2);
+  await sk.removeSkill(api, machine, 'deploy');
 });
 
 test('sf-api: skills and skills_show, current and older versions', async () => {
@@ -147,9 +148,9 @@ test('sf-api: the web app saves, removes and restores; a token does not', async 
 });
 
 test('save uses the native redactor when none is given', { skip: !nativeCheck() && 'not built; npm run native' }, async () => {
-  const saved = await sk.saveSkill(sb, machine, skill('real-redact', `Push with ${secret}.`));
+  const saved = await sk.saveSkill(api, machine, skill('real-redact', `Push with ${secret}.`));
   assert.equal(saved.redacted, true);
-  const body = (await sk.getSkill(sb, 'real-redact')).body!;
+  const body = (await sk.getSkill(api, 'real-redact')).skill.body!;
   assert.ok(!body.includes(secret));
   assert.match(body, /\[REDACTED:/);
 });

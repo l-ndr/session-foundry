@@ -20,7 +20,8 @@ const scheduleFile = path.join(process.env.SF_STATE_DIR, 'schedule');
 
 const { fakeSupabase } = await import('./fake-supabase.js');
 const { lightFetch } = await import('../src/sync/http.js');
-const { Supabase, saveProject } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
+const { saveProvider } = await import('../src/sync/provider.js');
 const { deleteSecret, getSecret, setSecret } = await import('../src/sync/credstore.js');
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
 const { isOnline } = await import('../src/sync/check.js');
@@ -55,8 +56,14 @@ async function serve() {
       res.writeHead(401);
       return res.end(JSON.stringify({ message: 'JWT expired' }));
     }
+    if (req.url!.endsWith('/login_renew')) {
+      const ok = JSON.parse(body.toString()).renew_token === `rt${tokens}`;
+      if (ok) tokens++;
+      res.writeHead(ok ? 200 : 401);
+      return res.end(JSON.stringify(ok ? { access_token: 'at', renew_token: `rt${tokens}`, expires: new Date(Date.now() + 3600_000).toISOString(), person: { id: 'user-1' } } : { code: 'signed_out', message: 'Already used.' }));
+    }
     const binary = req.headers['content-type'] === 'application/octet-stream';
-    const r: Response = await fake.impl(`http://localhost${req.url}` as any, { method: req.method, headers: req.headers as any, body: body.length ? (binary ? new Uint8Array(body) : body.toString()) : undefined } as any);
+    const r: Response = await fake.impl(`http://${req.headers.host}${req.url}` as any, { method: req.method, headers: req.headers as any, body: body.length ? (binary ? new Uint8Array(body) : body.toString()) : undefined } as any);
     res.writeHead(r.status);
     res.end(Buffer.from(await r.arrayBuffer()));
   });
@@ -66,36 +73,36 @@ async function serve() {
 
 test('lightFetch: text, binary, errors and refused connections', async () => {
   const s = await serve();
-  const sb = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
+  const api = new Api({ address: s.url }, lightFetch);
   setSecret('refresh-token', 'rt0');
   const data = Buffer.from([0, 255, 10, 13, 128]);
   s.fake.files.set('u/s/f', data);
-  assert.deepEqual(await sb.download('sf-traces', 'u/s/f'), data);
-  await sb.upsert('sf_machines', { id: 'm', name: 'é' });
-  assert.equal((await sb.select('sf_machines', 'select=name'))[0].name, 'é');
-  await assert.rejects(sb.download('sf-traces', 'missing'), /not found/);
+  assert.deepEqual(Buffer.from(await (await lightFetch(`${s.url}/storage/v1/object/sf-traces/u/s/f`)).arrayBuffer()), data);
+  await api.call('machines_save', { id: 'm', name: 'é', platform: 'test' });
+  assert.equal((await api.all('machines', {}))[0].name, 'é');
   s.server.closeAllConnections();
   s.server.close();
-  await assert.rejects(sb.select('sf_machines', 'select=name'), /ECONN|socket/);
+  await assert.rejects(api.once('machines', {}), /ECONN|socket/);
 });
 
 test('a token another sf process already used is not sent again', async () => {
   const s = await serve();
   setSecret('refresh-token', 'rt0');
-  const a = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
-  const b = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
+  const a = new Api({ address: s.url }, lightFetch);
+  const b = new Api({ address: s.url }, lightFetch);
   deleteSecret('access-token');
   await a.accessToken();
   // Another process reuses the access token a saved instead of spending the refresh token.
   await b.accessToken();
   assert.equal(getSecret('refresh-token'), 'rt1');
-  (a as any).session.expires_at = 0;
+  (a as any).session.expires = 0;
+  deleteSecret('access-token');
   await a.accessToken();
   assert.equal(getSecret('refresh-token'), 'rt2');
   // A saved token that was signed out: refreshed once, and the request goes through.
   setSecret('access-token', `${Math.floor(Date.now() / 1000) + 3600} signed-out`);
-  const c = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
-  await c.select('sf_machines', 'select=name');
+  const c = new Api({ address: s.url }, lightFetch);
+  await c.call('machines', {});
   assert.equal(getSecret('refresh-token'), 'rt3');
   s.server.closeAllConnections();
   s.server.close();
@@ -332,7 +339,7 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
   setSecret('refresh-token', 'rt0');
   deleteSecret('access-token');
   setSecret('content-key', newContentKey().toString('base64'));
-  saveProject({ url: s.url, anonKey: 'anon', machineId: 'm-1', upload: { transcripts: 'all' } });
+  saveProvider({ address: s.url, machineId: 'm-1', upload: { transcripts: 'all' } });
   savePolicy({ enabled: true });
   s.fake.tables.sf_machines.push({ id: 'm-1', name: 'here' });
   s.fake.tables.sf_commands.push({ id: 'c-1', target_machine: 'm-1', sender_machine: 'm-x', status: 'queued', body: 'x', sig: 'x', created_at: new Date().toISOString() });
@@ -378,7 +385,7 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
     const beatFrom = s.fake.requests.length;
     s.fake.tables.sf_machines[0].last_seen = '2026-01-01T00:00:00.000Z';
     assert.equal(await check(), '');
-    assert.deepEqual(s.fake.requests.slice(beatFrom).map((r) => `${r.method} ${r.url.split('?')[0]}`), ['PATCH /rest/v1/sf_machines']);
+    assert.deepEqual(s.fake.requests.slice(beatFrom).map((r) => r.url.split('/').at(-1)), ['beat']);
     assert.ok(isOnline(s.fake.tables.sf_machines[0].last_seen));
     // ...which carries how busy this machine is, for sf new's suggestions.
     assert.ok(s.fake.tables.sf_machines[0].cpus > 0 && s.fake.tables.sf_machines[0].load_at);
@@ -388,7 +395,7 @@ test('scheduled checks upload, answer commands, and otherwise leave the network 
 
     // Signed out: one look, then nothing until the settings change.
     deleteSecret('content-key');
-    saveProject({ url: s.url, anonKey: 'anon', machineId: 'm-1' });
+    saveProvider({ address: s.url, machineId: 'm-1' });
     await check();
     assert.equal(serviceStatus().detail, 'running, not signed in');
   } finally {
@@ -416,7 +423,7 @@ test('a check that finds a message hosts the session until it is done, and then 
   mkdirSync(path.join(state, 'secrets'), { recursive: true });
   writeFileSync(path.join(state, 'secrets', 'refresh-token'), 'rt0');
   writeFileSync(path.join(state, 'secrets', 'content-key'), key.toString('base64'));
-  writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url: s.url, anonKey: 'anon', machineId: 'm-b' }));
+  writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ address: s.url, machineId: 'm-b' }));
   writeFileSync(path.join(state, 'remote.json'), JSON.stringify({ enabled: true }));
   s.fake.tables.sf_machines.push({ id: 'm-b', name: 'b' }, { id: 'm-a', name: 'a' });
   const env = { ...process.env, SF_STATE_DIR: state, SF_HOME_OVERRIDE: path.join(b, 'home'), PATH: `${bin}:${process.env.PATH}`, FAKE_AGENT_LOG: path.join(b, 'agent.log') };
@@ -430,10 +437,10 @@ test('a check that finds a message hosts the session until it is done, and then 
     assert.equal(await new Promise((r) => first.on('close', r)), 0);
 
     setSecret('refresh-token', 'other machine');
-    const sb = new Supabase({ url: s.url, anonKey: 'anon' }, lightFetch);
+    const api = new Api({ address: s.url }, lightFetch);
     const keys = deriveKeys(key);
-    const client = await new RemoteClient({ sb, keys, cfg: { url: s.url, anonKey: 'anon', machineId: 'm-a' } }).init();
-    const entry = { ...(await remoteSessions(sb, 'm-a'))[0], id: 'x' };
+    const client = await new RemoteClient({ api, keys, cfg: { address: s.url, machineId: 'm-a' } }).init();
+    const entry = { ...(await remoteSessions(api, 'm-a'))[0], id: 'x' };
     const sent = await client.send(entry, (ref) => ({ kind: 'send', text: 'please RUN_TOOL', ...ref }));
     // A minute later: time to ask whether commands wait, and one does.
     const now = Date.now();

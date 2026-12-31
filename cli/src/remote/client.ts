@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { LsIn, RepliesIn } from '../../../api/types.js';
 import type { Entry } from '../catalog.js';
 import { isAgent, type AgentName } from '../model.js';
 import { isOnline } from '../sync/check.js';
 import type { Connection } from '../sync/connect.js';
 import { redactText } from '../sync/redact.js';
-import { untilAnswered } from '../sync/supabase.js';
+import { untilAnswered } from '../sync/api.js';
 import { cloudId, isCloudId, relativeTime } from '../util.js';
 import { ensureDeviceKey, loadSealKey, teamMachines, trustedMachines, type DeviceKey, type SealKey, type TeamMachine, type TrustedMachine } from './device.js';
 import {
@@ -31,8 +32,8 @@ import { chatId, forCommand, turnEvents } from './replies.js';
 
 /**
  * The sending side: `sf send`, `approve`, `deny`, `stop` and `sf inbox`.
- * Commands go into sf_commands for the target machine's daemon; replies are
- * read back from sf_live. Everything read is checked against this machine's
+ * Commands wait at the provider for the target machine's daemon; replies are
+ * read back as live events. Everything read is checked against this machine's
  * list of trusted machines before it is shown.
  */
 
@@ -53,6 +54,9 @@ export interface Sent {
   message?: boolean;
 }
 
+/** Of a command, what is sent. */
+const sending = ({ id, target_machine, sender_machine, body, sig }: CommandRow) => ({ id, target_machine, sender_machine, body, sig });
+
 /** A live event as it was read back. */
 export interface Seen {
   seq: number;
@@ -66,9 +70,9 @@ export interface Seen {
  */
 export type Where = string | { session: string; machine: string };
 
-/** Live events read at once: each can be several KB. */
+/** How many more events are read at a time, where the newest don't hold the prompt. */
 const EVENT_ROWS = 500;
-/** The newest events of a session, enough to say how it stands; sf_recent_live returns as many. */
+/** The newest events of a session, enough to say how it stands. */
 const RECENT = 30;
 /** How far back to look for a prompt that those leave out. */
 const LOOK_BACK = 5000;
@@ -98,8 +102,8 @@ export class RemoteClient {
   }
 
   async init() {
-    this.dk = await ensureDeviceKey(this.conn.sb, this.conn.keys, this.conn.cfg, this.opts.seal);
-    this.trusted = await trustedMachines(this.conn.sb, this.conn.keys);
+    this.dk = await ensureDeviceKey(this.conn.api, this.conn.keys, this.conn.cfg, this.opts.seal);
+    this.trusted = await trustedMachines(this.conn.api, this.conn.keys);
     return this;
   }
 
@@ -116,7 +120,7 @@ export class RemoteClient {
 
   /** Teammates' machines, from the database (fresh when `again`). */
   async teammates(again = false) {
-    if (!this.team || again) this.team = await teamMachines(this.conn.sb);
+    if (!this.team || again) this.team = await teamMachines(this.conn.api);
     return this.team;
   }
 
@@ -133,21 +137,12 @@ export class RemoteClient {
 
   /**
    * A command to a teammate's machine: sealed to it, signed by this machine,
-   * and queued by the database only if the team allows it (sf_team_command).
+   * and queued by the provider only if the team allows it.
    */
   private async teamCommand(m: TeamMachine, command: Command): Promise<CommandRow> {
     if (!TEAM_KINDS.has(command.kind)) throw new Error(`A ${command.kind} command can't go to a teammate's machine.`);
     const row = sealTeamCommand(this.dk, this.self, m, command);
-    const r = await this.conn.sb.rpc<{ queued?: string; error?: string }>('sf_team_command', {
-      id: row.id,
-      target: m.id,
-      sender: this.self,
-      kind: row.kind,
-      body: row.body,
-      sig: row.sig,
-      session: row.session_id,
-    });
-    if (r?.error) throw new Error(r.error);
+    await this.conn.api.call('commands_send', { ...sending(row), kind: command.kind, ...(row.session_id && { session_id: row.session_id }) });
     return row;
   }
 
@@ -174,7 +169,7 @@ export class RemoteClient {
   private async queue(m: TrustedMachine | TeamMachine, command: Command): Promise<CommandRow> {
     if ('owner' in m) return this.teamCommand(m, command);
     const row = sealCommand(this.conn.keys, this.dk, this.self, m.id, command);
-    await this.conn.sb.insert('sf_commands', row);
+    await this.conn.api.call('commands_send', sending(row));
     return row;
   }
 
@@ -220,13 +215,12 @@ export class RemoteClient {
   }
 
   async lastSeq(at: Where): Promise<number> {
-    const rows = await this.conn.sb.select<{ seq: number }>('sf_live', `select=seq&${this.rows(at)}&order=seq.desc&limit=1`);
-    return rows[0]?.seq ?? 0;
+    return (await this.conn.api.call('replies', { ...this.from(at), last: 0 })).seq ?? 0;
   }
 
   /** All of a session's events after `after`, oldest first. */
   async events(at: Where, after = 0): Promise<Seen[]> {
-    return this.openAll(at, await this.conn.sb.selectAll<LiveRow>('sf_live', `select=*&${this.rows(at)}&seq=gt.${after}&order=seq.asc`, { page: EVENT_ROWS }));
+    return this.openAll(at, await this.conn.api.all('replies', { ...this.from(at), after }));
   }
 
   /** The events this machine can check and read. */
@@ -245,17 +239,16 @@ export class RemoteClient {
   }
 
   /**
-   * The live rows of a session. Yours: those with no reader. A teammate's: the copies its own machine sealed for
+   * The live events of a session, as they are asked for. Yours: those with no reader. A teammate's: the copies its own machine sealed for
    * this one. Never a copy from any other machine, and none at all for a session of yours: anyone in a team with
    * you can write a copy for this machine with any session's id on it.
    */
-  private rows(at: Where) {
-    const from = this.teammate(at);
-    const session = typeof at === 'string' ? at : at.session;
-    return `session_id=eq.${session}&${from ? `reader_machine=eq.${this.self}&machine_id=eq.${from}` : 'reader=is.null'}`;
+  private from(at: Where): RepliesIn {
+    const machine = this.teammate(at);
+    return { sessions: [typeof at === 'string' ? at : at.session], ...(machine && { machine, reader_machine: this.self }) };
   }
 
-  /** One row, read by the same rule, whatever the database returned. `from`: the teammate's machine the session is on. */
+  /** One row, read by the same rule, whatever the provider returned. `from`: the teammate's machine the session is on. */
   private async open(r: LiveRow, from?: string) {
     if (!from) return r.reader ? undefined : openEvent(this.conn.keys, this.trusted, r);
     const m = r.reader ? await this.teamMachine(from) : undefined;
@@ -264,24 +257,20 @@ export class RemoteClient {
 
   /** The newest events of a session, or the newest before `before`, oldest first. */
   async recent(at: Where, n: number, before?: number): Promise<Seen[]> {
-    const older = before === undefined ? '' : `&seq=lt.${before}`;
-    const rows = await this.conn.sb.selectAll<LiveRow>('sf_live', `select=*&${this.rows(at)}${older}&order=seq.desc`, { limit: n });
-    return this.openAll(at, rows.reverse());
+    return this.openAll(at, await this.conn.api.all('replies', { ...this.from(at), last: n, ...(before !== undefined && { before }) }));
   }
 
   /**
    * Takes back a command its machine hasn't picked up, so that it doesn't act on it once nobody waits. False if it
-   * was too late. One to a teammate's machine too (sf_unsend).
+   * was too late. One to a teammate's machine too.
    */
   async takeBack(id: string): Promise<boolean> {
-    const gone = await this.conn.sb.remove('sf_commands', `id=eq.${id}&status=eq.queued`);
-    return gone.length > 0;
+    return (await this.conn.api.call('commands_done', { id, status: 'withdrawn' })).changed;
   }
 
   /** Whether its machine says that a session waits on you. */
   async waits(session: string): Promise<boolean> {
-    const rows = await this.conn.sb.select<{ state?: string }>('sf_sessions', `select=state&id=eq.${session}`);
-    return rows[0]?.state === 'waiting';
+    return (await this.conn.api.call('ls', { ids: [session], fields: ['state'] })).sessions[0]?.state === 'waiting';
   }
 
   /** What a session is waiting on right now, from its newest events. */
@@ -295,8 +284,7 @@ export class RemoteClient {
   }
 
   async result(id: string) {
-    const rows = await this.conn.sb.select<CommandRow>('sf_commands', `select=*&id=eq.${id}`);
-    const row = rows[0];
+    const row = (await this.conn.api.call('replies', { commands: [id] })).commands[0] as CommandRow | undefined;
     if (!row?.sender_owner) return row ? openResult(this.conn.keys, this.trusted, row) : undefined;
     // A teammate's machine answered: refused before it could say why, or sealed to this machine. A refusal is the
     // only status believed with nothing signed: whoever has that owner's sign-in can write any other, and "done"
@@ -376,23 +364,21 @@ export class RemoteClient {
 
   /** Sessions on any machine that need you: waiting on an approval or a question, or finished a hosted turn. */
   async inbox(): Promise<InboxItem[]> {
-    return this.needs(`state_at=gt.${new Date(Date.now() - 24 * 3600_000).toISOString()}`, { limit: 50 });
+    return this.needs({ state_since: new Date(Date.now() - 24 * 3600_000).toISOString() }, { limit: 50 });
   }
 
-  /** The same, for sessions picked by `filter` (a PostgREST query on sf_sessions). */
-  async needs(filter: string, o: { running?: boolean; limit?: number } = {}): Promise<InboxItem[]> {
+  /** The same, for the sessions that fit `only`. */
+  async needs(only: Pick<LsIn, 'ids' | 'state_since'>, o: { running?: boolean; limit?: number } = {}): Promise<InboxItem[]> {
     // Running sessions only to say someone attached or left (sf inbox --follow), so a watching agent leaves them be.
-    const states = o.running ? 'waiting,idle,error,running' : 'waiting,idle,error';
+    const states = ['waiting', 'idle', 'error', ...(o.running ? ['running'] : [])];
     type Row = { id: string; state: string; state_at: string; host_machine: string | null };
-    const rows = await this.conn.sb.selectAll<Row>('sf_sessions',
-      `select=id,state,state_at,host_machine&owner_id=eq.${await this.conn.sb.userId()}` +
-      `&deleted_at=is.null&state=in.(${states})&${filter}&order=state_at.desc,id.asc`, { limit: o.limit });
+    const rows = await this.conn.api.all('ls', { whose: 'mine', states, order: 'state', fields: ['state', 'state_at', 'host_machine'], ...only }, o.limit) as Row[];
     const hosted = rows.filter((r): r is Row & { host_machine: string } => !!r.host_machine);
-    // 30 sessions x RECENT events stays below PostgREST's 1000-row cap.
+    // 30 sessions x RECENT events fit in one answer.
     const recent = new Map<string, Seen[]>();
     for (let i = 0; i < hosted.length; i += 30) {
       const sessions = hosted.slice(i, i + 30).map((r) => r.id);
-      const live = await this.conn.sb.rpcRows<LiveRow>('sf_recent_live', { sessions, machine: this.self }, 'seq.asc', RECENT * sessions.length);
+      const live = await this.conn.api.all('replies', { sessions, last: RECENT });
       for (const row of live) {
         const ev = await this.open(row);
         if (!ev) continue;
@@ -433,15 +419,15 @@ export class RemoteClient {
   /**
    * sf inbox --follow: calls `print` once for each session that comes to need
    * you from now on (an approval or question, an error, a finished turn), and
-   * keeps going until `signal` ends it. Woken by the Realtime nudge every live
-   * event sends (sf-replies:<user>); without Realtime it looks every pollMs.
+   * keeps going until `signal` ends it. Woken by the nudge every live event
+   * sends; without live updates it looks every pollMs.
    */
   async followInbox(print: (it: InboxItem) => unknown, o: { signal?: AbortSignal; pollMs?: number; WebSocket?: WebSocketCtor | null; log?: (s: string) => void; nudges?: Nudges } = {}) {
     const seen = new Map<string, string>();
     const mark = (it: InboxItem) => `${it.state}:${it.waiting?.request ?? it.stateAt}:${it.presence ? `${it.presence.k}@${it.presence.at}` : ''}`;
     const started = new Date().toISOString();
     let since = started;
-    const nudges = o.nudges ?? (await Nudges.open(this.conn.sb, this.conn.cfg, `sf-replies:${await this.conn.sb.userId()}`, { WebSocket: o.WebSocket, log: o.log }).catch(() => undefined));
+    const nudges = o.nudges ?? (await Nudges.open(this.conn.api, { replies: true }, { WebSocket: o.WebSocket, log: o.log }));
     const stop = () => nudges?.close();
     o.signal?.addEventListener('abort', stop);
     try {
@@ -457,11 +443,11 @@ export class RemoteClient {
         }
         if (o.signal?.aborted) break;
         const picked = ids ? [...ids].filter(isCloudId) : [];
-        const filter = picked.length ? `id=in.(${picked.join(',')})` : `state_at=gt.${since}`;
+        const only = picked.length ? { ids: picked } : { state_since: since };
         if (ids && !picked.length) continue; // only command results
         // A state's time is when the machine heard of it, a little before it was written: looked back a while, and said once.
         const now = new Date(Date.now() - FOLLOW_LAG_MS).toISOString();
-        const items = await untilAnswered(() => this.needs(filter, { running: picked.length > 0 }), { over: () => !!o.signal?.aborted, down: o.log });
+        const items = await untilAnswered(() => this.needs(only, { running: picked.length > 0 }), { over: () => !!o.signal?.aborted, down: o.log });
         for (const it of items) {
           const fresh = it.stateAt >= started || (it.presence !== undefined && it.presence.at >= started);
           if (!fresh && !seen.has(it.session)) continue; // from before we started
@@ -498,7 +484,7 @@ export interface InboxItem {
   presence?: { k: 'attached' | 'left'; who: string; at: string };
 }
 
-/** sf inbox --follow: how long a quiet Realtime connection waits before a look anyway, the wait after a nudge, and the look without Realtime. */
+/** sf inbox --follow: how long a quiet connection for live updates waits before a look anyway, the wait after a nudge, and the look without one. */
 const FOLLOW_SAFETY_MS = 60_000;
 const FOLLOW_SETTLE_MS = 1000;
 const FOLLOW_POLL_MS = 10_000;

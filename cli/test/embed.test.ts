@@ -30,7 +30,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
 
 // The function reads its variables once, as it starts: one copy with the limit, one without.
 // @ts-ignore: the query only makes it a second copy, as a new worker is.
-const start = async (copy: string) => void (await import(`../../setup/supabase/functions/sf-embed/index.js?${copy}`));
+const start = async (copy: string) => void (await import(`../../providers/supabase/functions/sf-embed/index.js?${copy}`));
 await start('limited');
 delete vars.SF_CALLS_PER_MINUTE;
 await start('unlimited');

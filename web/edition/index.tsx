@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { DOCS, PROJECT_URL, projectLogin } from '@/lib/join';
+import { DOCS, PROVIDER, projectLogin } from '@/lib/join';
 
 /**
  * Everything that is different between this app and sessionfoundry.ai, which is
@@ -9,7 +9,7 @@ import { DOCS, PROJECT_URL, projectLogin } from '@/lib/join';
  * and nothing else in this app mentions a plan.
  */
 
-/** Whoever reads the app can run sf-setup: it is their own project. */
+/** Whoever reads the app can run sf setup: it is their own provider. */
 export const OWN_PROJECT = true;
 
 export const SIGN_IN_LINE = 'Open the sign-in link that npm start shows in its terminal. Or use your sf email.';
@@ -20,7 +20,7 @@ export const mayStartTeam = async () => true;
 /** Next to a team's name. */
 export const TeamTag = (): ReactNode => null;
 
-/** What to run on a new machine. This address is only on this computer, so the command names the project itself. */
+/** What to run on a new machine. This address is only on this computer, so the command names the provider itself. */
 export const loginCommand = projectLogin;
 
 /** Add a machine: something to show instead of the page, or above it. */
@@ -35,8 +35,8 @@ export function invitation(team: string, email: string, _site: string) {
   return { copy: { label: 'Copy the steps', text }, mail: text };
 }
 
-/** Where sf's API is, for scripts. */
-export const apiAddress = (_site: string) => `${PROJECT_URL}/functions/v1/sf-api`;
+/** Where the API for scripts is. */
+export const apiAddress = (_site: string) => PROVIDER;
 
 /** Docs: connecting the Claude app and other web agents. */
 export const WebAgents = (_: { site: string }): ReactNode => null;
@@ -45,5 +45,5 @@ export const WebAgents = (_: { site: string }): ReactNode => null;
 export const PlanSettings = (_: { error?: string; saved?: string }): ReactNode => null;
 export const DataSettings = (): ReactNode => null;
 
-/** More tables for the data export: its type, table, columns and order. */
-export const EXPORT_TABLES: readonly (readonly [string, string, string, string])[] = [];
+/** More for the data export, as the person whose token it is: what each line is, and what is in it. */
+export async function* exportMore(_: { token: string }): AsyncGenerator<[type: string, row: object]> {}

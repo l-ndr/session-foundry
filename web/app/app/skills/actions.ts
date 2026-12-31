@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { sf, SfError } from '@/lib/sf';
 
-// Changes to the saved skills, through sf-api, which takes secrets out of the text before it is stored.
+// Changes to the saved skills, through the provider, which takes secrets out of the text before it is stored.
 
 export type Saved = { error?: string };
 
@@ -15,7 +15,7 @@ export async function saveSkill(_: Saved, form: FormData): Promise<Saved> {
   let saved;
   try {
     // A form sends its lines ending as Windows does.
-    saved = await sf('skills_save', { text: field(form, 'text').replaceAll('\r\n', '\n'), base: Number(field(form, 'base')), ...(name && { name }) });
+    saved = await sf('skills_save', { text: field(form, 'text').replaceAll('\r\n', '\n'), ...(name && { name, revision: field(form, 'revision') }) });
   } catch (err) {
     if (err instanceof SfError) return { error: err.message };
     throw err;

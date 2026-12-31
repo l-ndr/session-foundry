@@ -344,12 +344,12 @@ The web app makes codes too, on its **Add a machine** page, for whoever is signe
 code signs a machine in, but brings no key, because the web app never has it: the new
 machine asks for your recovery code, or shows you one to save if it is the first. The app's server makes the
 code and shows it to you; Supabase gets the same name and hash as above. A new code ends the
-one before, and signing out ends it as well. A code from `sf-setup`, for the first machine of a
+one before, and signing out ends it as well. A code from `sf setup --provider supabase`, for the first machine of a
 project, is one of this kind too, made for the email you gave.
 
-`sf login <address>` takes a website or a project. sf asks the website which project it is for
-(`/.well-known/session-foundry.json`: the project's address and its public key), and
-always takes a code there, never an email. A project says its own public key, through the `sf-pair` function.
+`sf login <address>` takes the address of a [provider](providers.md), or a website that names one. sf reads
+`/.well-known/session-foundry.json` there: a provider says where its operations are, which have to be on that same
+site, and a website says which project it is for. Through a website sf always takes a code, never an email.
 
 ## Security
 
@@ -380,7 +380,7 @@ how to report a problem.
 
 ### Checking a setup
 
-`sf-setup` checks that the bundled redactor matches the native version and
+`sf setup --provider supabase` checks that the redactor in its package is whole and
 loads as WebAssembly before applying SQL. In a checkout, rebuild it with
 `npm run native` if that check fails. If PostgreSQL rolls back the schema
 because of a deadlock, setup retries it up to twice before stopping.
@@ -394,29 +394,25 @@ credentials. If it cannot tell whether the bucket is private, check the
 
 ## Without an access token
 
-`sf-setup` uses a Supabase access token to set up your project. You can do that
+`sf setup --provider supabase` uses a Supabase access token to set up your project. You can do that
 part by hand instead, the first time and when sf says the project is older than
 it needs.
 
-1. In a clone of this repository, deploy the functions:
+1. Have the setup write what it would do to a folder, and deploy the functions from there:
 
    ```sh
-   npm run native      # makes the redactor that goes with sf-api
-   cd setup
+   sf setup --provider supabase --by-hand sf-setup-files --project <project-ref> --email <your email>
+   cd sf-setup-files
    npx supabase login
    npx supabase functions deploy sf-embed --no-verify-jwt --project-ref <project-ref>
    npx supabase functions deploy sf-pair --no-verify-jwt --project-ref <project-ref>
    npx supabase functions deploy sf-api --no-verify-jwt --project-ref <project-ref>
    ```
 
-2. Print the database setup, and run it in the project's SQL editor. It ends by
-   noting the version, so do it last:
+2. Run `setup.sql` from that folder in the project's SQL editor. It ends by
+   noting the version, so do it last.
 
-   ```sh
-   sf-setup --print-sql --project <project-ref> --email <your email>
-   ```
-
-3. Make the emailed sign-in code longer, as `sf-setup` does for a new project.
+3. Make the emailed sign-in code longer, as the setup does for a new project.
    In the dashboard, under Authentication, Sign In / Providers, Email, set
    "Email OTP length" to 10 and "Email OTP expiration" to 600 seconds. Supabase
    limits guesses at a code by the address they come from, not by the account,
@@ -426,5 +422,5 @@ it needs.
    link instead: copy it without opening it, and paste it where sf asks.
 
    ```sh
-   sf login <project-ref>.supabase.co --email <your email>
+   sf login <project-ref>.supabase.co/functions/v1/sf-api --email <your email>
    ```

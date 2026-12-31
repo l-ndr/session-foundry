@@ -6,7 +6,7 @@ import { ADAPTERS, type AuthReading, type Launch } from './agents/index.js';
 import type { AgentName } from './model.js';
 import { ownName, type NamedRow } from './remote/device.js';
 import { decryptText, encryptText, type Keys } from './sync/crypto.js';
-import type { MachineRow, Supabase } from './sync/supabase.js';
+import type { Api } from './sync/api.js';
 import { envWith, makeStateDir, sfStateDir, writeJson } from './util.js';
 import { program } from './program.js';
 
@@ -74,13 +74,12 @@ export function checkAll(binaries: Partial<Record<string, string>> = {}): Promis
   return Promise.all(listAccounts().map((a) => checkAccount(a, binaries)));
 }
 
-// ---- Reports to Supabase ----
+// ---- Reports to the other machines ----
 
 const aad = (machine: string) => `sf-accounts-v1:${machine}`;
 
-export async function sendReport(sb: Supabase, keys: Keys, machine: string, states: AuthState[]) {
-  const at = new Date().toISOString();
-  await sb.update('sf_machines', `id=eq.${machine}`, { accounts: encryptText(keys, JSON.stringify(states), aad(machine)), accounts_at: at });
+export async function sendReport(api: Api, keys: Keys, machine: string, states: AuthState[]) {
+  await api.call('machines_save', { id: machine, accounts: encryptText(keys, JSON.stringify(states), aad(machine)) });
   saveReported(fingerprint(), Date.now());
 }
 
@@ -97,11 +96,12 @@ export interface MachineAccounts {
 }
 
 /** What every machine last reported. */
-export async function readReports(sb: Supabase, keys: Keys): Promise<MachineAccounts[]> {
-  type Row = MachineRow & NamedRow & { accounts: string | null; accounts_at: string | null };
-  const rows = await sb.selectAll<Row>('sf_machines', `select=id,name,name_tag,last_seen,revoked_at,accounts,accounts_at&owner_id=eq.${await sb.userId()}&platform=neq.web&order=name.asc,id.asc`);
+export async function readReports(api: Api, keys: Keys): Promise<MachineAccounts[]> {
+  const all = await api.all('machines', { whose: 'mine', fields: ['name', 'name_tag', 'platform', 'last_seen', 'revoked_at', 'accounts', 'accounts_at'] });
+  // Not "web", which only holds sessions no machine uploaded.
+  const rows = all.filter((r) => r.platform !== 'web').sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
   return rows.map((r) => {
-    const base = { machine: ownName(keys, r), machineId: r.id, lastSeen: r.last_seen ?? undefined, revoked: Boolean(r.revoked_at), reportedAt: r.accounts_at ?? undefined, accounts: [] as AuthState[] };
+    const base = { machine: ownName(keys, r as NamedRow), machineId: r.id, lastSeen: r.last_seen ?? undefined, revoked: Boolean(r.revoked_at), reportedAt: r.accounts_at ?? undefined, accounts: [] as AuthState[] };
     if (!r.accounts) return base;
     try {
       return { ...base, accounts: JSON.parse(decryptText(keys, r.accounts, aad(r.id))) as AuthState[] };

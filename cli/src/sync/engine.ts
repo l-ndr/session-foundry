@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { LsIn, Session } from '../../../api/types.js';
 import { asText, soundEvent, soundInfo, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
-import { machineNames, safeMachineName } from '../remote/device.js';
+import { machinesSeen, safeMachineName } from '../remote/device.js';
 import { alive, makeStateDir, sfStateDir } from '../util.js';
+import { ApiError, type Api } from './api.js';
 import { readBlob, readText, type Keys } from './crypto.js';
 import { NEEDS_NATIVE, nativeCheck } from './daemon.js';
-import { movedAt, type TurnRow } from './progress.js';
-import { SupabaseError, type Supabase } from './supabase.js';
+import { movedAt } from './progress.js';
 
 /**
  * Sessions in the cloud. A session is stored in two places:
@@ -31,7 +32,6 @@ import { SupabaseError, type Supabase } from './supabase.js';
  * records for sf ls, show and search.
  */
 
-export const BUCKET = 'sf-traces';
 
 /**
  * With transcripts on, one bigger than this many MB on disk stays here (what
@@ -154,21 +154,17 @@ function transcriptNames(stored: string, id: string): string[] {
  * were turned off. The row lets go of them first,
  * so a reader never finds a list of missing files.
  */
-export async function prune(sb: Supabase, dryRun = false): Promise<{ sessions: number; files: number }> {
-  const user = await sb.userId();
-  // Only this person's: a team member's sessions show up in reads too, and are theirs to prune.
-  type Row = { id: string; meta: string; chunks: string | null; prune_chunks: string | null };
-  const query = `select=id,meta,chunks,prune_chunks&owner_id=eq.${user}&or=(chunks.not.is.null,prune_chunks.not.is.null)&order=id.asc`;
+export async function prune(api: Api, dryRun = false): Promise<{ sessions: number; files: number }> {
   const out = { sessions: 0, files: 0 };
-  for (const row of await sb.selectAll<Row>('sf_sessions', query)) {
+  // Only this person's: a team member's sessions show up in lists too, and are theirs to prune.
+  for (const row of await api.all('ls', { whose: 'mine', stored: true, fields: ['meta', 'chunks', 'prune_chunks'] })) {
     const expected = row.prune_chunks ?? (remoteMeta(row.meta).local ? row.chunks : null);
     if (!expected) continue;
     const names = transcriptNames(expected, row.id);
-    const args = { session: row.id, expected };
     if (!dryRun) {
-      if (!row.prune_chunks && !(await sb.rpc('sf_prune', { ...args, finished: false }))) continue;
-      await sb.deleteFiles(BUCKET, names.map((n) => `${user}/${row.id}/${n}`));
-      await sb.rpc('sf_prune', { ...args, finished: true });
+      if (!row.prune_chunks && !(await api.call('sync_prune', { id: row.id, expected, finished: false })).changed) continue;
+      for (let i = 0; i < names.length; i += 1000) await api.call('files_rm', { session_id: row.id, what: 'transcript', names: names.slice(i, i + 1000) });
+      await api.call('sync_prune', { id: row.id, expected, finished: true });
     }
     out.sessions++;
     out.files += names.length;
@@ -190,42 +186,23 @@ interface RemoteMeta extends Pick<SessionInfo, 'title' | 'cwd' | 'gitBranch' | '
   local?: boolean;
 }
 
-// sf_sessions stores the agent's native id separately from the cloud id.
-interface SessionRow extends TurnRow {
-  id: string;
-  owner_id: string;
-  team_id: string | null;
-  machine_id: string;
-  agent: SessionInfo['agent'];
-  account: string;
-  native_id: string;
-  meta: string;
-  created_at: string | null;
-  updated_at: string;
-  synced_at: string | null;
-  size_bytes: number;
-}
+/** Of a session's record, what a list of them shows. */
+const LISTED = ['owner_id', 'team_id', 'machine_id', 'agent', 'account', 'native_id', 'meta', 'created_at', 'updated_at', 'synced_at', 'size_bytes', 'state', 'state_at', 'progress_at'];
 
 /**
  * Sessions from other machines, as catalog entries. Each says its machine by the name that machine
  * signed (machineNames); without the content key none can be checked, and the start of its id stands for it.
- * `only`: just the ones this PostgREST filter picks (id=eq.…).
+ * `only`: just the ones that fit this.
  */
-export async function remoteSessions(sb: Supabase, ownMachineId: string, keys?: Keys, only?: string): Promise<SessionInfo[]> {
-  const [names, rows] = await Promise.all([
-    keys ? machineNames(sb, keys) : new Map<string, string>(),
-    // By owner first, so Postgres starts from the owner's index. By id alone it walks every
-    // session of the project in id order, looking for the few this person may read.
-    sb.selectAll<SessionRow>(
-      'sf_sessions',
-      `select=id,owner_id,team_id,machine_id,agent,account,native_id,meta,created_at,updated_at,synced_at,size_bytes,state,state_at,progress_at&deleted_at=is.null&machine_id=neq.${ownMachineId}${only ? `&${only}` : ''}&order=owner_id.asc,id.asc`,
-    ),
+export async function remoteSessions(api: Api, ownMachineId: string, keys?: Keys, only?: Pick<LsIn, 'ids' | 'native_id'>): Promise<SessionInfo[]> {
+  const [{ names, mine }, rows] = await Promise.all([
+    keys ? machinesSeen(api, keys) : { names: new Map<string, string>(), mine: new Set<string>() },
+    api.all('ls', { not_machine: ownMachineId, fields: LISTED, ...only }),
   ]);
-  // Team members' sessions come too (setup/supabase/schema.sql, sf_read): say whose they are.
-  const me = rows.some((r) => r.owner_id) ? await sb.userId() : undefined;
-  const dir = rows.some((r) => r.owner_id && r.owner_id !== me)
-    ? await sb.rpc<{ people: Record<string, string>; teams: Record<string, string> }>('sf_directory', {}).catch(() => undefined)
-    : undefined;
+  // Team members' sessions come too: say whose they are. Asked only when there can be any: more than one owner, or a machine that isn't this person's.
+  const theirs = new Set(rows.map((r) => r.owner_id)).size > 1 || rows.some((r) => r.owner_id && !mine.has(r.machine_id!));
+  const who = theirs ? await api.call('access', {}).catch(() => undefined) : undefined;
+  const another = (r: Session) => Boolean(r.owner_id) && (who ? r.owner_id !== who.user.id : theirs && !mine.has(r.machine_id!));
   const out: SessionInfo[] = [];
   for (const r of rows) {
     // A row without what names it and its machine would be taken for a session of this machine.
@@ -247,12 +224,12 @@ export async function remoteSessions(sb: Supabase, ownMachineId: string, keys?: 
       syncedAt: r.synced_at ?? undefined,
       lastMessage: meta.lastMessage,
       sizeBytes: r.size_bytes,
-      machine: names.get(r.machine_id) ?? r.machine_id.slice(0, 8),
+      machine: names.get(r.machine_id!) ?? r.machine_id!.slice(0, 8),
       machineId: r.machine_id,
       remoteId: r.id,
       state: moved ? 'running' : (r.state ?? undefined),
       stateAt: moved ?? r.state_at ?? undefined,
-      ...(r.owner_id && me && r.owner_id !== me && { owner: asText(dir?.people?.[r.owner_id]) ?? 'a team member', team: r.team_id ? dir?.teams?.[r.team_id] : undefined }),
+      ...(another(r) && { owner: asText(who?.people?.[r.owner_id!]) ?? 'a team member', team: r.team_id ? who?.teams?.[r.team_id] : undefined }),
     });
     if (info) out.push(info);
   }
@@ -260,12 +237,12 @@ export async function remoteSessions(sb: Supabase, ownMachineId: string, keys?: 
 }
 
 /** The inputs and final replies of a remote session, without its steps. */
-export async function remoteMessages(sb: Supabase, e: SessionInfo): Promise<SfSession> {
-  return { agent: e.agent, nativeId: e.nativeId, cwd: e.cwd, gitBranch: e.gitBranch, events: (await messageRows(sb, e)).map(([, m]) => m) };
+export async function remoteMessages(api: Api, e: SessionInfo): Promise<SfSession> {
+  return { agent: e.agent, nativeId: e.nativeId, cwd: e.cwd, gitBranch: e.gitBranch, events: (await messageRows(api, e)).map(([, m]) => m) };
 }
 
-async function messageRows(sb: Supabase, e: SessionInfo): Promise<[number, SfEvent][]> {
-  const rows = await sb.selectAll<{ seq: number; body: string }>('sf_messages', `select=seq,body&session_id=eq.${e.remoteId}&order=seq.asc`);
+async function messageRows(api: Api, e: SessionInfo): Promise<[number, SfEvent][]> {
+  const rows = await api.all('store_read', { id: e.remoteId!, what: 'messages' });
   return rows.flatMap((r) => messageIn(r.body).map((m): [number, SfEvent] => [r.seq, m]));
 }
 
@@ -280,32 +257,33 @@ function bodyOf(stored: unknown): any {
   }
 }
 
-/** The message in a row of sf_messages; none when it holds something else. */
+/** The message in a row of a session's messages; none when it holds something else. */
 function messageIn(body: unknown): (SfEvent & { kind: 'message' })[] {
   const m = soundEvent({ ...bodyOf(body), kind: 'message' });
   return m?.kind === 'message' ? [m] : [];
 }
 
 /** A session's record, with only what is text kept; {} for one this sf doesn't read. */
-function remoteMeta(meta: string): RemoteMeta {
+function remoteMeta(meta: string | undefined): RemoteMeta {
   try {
-    const m = JSON.parse(readText(meta));
+    const m = JSON.parse(readText(meta!));
     return { title: asText(m.title), cwd: asText(m.cwd), gitBranch: asText(m.gitBranch), lastMessage: asText(m.lastMessage), file: asText(m.file), local: m.local === true };
   } catch {
     return {};
   }
 }
 
+/** What a team lets this person see but not read is no failure: nothing is known of it. */
+const unread = (err: unknown): [] => {
+  if (err instanceof ApiError && err.code === 'denied') return [];
+  throw err;
+};
+
 /** The last few inputs and replies of a remote session, oldest first: enough to say where it stands. */
-export async function remoteLatest(sb: Supabase, e: SessionInfo, n = 4): Promise<Message[]> {
-  const rows = await sb.selectAll<{ seq: number; body: string }>(
-    'sf_messages', `select=seq,body&session_id=eq.${e.remoteId}&order=seq.desc`, { limit: n },
-  );
+export async function remoteLatest(api: Api, e: SessionInfo, n = 4): Promise<Message[]> {
+  const rows = await api.all('store_read', { id: e.remoteId!, what: 'messages', order: 'newest' }, n).catch(unread);
   return rows.reverse().flatMap((r) => messageIn(r.body).map(({ kind: _, ...m }) => m));
 }
-
-/** Rows of steps read at once: each can be 64 KB. */
-const STEP_ROWS = 100;
 
 interface TranscriptParts {
   file?: string;
@@ -313,8 +291,8 @@ interface TranscriptParts {
 }
 
 /** Ignore a copy left in Storage after the user stopped syncing whole transcripts. */
-export async function transcriptParts(sb: Supabase, e: SessionInfo): Promise<TranscriptParts | undefined> {
-  const [row] = await sb.select<{ meta: string; chunks: string | null }>('sf_sessions', `select=meta,chunks&id=eq.${e.remoteId}`);
+export async function transcriptParts(api: Api, e: SessionInfo): Promise<TranscriptParts | undefined> {
+  const [row] = (await api.call('ls', { ids: [e.remoteId!], fields: ['meta', 'chunks'] })).sessions;
   if (!row) throw new Error('That session is not in the cloud any more.');
   const { file, local } = remoteMeta(row.meta);
   if (row.chunks && !local) return { file, chunks: row.chunks };
@@ -324,20 +302,20 @@ export async function transcriptParts(sb: Supabase, e: SessionInfo): Promise<Tra
  * A remote session as its agent's console showed it: every message, with the
  * steps in between. The last reply of a turn is both a message and its last
  * step, so it is taken from the steps when they have it. A team member's
- * session comes without steps (setup/supabase/schema.sql, sf_steps).
+ * session comes without steps where the team doesn't let this person read them.
  */
-export async function savedConversation(sb: Supabase, e: SessionInfo): Promise<SfSession> {
+export async function savedConversation(api: Api, e: SessionInfo): Promise<SfSession> {
   const turns = new Map<number, SfEvent[]>();
-  for (const r of await sb.selectAll<{ turn: number; body: string }>('sf_steps', `select=turn,body&session_id=eq.${e.remoteId}&order=seq.asc`, { page: STEP_ROWS })) {
-    const steps = turns.get(r.turn) ?? [];
+  for (const r of await api.all('store_read', { id: e.remoteId!, what: 'steps' }).catch(unread)) {
+    const steps = turns.get(r.turn!) ?? [];
     const body = bodyOf(r.body);
     for (const step of Array.isArray(body) ? body : []) {
       const ev = soundEvent(step);
       if (ev) steps.push(ev);
     }
-    turns.set(r.turn, steps);
+    turns.set(r.turn!, steps);
   }
-  const messages = new Map(await messageRows(sb, e));
+  const messages = new Map(await messageRows(api, e));
   for (const seq of messages.keys()) {
     const turn = Math.floor(seq / 2);
     if (!turns.has(turn)) turns.set(turn, []);
@@ -353,37 +331,25 @@ export async function savedConversation(sb: Supabase, e: SessionInfo): Promise<S
 }
 
 /** Downloads a remote session into sf's state folder and returns it as a local file. */
-export async function pull(sb: Supabase, e: SessionInfo, initial?: TranscriptParts): Promise<string> {
+export async function pull(api: Api, e: SessionInfo, initial?: TranscriptParts): Promise<string> {
   if (!e.remoteId) throw new Error('Not a remote session');
-  if (e.owner) return pullShared(sb, e);
-  const folder = `${await sb.userId()}/${e.remoteId}`;
   for (let tries = 0; ; tries++) {
-    const parts = tries === 0 && initial ? initial : await transcriptParts(sb, e);
+    const parts = tries === 0 && initial ? initial : await transcriptParts(api, e);
     if (!parts) throw new Error(`This session's whole transcript is not in the cloud. sf sync allow <id>, on ${e.machine ?? 'its machine'}, uploads it.`);
     const names = transcriptNames(parts.chunks, e.remoteId);
     if (!names.length) throw new Error('The cloud transcript is empty. Run sf sync on its machine.');
     try {
-      return await save(e, parts.file, names, (name) => sb.download(BUCKET, `${folder}/${name}`));
+      return await save(e, parts.file, (each) => api.files(e.remoteId!, 'transcript', names, each));
     } catch (err) {
       // The session grew while it was downloading and a file was replaced: read the new list.
-      if (tries < 2 && err instanceof SupabaseError && err.status === 404) continue;
+      if (tries < 2 && err instanceof ApiError && err.code === 'not_found') continue;
       throw err;
     }
   }
 }
 
-/**
- * A team member's session: its files are in their Storage folder, which this
- * login can't read, so sf-api checks the grant (sf:ReadTranscript), logs it,
- * and hands back a link to each file that works for a minute.
- */
-async function pullShared(sb: Supabase, e: SessionInfo): Promise<string> {
-  const got = await sb.invoke<{ file: string | null; links: string[] }>('sf-api/storage_links', { id: e.remoteId });
-  return save(e, got.file, got.links, (link) => sb.downloadLink(link));
-}
-
 /** Puts a transcript together from its parts; it gets its name only once it is whole. */
-async function save(e: SessionInfo, file: string | null | undefined, parts: string[], get: (part: string) => Promise<Buffer>): Promise<string> {
+async function save(e: SessionInfo, file: string | undefined, parts: (each: (data: Buffer) => void) => Promise<void>): Promise<string> {
   // A teammate's machine chose this id: it names one folder here and nothing else.
   if (!/^\w[\w.:-]*$/.test(e.remoteId!)) throw new Error(`"${e.remoteId}" is not a session id sf makes.`);
   const dir = path.join(sfStateDir(), 'pulled', e.remoteId!);
@@ -393,10 +359,7 @@ async function save(e: SessionInfo, file: string | null | undefined, parts: stri
   const partial = path.join(dir, `${randomUUID()}.part`);
   try {
     writeFileSync(partial, '', { mode: 0o600 });
-    // Four at once, written in order: more would hold too much of a large transcript in memory.
-    for (let i = 0; i < parts.length; i += 4) {
-      for (const data of await Promise.all(parts.slice(i, i + 4).map(get))) appendFileSync(partial, readBlob(data));
-    }
+    await parts((data) => appendFileSync(partial, readBlob(data)));
     renameSync(partial, target);
     return target;
   } catch (err) {
@@ -406,16 +369,16 @@ async function save(e: SessionInfo, file: string | null | undefined, parts: stri
 }
 
 /** Cloud-only sessions have no local trash slot. Keep the full id for an unambiguous restore. */
-export async function cloudTrash(sb: Supabase) {
-  const rows = await sb.selectAll<Pick<SessionRow, 'id' | 'agent' | 'account' | 'native_id' | 'meta'> & { deleted_at: string }>(
-    'sf_sessions', `select=id,agent,account,native_id,meta,deleted_at&owner_id=eq.${await sb.userId()}&deleted_at=not.is.null&order=id.asc`);
-  return rows.map((r) => ({ id: r.id, trashedAt: r.deleted_at, info: {
-    agent: r.agent, account: r.account, nativeId: r.native_id, title: remoteMeta(r.meta).title, remoteId: r.id,
+export async function cloudTrash(api: Api) {
+  const rows = await api.all('ls', { whose: 'mine', deleted: true, fields: ['agent', 'account', 'native_id', 'meta', 'deleted_at'] });
+  return rows.map((r) => ({ id: r.id, trashedAt: r.deleted_at!, info: {
+    agent: r.agent as SessionInfo['agent'], account: r.account!, nativeId: r.native_id!, title: remoteMeta(r.meta).title, remoteId: r.id,
   } }));
 }
 
-export async function markDeleted(sb: Supabase, remoteId: string, deleted: boolean) {
-  await sb.update('sf_sessions', `id=eq.${encodeURIComponent(remoteId)}&owner_id=eq.${await sb.userId()}`, { deleted_at: deleted ? new Date().toISOString() : null });
+/** One that isn't there, or is another person's, stays as it is. */
+export async function markDeleted(api: Api, remoteId: string, deleted: boolean) {
+  await api.call(deleted ? 'rm' : 'restore', { ids: [remoteId] });
 }
 
 /** The name a machine first gets: its host name, with what a machine's name can't have replaced (MACHINE_NAME). */

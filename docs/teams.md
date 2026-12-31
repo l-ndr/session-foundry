@@ -159,7 +159,7 @@ was said: a session is listed with the start of its last message and its latest 
   `NotIpAddress`.
 
 `sf:SourceIp` is where a request reaches Supabase from. For most of what `sf` does on
-a machine, that is the person's own address. The API, MCP, the web app, and reading a
+a machine, that is the person's own address. A search, the API, MCP, the web app, and reading a
 teammate's transcript or documents go through a server, and there it is the
 server's. So a rule can only name the addresses you trust: `Allow` with `IpAddress`,
 or `Deny` with `NotIpAddress`. What goes through a server is then refused too. So are

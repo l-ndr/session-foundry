@@ -65,7 +65,7 @@ const ACME = {
   ],
 };
 
-// Who may do what, as app_team_access answers it for the team above.
+// Who may do what, as the provider answers it for the team above.
 const FOLDERS = { api: 'api', 'web-app': 'web', 'web-docs': 'web', infra: null } as const;
 type F = keyof typeof FOLDERS;
 const may = (who: string, as: string, can: string[], on: F[]) => on.map((folder) => ({ who: `${who}@example.com`, project: FOLDERS[folder], folder, can, as }));
@@ -82,13 +82,12 @@ const ACCESS = {
   ],
 };
 
-export function demoTeam(fn: string, args: Record<string, unknown>): unknown {
-  switch (fn) {
-    case 'sf_permission_ls':
-      if (args.team_name) return ACME;
+export function demoTeam(op: string, args: Record<string, unknown>): unknown {
+  switch (op) {
+    case 'team':
+      if (args.team) return args.access ? ACCESS : ACME;
       return { teams: DEMO_TEAM ? [{ team: 'acme', roles: ['Owner'] }] : [], invites: MODE === 'invited' ? [{ team: 'acme', until: later(6) }] : [] };
-    case 'app_team_access': return ACCESS;
-    case 'sf_permission_check': return { decision: 'ALLOW' };
+    case 'team_check': return { decision: 'ALLOW' };
     case 'machines': return ['laptop', 'workstation', 'build-server'].map((name) => ({ id: name, name, team_id: DEMO_TEAM && name === 'build-server' ? 'acme' : null, team_commands: name === 'build-server', team_start: false }));
     default: return {};
   }

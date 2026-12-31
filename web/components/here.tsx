@@ -8,15 +8,15 @@ import type { Session, Waiting } from '@/lib/sf';
 import { Composer, Talk, useSent, type Item } from './chat';
 import { Icon } from './icons';
 
-// sf local: the page is on the computer the sessions run on, so its buttons run sf's own commands there
-// (local/src/machine.ts), with no browser to let in and no screen to attach to.
+// The local provider: the page is on the computer the sessions run on, so its buttons run sf's own commands there
+// (providers/local/src/machine.ts), with no browser to let in and no screen to attach to.
 
 function useAct() {
   const [busy, start] = useTransition();
   const [bad, setBad] = useState<string>();
   const run = (command: string, given: Record<string, unknown>, then?: (did: Did) => void) => start(async () => {
     setBad(undefined);
-    const did = await act(command, given).catch((): Did => ({ error: 'sf local did not answer.' }));
+    const did = await act(command, given).catch((): Did => ({ error: 'The provider on this computer did not answer.' }));
     if (did.error) setBad(did.error);
     else then?.(did);
   });

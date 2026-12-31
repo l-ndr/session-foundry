@@ -227,7 +227,7 @@ export function risingClock(start: number): (ts?: string) => string {
 export const asPrompt = (prompt?: string): string[] => (prompt ? ['--', prompt] : []);
 
 /**
- * This process's variables with an agent's own changes made; undefined removes one. Under sf local, without
+ * This process's variables with an agent's own changes made; undefined removes one. For a provider on this computer (local.ts), without
  * what points sf at its folder: an agent that runs sf means this machine's own.
  */
 export function envWith(changes: Record<string, string | undefined>): NodeJS.ProcessEnv {

@@ -25,7 +25,7 @@ import { loadShellEnv } from './shellenv.js';
 const TICK_MS = 1000;
 /** While someone is attached to a session here, its transcript is read and its steps sent this often. */
 const WATCH_TICK_MS = 250;
-/** With Realtime, commands are still asked for this often, in case a nudge was lost. */
+/** With live updates, commands are still asked for this often, in case a nudge was lost. */
 const LOOK_ANYWAY_MS = 30_000;
 /**
  * How long to stay after the last hosted session ends. A message that follows
@@ -72,11 +72,11 @@ function check(): Promise<void> {
 }
 
 async function hosting(conn: Connection, unlock: () => void): Promise<boolean> {
-  const dk = await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
+  const dk = await ensureDeviceKey(conn.api, conn.keys, conn.cfg);
   const requireShell = () => {
     if (!loadShellEnv()) throw new Error("could not read this machine's shell environment; try again in a minute");
   };
-  const service = new RemoteService(conn.sb, conn.keys, dk, conn.cfg.machineId, {
+  const service = new RemoteService(conn.api, conn.keys, dk, conn.cfg.machineId, {
     log,
     // The agent needs your PATH, and its output is redacted with your shell's secrets.
     beforeStart: requireShell,
@@ -88,12 +88,12 @@ async function hosting(conn: Connection, unlock: () => void): Promise<boolean> {
       return true;
     },
     report: () => reportAccounts(conn, true),
-    channel: (name) => Nudges.insist(conn.sb, conn.cfg, name),
+    channel: (name) => Nudges.insist(conn.api, { screen: name }),
     native: nativeCheck(),
   });
   const stop = () => {
     service.closeAll();
-    // Tell Supabase the sessions ended, if it answers quickly; a stop must not hang on the network.
+    // Tell the provider the sessions ended, if it answers quickly; a stop must not hang on the network.
     const done = () => {
       unlock();
       process.exit(0);
@@ -106,16 +106,16 @@ async function hosting(conn: Connection, unlock: () => void): Promise<boolean> {
   let until = 0;
   let failures = 0;
   let checked = Date.now();
-  // While sessions are hosted, a new command is announced on Realtime (sf:<machine>),
-  // so Supabase is asked once a nudge comes instead of every second; and every
-  // LOOK_ANYWAY_MS in case one was missed. Without Realtime, every second.
+  // While sessions are hosted, a new command is announced on live updates,
+  // so the provider is asked once a nudge comes instead of every second; and every
+  // LOOK_ANYWAY_MS in case one was missed. Without them, every second.
   let nudges: Nudges | undefined;
   let joined = false;
   let looked = 0;
   let nudged = true;
   for (;;) {
     try {
-      if (service.busy && !joined && (joined = true)) nudges = await Nudges.open(conn.sb, conn.cfg, `sf:${conn.cfg.machineId}`, { log }).catch(() => undefined);
+      if (service.busy && !joined && (joined = true)) nudges = await Nudges.open(conn.api, { machine: conn.cfg.machineId }, { log });
       const look = !nudges?.live || nudged || Date.now() - looked >= LOOK_ANYWAY_MS;
       if (look) looked = Date.now();
       nudged = false;
@@ -146,7 +146,7 @@ async function hosting(conn: Connection, unlock: () => void): Promise<boolean> {
 }
 
 /**
- * Tells Supabase whether each agent account here is signed in: hourly, when a
+ * Tells the provider whether each agent account here is signed in: hourly, when a
  * login file changes, and after a sign-in from another machine (force). The
  * agents' own status commands are quick and local.
  */
@@ -155,7 +155,7 @@ async function reportAccounts(conn: Connection, force = false) {
   // The agents may be on your PATH only.
   if (!loadShellEnv()) return;
   try {
-    await sendReport(conn.sb, conn.keys, conn.cfg.machineId, await checkAll());
+    await sendReport(conn.api, conn.keys, conn.cfg.machineId, await checkAll());
   } catch (err) {
     // Say once an hour, don't fail the run.
     markReported();

@@ -116,7 +116,7 @@ export function remoteText(s: ReturnType<typeof remoteStatus>): string {
   if (!s.terminals) lines.push('Messages do not reach sessions open in a terminal (sf remote on allows it).');
   if (s.missingHooks.length) lines.push(`sf's hooks are missing or out of date in ${s.missingHooks.join(', ')}: run sf remote on again.`);
   if (!s.skill) lines.push("Claude Code and Codex here don't have sf's skill: run sf remote on again.");
-  if (s.realtimeRefused) lines.push(`Messages to terminals arrive within a minute, not seconds (${s.realtimeRefused}): run sf-setup.`);
+  if (s.realtimeRefused) lines.push(`Messages to terminals arrive within a minute, not seconds (${s.realtimeRefused}): sf doctor says what to do.`);
   if (s.team) lines.push(teamLine(s.team));
   return lines.join('\n');
 }

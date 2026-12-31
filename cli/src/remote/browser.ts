@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Connection } from '../sync/connect.js';
-import { browserPairingSecrets, newPairingCode, open, seal, sign, type Keys } from '../sync/crypto.js';
-import type { Supabase } from '../sync/supabase.js';
+import type { Api } from '../sync/api.js';
+import { browserPairingSecrets, newPairingCode, open, pairingRow, seal, sign, type Keys } from '../sync/crypto.js';
 import { ensureDeviceKey, signWith, verifyWith, type TrustedMachine } from './device.js';
 import { checkTimes, Rejected, type Command, type CommandEnvelope, type CommandRow, type LiveEvent, type LiveRow, type SeenIds } from './protocol.js';
 
@@ -16,20 +16,20 @@ import { checkTimes, Rejected, type Command, type CommandEnvelope, type CommandR
  *
  * The machine that makes the code vouches for the browser: it signs the
  * browser's id with its device key, and the signature stays on the browser's
- * row (sf_browsers). A machine takes a browser's command only while a machine
- * it trusts vouches for that browser. So the content key and a Supabase
+ * row there. A machine takes a browser's command only while a machine
+ * it trusts vouches for that browser. So the content key and a
  * sign-in are not enough to let one in, and a browser goes with the machine
  * that let it in when that one is revoked. Removing a browser is final: its
  * row stays, marked (removed_at), so its id can't be let in again.
  *
  * web/lib/wire.ts is the browser's side of the same formats.
  *
- * An app the user connects to sf-api (the Claude app) is let in the same way, by
+ * An app the user connects to the agents' tools (the Claude app) is let in the same way, by
  * `sf trust app`, as a row and a key of its own. What it asks is one of the
  * user's sessions' tools (APP_TOOLS), and only the machine that made its code takes
  * that: it runs the command itself, as sf mcp there would. Its code, its key and the
  * signature for it are of another kind than a browser's, so neither passes for the
- * other. sf-api has the app's side: it keeps the key locked with the app's token.
+ * other. The provider has the app's side: it keeps the key locked with the app's token.
  */
 
 /**
@@ -98,8 +98,8 @@ export function vouchedFor(trusted: Map<string, TrustedMachine>, id: string, mac
  * Who a browser or an app that is let in is: not removed, and vouched for by a machine in `trusted`
  * (trustedMachines). An app has `app`, the machine that let it in, the only one it may ask.
  */
-export async function letInBy(sb: Supabase, trusted: Map<string, TrustedMachine>, id: string): Promise<{ name: string; app?: string }> {
-  const [row] = await sb.select<{ name: string; machine_id: string; sig: string }>('sf_browsers', `select=name,machine_id,sig&id=eq.${id}&removed_at=is.null`);
+export async function letInBy(api: Pick<Api, 'call'>, trusted: Map<string, TrustedMachine>, id: string): Promise<{ name: string; app?: string }> {
+  const { browsers: [row] } = await api.call('trust', { browser: id });
   if (!row) throw new Rejected('that browser was removed');
   const named = NAME.test(row.name) ? row.name : undefined;
   const kind = vouchedFor(trusted, id, row.machine_id, row.sig);
@@ -111,18 +111,17 @@ export async function letInBy(sb: Supabase, trusted: Map<string, TrustedMachine>
 }
 
 /** sf trust browser (`app`: sf trust app): a one-time code for the web app (or for the page that connects an app), good for 10 minutes. */
-export async function createBrowserPairing(conn: Pick<Connection, 'sb' | 'keys' | 'cfg'>, app = false): Promise<{ code: string; expiresAt: string }> {
-  const dk = await ensureDeviceKey(conn.sb, conn.keys, conn.cfg);
+export async function createBrowserPairing(conn: Pick<Connection, 'api' | 'keys' | 'cfg'>, app = false): Promise<{ code: string; expiresAt: string }> {
+  const dk = await ensureDeviceKey(conn.api, conn.keys, conn.cfg);
   const browser = randomUUID();
   const code = newPairingCode();
-  const { id, auth, wrap } = browserPairingSecrets(code, app);
-  const expiresAt = await conn.sb.pairCreate({
-    id,
-    auth,
-    wrappedKey: seal(wrap, browserKey(conn.keys, browser, app), `sf-browser-key:${browser}`).toString('base64'),
+  const secrets = browserPairingSecrets(code, app);
+  const { expires } = await conn.api.call(app ? 'trust_app' : 'trust_browser', {
+    ...pairingRow(secrets),
+    wrapped_key: seal(secrets.wrap, browserKey(conn.keys, browser, app), `sf-browser-key:${browser}`).toString('base64'),
     machine: conn.cfg.machineId,
     browser,
-    browserSig: signWith(dk, letInSigned(conn.cfg.machineId, browser, app)),
+    browser_sig: signWith(dk, letInSigned(conn.cfg.machineId, browser, app)),
   });
-  return { code, expiresAt };
+  return { code, expiresAt: expires };
 }

@@ -1,0 +1,53 @@
+{
+  "name": "session-foundry-local",
+  "version": "0.1.0",
+  "description": "Session Foundry on this computer alone, without an account: sf setup --provider local.",
+  "license": "MIT",
+  "author": "Session Foundry <support@sessionfoundry.ai>",
+  "homepage": "https://github.com/l-ndr/session-foundry#readme",
+  "bugs": "https://github.com/l-ndr/session-foundry/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/l-ndr/session-foundry.git",
+    "directory": "providers/local"
+  },
+  "type": "module",
+  "session-foundry": {
+    "setup": "dist/providers/local/src/cli.js"
+  },
+  "files": [
+    "dist/providers/root.js",
+    "dist/providers/local/src",
+    "dist/providers/supabase/src/provision.js",
+    "dist/providers/supabase/functions/sf-api",
+    "providers/supabase/schema.sql",
+    "providers/supabase/auto-embed.sql",
+    "dist/api/groups.js",
+    "dist/api/tools.js",
+    "web/app",
+    "web/components",
+    "web/edition",
+    "web/lib",
+    "web/public",
+    "web/next.config.ts",
+    "web/proxy.ts",
+    "web/tsconfig.json",
+    "web/package.json",
+    "web/package-lock.json"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "session-foundry": ">=0.7.0"
+  },
+  "peerDependenciesMeta": {
+    "session-foundry": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@electric-sql/pglite-pgvector": "0.2.0"
+  }
+}

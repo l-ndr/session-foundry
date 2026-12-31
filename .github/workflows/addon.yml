@@ -7,7 +7,7 @@
 name: add-on
 on:
   push:
-    tags: ['*-v[0-9]*', '!native-v*']
+    tags: ['*-v[0-9]*', '!native-v*', '!provider-*']
   pull_request:
     paths: ['addons/*/package.json'] # it has the version
 permissions:

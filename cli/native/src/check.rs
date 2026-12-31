@@ -153,7 +153,7 @@ fn open_terminals(state: &Path) -> Vec<String> {
 /// closed, sessions that went on in their agent's own server while sf was away
 /// (detached.json, cli/src/remote/service.ts), which Node follows again at once,
 /// messages it held while someone was attached (held.json), or answers to commands that
-/// Supabase has not taken yet (unsent.json).
+/// the provider has not taken yet (unsent.json).
 pub fn left_behind(state: &Path) -> bool {
     if names(&state.join("outbox")).iter().any(|n| n.ends_with(".json")) || ["detached.json", "held.json", "unsent.json"].iter().any(|f| state.join(f).exists()) {
         return true;
@@ -172,8 +172,8 @@ fn stranded(name: &str, open: &[String]) -> bool {
     !name.contains('.') && !name.starts_with("start-") && !open.iter().any(|o| o == name)
 }
 
-/// Time to wait for commands again: the work joins Realtime (listen.rs) and stays,
-/// or, where it can't, asks Supabase once with one small request.
+/// Time to wait for commands again: the work joins the live updates (listen.rs) and stays,
+/// or, where it can't, asks the provider once with one small request.
 fn peek_is_due(state: &Path, now: f64) -> bool {
     read_schedule(state).is_some_and(|s| s.peek > 0.0 && (now >= s.peek || s.peek > now + 2.0 * PEEK_EVERY_MS))
 }
@@ -512,7 +512,7 @@ pub fn main(args: Vec<std::ffi::OsString>) -> ExitCode {
     let _ = fs::write(state.join("checked"), format!("{now:.0}"));
     let due = is_due(state, now);
     // The whole work looks for commands anyway, and so does a run waiting for
-    // them through Realtime (listen.rs), which starts this check itself.
+    // them through live updates (listen.rs), which starts this check itself.
     let listening = std::env::var_os("SF_LISTENING").is_some_and(|v| v == "1");
     let look = !listening && due != Some(Due::Work) && look_is_due(state, now);
     let peek = !listening && due != Some(Due::Work) && !look && peek_is_due(state, now);

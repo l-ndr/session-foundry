@@ -1,6 +1,6 @@
 [package]
 name = "sf-check"
-version = "2.25.0"
+version = "2.26.0"
 edition = "2021"
 publish = false
 description = "Session Foundry's native program: the scheduled check, the hooks, and the background upload."
@@ -15,7 +15,7 @@ sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"
 ureq = { version = "2", default-features = false, features = ["tls"] }
-# The TLS ureq already uses, named here for the Realtime WebSocket (ws.rs): no new crates.
+# The TLS ureq already uses, named here for the WebSocket of live updates (ws.rs): no new crates.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
 ring = "0.17"

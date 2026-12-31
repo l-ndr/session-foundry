@@ -22,7 +22,7 @@ const { upload } = await import('./upload.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { listAccounts, renameAccount } = await import('../src/accounts.js');
 const { claudeInfo, parseClaude, readClaudeSession } = await import('../src/agents/claude.js');
-const { Supabase } = await import('../src/sync/supabase.js');
+const { Api } = await import('../src/sync/api.js');
 const { prune, cloudTrash, markDeleted } = await import('../src/sync/engine.js');
 
 function fixture() {
@@ -125,7 +125,7 @@ test('a lost document batch response protects copies shared by another row', asy
   const impl = fake.impl;
   fake.impl = async (url, init) => {
     const response = await impl(url, init);
-    return init?.method === 'POST' && String(url).endsWith('/sf_files')
+    return String(url).endsWith('/files_put') && JSON.parse(String(init!.body)).documents?.length
       ? new Response('lost response', { status: 400 }) : response;
   };
   assert.equal((await upload(fake, { machineId: 'm1', transcripts: 'off' })).failed.length, 1);
@@ -199,21 +199,41 @@ test('half an emoji in a line loses nothing of the conversation', async () => {
   assert.deepEqual(messages(), ['first question', 'first answer', 'cut \ufffd and \u{1f600} and \\ud83d here', 'second answer']);
 });
 
-test('a very long conversation goes up in parts', async () => {
-  const { fake, line, sync } = fixture();
+test('a very long conversation goes up in parts, also when an answer is lost', async () => {
+  const { fake, line, sync, messages } = fixture();
   const lines: ReturnType<typeof line>[] = [];
   for (let i = 0; i < 150; i++) lines.push(line(i % 2 ? 'assistant' : 'user', `${i} ` + 'word '.repeat(10_000), lines.at(-1)?.uuid ?? null));
   await sync(lines);
-  const sent = fake.requests.filter((r) => r.method === 'POST' && /sf_replace_messages|\/sf_messages/.test(r.url)).map((r) => JSON.stringify(r.body).length);
-  assert.ok(sent.length > 1 && Math.max(...sent) < 5_000_000, sent.join());
+  /** The parts sent, each with the messages it stands for; the ranges follow one another, with no gap and no overlap. */
+  const parts = () => {
+    const sent = fake.requests.filter((r) => r.url.endsWith('/store_write')).map((r) => r.body);
+    assert.ok(sent.length > 1 && Math.max(...sent.map((b) => JSON.stringify(b).length)) < 2_000_000);
+    const all = sent.map((b) => b.sessions[0]);
+    assert.deepEqual(all.map((s) => Boolean(s.partial)), all.map((_, i) => i < all.length - 1), 'only the last makes it whole');
+    const ranges = all.map((s) => s.replace?.messages).filter(Boolean);
+    ranges.forEach((r, i) => i && assert.equal(r.from, ranges[i - 1].to));
+    return all;
+  };
+  parts();
   assert.equal(new Set(fake.tables.sf_messages.map((m) => m.seq)).size, 150);
-  // Written again from another start: what it had besides goes, after the new ones are there.
+  // Written again from another start: what it had besides goes. The answer to a part in the middle is lost
+  // on the way: it is sent again, and changes nothing.
   fake.requests.length = 0;
+  const impl = fake.impl;
+  let n = 0;
+  fake.impl = async (url, init) => {
+    const response = await impl(url, init);
+    return String(url).endsWith('/store_write') && ++n === 2 ? new Response('', { status: 502 }) : response;
+  };
   const other = lines.slice(1).map((l, i) => ({ ...l, parentUuid: i ? l.parentUuid : null }));
   await sync(other);
+  fake.impl = impl;
+  const again = fake.requests.filter((r) => r.url.endsWith('/store_write'));
+  assert.deepEqual(again[1].body, again[2].body);
+  fake.requests.splice(fake.requests.indexOf(again[2]), 1);
+  parts();
   assert.equal(fake.tables.sf_messages.length, 149);
-  const order = fake.requests.filter((r) => /\/sf_messages/.test(r.url) && r.method !== 'GET').map((r) => r.method);
-  assert.ok(order.includes('DELETE') && order.lastIndexOf('POST') < order.indexOf('DELETE'), order.join());
+  assert.deepEqual(messages().map((t) => parseInt(t)).sort((x, y) => x - y), Array.from({ length: 149 }, (_, i) => i + 1));
 });
 
 test('removing the final reply removes its saved message', async () => {
@@ -336,24 +356,27 @@ test('prune skips a new manifest and retries only retired names after a failed d
   const { fake } = fixture();
   const row = { id: 'demo', meta: 'p1.{"local":true}', chunks: 'p1.["old"]' };
   fake.tables.sf_sessions.push(row);
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
-  const select = sb.selectAll.bind(sb);
-  sb.selectAll = async <T>(...args: Parameters<typeof select>) => {
-    const rows = await select<T>(...args);
-    Object.assign(row, { meta: 'p1.{}', chunks: 'p1.["new"]' });
-    return rows;
-  };
-  assert.deepEqual(await prune(sb), { sessions: 0, files: 0 });
+  const api = new Api({ address: 'http://localhost' }, ((url: any, init: any) => fake.impl(url, init)) as typeof fetch);
+  // Another machine uploads between the list and the prune.
+  let between = true;
+  let failing = false;
+  const real = fake.impl;
+  fake.impl = (async (url: any, init: any) => {
+    if (failing && String(url).endsWith('/files_rm')) return new Response('{"code":"denied","message":"interrupted"}', { status: 403 });
+    const answer = await real(url, init);
+    if (between && String(url).endsWith('/ls')) Object.assign(row, { meta: 'p1.{}', chunks: 'p1.["new"]' });
+    return answer;
+  }) as typeof fake.impl;
+  assert.deepEqual(await prune(api), { sessions: 0, files: 0 });
   assert.equal(row.chunks, 'p1.["new"]');
-  sb.selectAll = select;
+  between = false;
   Object.assign(row, { meta: 'p1.{"local":true}', chunks: 'p1.["old"]' });
-  const del = sb.deleteFiles.bind(sb);
-  sb.deleteFiles = async () => { throw new Error('interrupted'); };
-  await assert.rejects(prune(sb), /interrupted/);
+  failing = true;
+  await assert.rejects(prune(api), /interrupted/);
   Object.assign(row, { meta: 'p1.{}', chunks: 'p1.["new"]' });
   for (const name of ['old', 'new']) fake.files.set(`user-1/demo/${name}`, Buffer.alloc(0));
-  sb.deleteFiles = del;
-  assert.deepEqual(await prune(sb), { sessions: 1, files: 1 });
+  failing = false;
+  assert.deepEqual(await prune(api), { sessions: 1, files: 1 });
   assert.deepEqual([...fake.files.keys()], ['user-1/demo/new']);
   assert.equal(row.chunks, 'p1.["new"]');
 });
@@ -361,13 +384,13 @@ test('prune skips a new manifest and retries only retired names after a failed d
 test('cloud trash and restore only affect the caller', async () => {
   const { fake, sync, q } = fixture();
   await sync([q]);
-  const sb = new Supabase({ url: 'http://localhost', anonKey: 'anon' }, fake.impl);
+  const api = new Api({ address: 'http://localhost' }, fake.impl);
   const row = fake.tables.sf_sessions[0];
   fake.tables.sf_sessions.push({ ...row, owner_id: 'other', id: 'shared', deleted_at: 'then' });
-  await markDeleted(sb, row.id, true);
-  assert.deepEqual((await cloudTrash(sb)).map((t) => t.id), [row.id]);
-  await markDeleted(sb, row.id, false);
-  assert.deepEqual(await cloudTrash(sb), []);
+  await markDeleted(api, row.id, true);
+  assert.deepEqual((await cloudTrash(api)).map((t) => t.id), [row.id]);
+  await markDeleted(api, row.id, false);
+  assert.deepEqual(await cloudTrash(api), []);
   assert.equal(fake.tables.sf_sessions[1].deleted_at, 'then');
 });
 

@@ -21,7 +21,8 @@ Object.assign(process.env, { SF_STATE_DIR: state, SF_HOME_OVERRIDE: home, SF_CRE
 
 const { deriveKeys, newContentKey } = await import('../src/sync/crypto.js');
 const { deleteSecret, setSecret } = await import('../src/sync/credstore.js');
-const { refused, signInEnded, Supabase } = await import('../src/sync/supabase.js');
+const { Api, refused, signInEnded } = await import('../src/sync/api.js');
+
 const { fetchWithin } = await import('../src/sync/http.js');
 const { remoteLatest, remoteSessions, savedConversation } = await import('../src/sync/engine.js');
 const { cloudId } = await import('../src/util.js');
@@ -31,6 +32,7 @@ const { planText } = await import('../src/overview.js');
 const { renderTranscript, sessionRows } = await import('../src/render.js');
 const { keyTag, nameTag } = await import('../src/remote/device.js');
 const { sealEvent } = await import('../src/remote/protocol.js');
+const { asked } = await import('./fake-api.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,16 +45,16 @@ const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const p1 = (o: unknown) => 'p1.' + JSON.stringify(o);
 
 const fake = fakeSupabase();
-/** What Auth answers a refresh with: Supabase's own refusal, a failure of its own, or a new token. */
+/** What the provider answers a renewal with: a refusal, a failure of its own, or a new token. */
 const auth: { refresh: 'ok' | 'refused' | 'down' } = { refresh: 'ok' };
 const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(c as Buffer);
-  if (req.url!.startsWith('/auth/v1/token') && auth.refresh !== 'ok') {
-    res.writeHead(auth.refresh === 'refused' ? 400 : 503, { 'content-type': 'application/json' });
-    return res.end(JSON.stringify(auth.refresh === 'refused' ? { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token: Refresh Token Not Found' } : { message: 'upstream connect error' }));
+  if (req.url!.endsWith('/login_renew') && auth.refresh !== 'ok') {
+    res.writeHead(auth.refresh === 'refused' ? 401 : 500, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify(auth.refresh === 'refused' ? { code: 'signed_out', message: 'This sign-in has ended.' } : { message: 'upstream connect error' }));
   }
-  const r = await fake.impl(`http://x${req.url}`, { method: req.method, headers: req.headers as any, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
+  const r = await fake.impl(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers as any, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
   res.writeHead(r.status, { 'content-type': 'application/json' });
   res.end(Buffer.from(await r.arrayBuffer()));
 });
@@ -62,7 +64,7 @@ const url = `http://127.0.0.1:${(server.address() as any).port}`;
 
 // This machine, signed in, with one session of its own; another machine with one more.
 mkdirSync(state, { recursive: true, mode: 0o700 });
-writeFileSync(path.join(state, 'supabase.json'), JSON.stringify({ url, anonKey: 'anon', email: 'dev@example.test', machineId: HERE, machineName: 'laptop' }), { mode: 0o600 });
+writeFileSync(path.join(state, 'provider.json'), JSON.stringify({ address: url, email: 'dev@example.test', machineId: HERE, machineName: 'laptop' }), { mode: 0o600 });
 setSecret('refresh-token', 'rt');
 const contentKey = newContentKey();
 setSecret('content-key', contentKey.toString('base64'));
@@ -89,17 +91,21 @@ function sf(...args: string[]): Promise<{ out: string; err: string; code: number
   return new Promise((ok) => execFile(process.execPath, [cli, ...args], { env, encoding: 'utf8', cwd: tmp }, (e, out, err) => ok({ out, err, code: e ? Number((e as any).code) : 0 })));
 }
 
-test('a refresh Supabase refuses is a sign-in that has ended; a failure of its own keeps its words', async () => {
-  const sb = (status: number, body: object) => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, (async () => new Response(JSON.stringify(body), { status })) as typeof fetch);
+test('a renewal the provider refuses is a sign-in that has ended; a failure of its own is not, and a gateway\'s words are not shown', async () => {
+  const api = (status: number, body: object) => new Api({ address: 'https://sf.example.test' }, (async (u: any, init: any) => (String(u).endsWith('/login_renew') ? new Response(JSON.stringify(body), { status }) : fake.impl(u, init))) as typeof fetch);
   deleteSecret('access-token');
-  const ended = await sb(400, { code: 400, error_code: 'refresh_token_already_used', msg: 'Invalid Refresh Token: Already Used' }).select('sf_machines', 'select=id').catch((e) => e);
+  const ended = await api(401, { code: 'signed_out', message: 'Already used.' }).once('machines', {}).catch((e) => e);
   assert.equal(ended.message, ENDED);
   assert.ok(signInEnded(ended) && refused(ended), 'asking again will not help');
-  // Too many at once, a wrong key, Supabase down: not this machine's sign-in.
-  for (const [status, msg] of [[409, 'Too many concurrent token refresh requests'], [401, 'Invalid API key'], [500, 'Database error']] as const) {
-    const err = await sb(status, { msg }).select('sf_machines', 'select=id').catch((e) => e);
-    assert.equal(err.message, `Supabase POST /auth/v1/token: ${msg}`);
-    assert.ok(!signInEnded(err));
+  // Too many at once, or it fails: not this machine's sign-in.
+  for (const [status, body, says] of [
+    [429, { code: 'busy', message: 'Too many at once.' }, 'Too many at once.'],
+    [503, { message: 'upstream connect error' }, 'sf.example.test is busy. Try again in a while.'],
+    [500, { message: 'Database error' }, 'sf.example.test did not answer (login_renew: HTTP 500).'],
+  ] as const) {
+    const err = await api(status, body).once('machines', {}).catch((e) => e);
+    assert.equal(err.message, says);
+    assert.ok(!signInEnded(err) && !refused(err));
   }
 });
 
@@ -114,17 +120,30 @@ test('a sign-in that has ended: every command says so, once, and none says there
     const doctor = JSON.parse((await sf('doctor', '--json')).out);
     const labels: string[] = doctor.checks.map((c: any) => c.label);
     assert.deepEqual(doctor.checks.find((c: any) => /sign-in/.test(c.label)), { ok: false, label: "This machine's sign-in has ended", fix: 'Run: sf login', who: 'user' });
-    assert.ok(!labels.some((l) => /^Signed in as|^Supabase: /.test(l)), labels.join('\n'));
+    assert.ok(!labels.some((l) => /^Signed in as|did not answer/.test(l)), labels.join('\n'));
     assert.equal(doctor.ok, false);
 
-    // Supabase failing is something else: this machine's sessions are still listed, with the reason.
+    // The provider failing is something else: this machine's sessions are still listed, with the reason.
     auth.refresh = 'down';
     const down = await sf('ls', '--all');
-    assert.match(down.err, /^\(other machines unavailable: Supabase POST \/auth\/v1\/token: upstream connect error\)\n$/);
+    assert.match(down.err, /^\(other machines unavailable: 127\.0\.0\.1:\d+ did not answer \(login_renew: HTTP 500\)\.\)\n$/);
     assert.match(down.out, /Fix the login bug/);
     assert.equal(down.code, 0);
   } finally {
     auth.refresh = 'ok';
+  }
+});
+
+test('sf doctor says who the provider is, and what it says is wrong with how it is set up', async () => {
+  const checks = async () => JSON.parse((await sf('doctor', '--json')).out).checks as { ok: boolean; label: string; fix?: string }[];
+  const well = await checks();
+  assert.ok(well.some((c) => c.ok && /^127\.0\.0\.1:\d+ answers in \d+ ms \(.+\)$/.test(c.label)), JSON.stringify(well));
+  assert.ok(!well.some((c) => /by anyone|did not answer|older than/.test(c.label)), JSON.stringify(well));
+  fake.storage.public = true;
+  try {
+    assert.deepEqual((await checks()).find((c) => /by anyone/.test(c.label)), { ok: false, label: 'Files in the cloud can be downloaded by anyone: close them.', who: 'user' });
+  } finally {
+    fake.storage.public = false;
   }
 });
 
@@ -162,41 +181,58 @@ test('a session that is named, found or waiting costs its own row, not the list 
   const reads = async (...args: string[]) => {
     fake.requests.length = 0;
     const r = await sf(...args, '--json');
-    const urls = fake.requests.filter((q) => q.url.startsWith('/rest/v1/sf_sessions?') && q.url.includes('native_id,meta')).map((q) => decodeURIComponent(q.url));
-    return { json: r.code ? undefined : JSON.parse(r.out), err: r.err, lists: urls.map((u) => /&((?:native_)?id=[^&]*)/.exec(u)?.[1] ?? 'all') };
+    const lists = fake.requests.filter((q) => q.url.endsWith('/ls') && q.body.fields?.includes('meta')).map((q) => q.body.ids?.join() ?? q.body.native_id ?? 'all');
+    return { json: r.code ? undefined : JSON.parse(r.out), err: r.err, lists };
   };
   try {
     rmSync(path.join(state, 'shown-ids.json'), { force: true });
     let r = await reads('status', THERE);
-    assert.deepEqual([r.json.id, r.json.machine, r.json.title, r.lists], [THERE, 'mini', 'Remote thing', [`id=eq.${THERE}`]]);
+    assert.deepEqual([r.json.id, r.json.machine, r.json.title, r.lists], [THERE, 'mini', 'Remote thing', [THERE]]);
     r = await reads('status', fake.tables.sf_sessions[0].native_id);
-    assert.deepEqual([r.json.title, r.lists], ['Remote thing', ['native_id=eq.11111111-2222-4333-8444-555555555555']]);
+    assert.deepEqual([r.json.title, r.lists], ['Remote thing', ['11111111-2222-4333-8444-555555555555']]);
 
     // The list gives each a short id, and from then on that costs one row too, and every command shows it.
     const all = await reads('ls', '--all');
     assert.deepEqual(all.lists, ['all']);
     const short = all.json.find((x: any) => x.remoteId === THERE).id;
     r = await reads('status', short);
-    assert.deepEqual([r.json.id, r.json.title, r.lists], [short, 'Remote thing', [`id=eq.${THERE}`]]);
+    assert.deepEqual([r.json.id, r.json.title, r.lists], [short, 'Remote thing', [THERE]]);
     assert.equal((await reads('status', THERE)).json.id, short);
     r = await reads('inbox');
-    assert.deepEqual([r.json.needs.map((n: any) => [n.id, n.title]), r.lists], [[[all.json.find((x: any) => x.remoteId === d).id, 'Remote thing']], [`id=in.(${d})`]]);
+    assert.deepEqual([r.json.needs.map((n: any) => [n.id, n.title]), r.lists], [[[all.json.find((x: any) => x.remoteId === d).id, 'Remote thing']], [d]]);
 
     // This machine's own, by its id in Supabase or the agent's.
     for (const id of [cloudId(HERE, 'claude', 'default', CLAUDE_ID), CLAUDE_ID]) assert.equal((await reads('status', id)).json.source, 'local');
     // One no list has, one that is gone since, and the start of one: the whole list decides.
     r = await reads('status', 'f'.repeat(32));
     assert.match(r.err, /No session/);
-    assert.deepEqual(r.lists, [`id=eq.${'f'.repeat(32)}`]);
+    assert.deepEqual(r.lists, ['f'.repeat(32)]);
     assert.deepEqual((await reads('status', d.slice(0, 8))).json.title, 'Remote thing');
     fake.tables.sf_sessions.splice(0, 1, { ...fake.tables.sf_sessions[0], deleted_at: ago(0) });
     r = await reads('status', short);
     assert.match(r.err, /No session/);
-    assert.deepEqual(r.lists, [`id=eq.${THERE}`, 'all']);
+    assert.deepEqual(r.lists, [THERE, 'all']);
   } finally {
     fake.tables.sf_sessions.splice(1);
     fake.tables.sf_sessions[0].deleted_at = null;
   }
+});
+
+test('what each reading command asks the provider: no call that another has answered already', async () => {
+  const counted = async (...args: string[]) => {
+    fake.requests.length = 0;
+    assert.equal((await sf(...args)).code, 0, args.join(' '));
+    assert.ok(fake.requests.every((r) => /\/v1\/\w+$|\/session-foundry\.json$/.test(r.url)), `sf ${args.join(' ')} asks nothing but the API`);
+    return asked(fake.requests).sort();
+  };
+  fake.tables.sf_messages.push({ session_id: THERE, seq: 0, body: p1({ role: 'user', text: 'Hello there' }) });
+  await sf('ls', '--all');
+  assert.deepEqual(await counted('ls', '--all'), ['ls', 'ls', 'machines', 'machines']);
+  assert.deepEqual(await counted('status', THERE), ['ls', 'ls', 'machines', 'machines', 'machines', 'store_read']);
+  assert.deepEqual(await counted('show', THERE), ['ls', 'machines', 'machines', 'store_read']);
+  assert.deepEqual(await counted('files', THERE), ['files', 'ls', 'machines', 'machines']);
+  assert.deepEqual(await counted('machines'), ['ls', 'machines']);
+  fake.tables.sf_messages.length = 0;
 });
 
 const port = (s: net.Server) => new Promise<number>((ok) => s.listen(0, '127.0.0.1', () => ok((s.address() as net.AddressInfo).port)));
@@ -207,18 +243,19 @@ const ended = async (p: Promise<Response>) => {
   return { how, ms: Date.now() - from };
 };
 
-test('a Supabase that takes the connection and never answers is given up on once, not once for each request', async () => {
+test('a provider that takes the connection and never answers is given up on once, not once for each request', async () => {
   // What a firewall or a VPN that drops packets looks like.
   // Requests, not connections: whether Node keeps a spare one or opens another differs by version.
   let asked = 0;
   const hole = net.createServer((s) => s.on('data', () => asked++).on('error', () => undefined));
   const at = `http://127.0.0.1:${await port(hole)}`;
+  const none = (s: number) => `${new URL(at).host} did not answer in ${s} seconds`;
   try {
     const quick = 600;
-    const ask = fetchWithin(quick, 20_000, 700);
+    const ask = fetchWithin(quick, 700);
     // Five at once, on the two connections there are: the three that wait their turn end with the first two.
     const five = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((x) => ended(ask(`${at}/rest/v1/${x}`))));
-    assert.deepEqual(five.map((r) => r.how), Array(5).fill('Supabase did not answer in 1 seconds'));
+    assert.deepEqual(five.map((r) => r.how), Array(5).fill(none(1)));
     for (const r of five) assert.ok(r.ms >= quick - 50 && r.ms < 2 * quick, `${r.ms} ms`);
     // What is asked next is not asked at all, whatever it is.
     const settled = () => new Promise<number>((ok) => setTimeout(() => ok(asked), 50));
@@ -226,18 +263,18 @@ test('a Supabase that takes the connection and never answers is given up on once
     assert.equal(before, 2);
     for (const [path, method] of [['/rest/v1/f', 'GET'], ['/auth/v1/token', 'POST'], ['/functions/v1/sf-api/ls', 'POST']]) {
       const next = await ended(ask(at + path, { method }));
-      assert.deepEqual([next.how, next.ms < 200], ['Supabase did not answer in 1 seconds', true], `${method} ${path} after ${next.ms} ms`);
+      assert.deepEqual([next.how, next.ms < 200], [none(1), true], `${method} ${path} after ${next.ms} ms`);
     }
     assert.equal(await settled(), before);
     // A process that stays asks again later, and waits once more.
     await new Promise((r) => setTimeout(r, 700));
     const later = await ended(ask(`${at}/rest/v1/g`));
-    assert.ok(later.how === 'Supabase did not answer in 1 seconds' && later.ms >= quick - 50, JSON.stringify(later));
+    assert.ok(later.how === none(1) && later.ms >= quick - 50, JSON.stringify(later));
     assert.equal(await settled(), before + 1);
-    // No connection in time is no answer either, for what may take long too: here one that never becomes https.
-    const patient = fetchWithin(300, 20_000, 700);
-    const never = await ended(patient(`${at.replace('http:', 'https:')}/functions/v1/sf-api/ls`, { method: 'POST', body: '{}' }));
-    assert.ok(never.how === 'Supabase did not answer in 0 seconds' && never.ms < 5000, JSON.stringify(never));
+    // No connection in time is no answer either: here one that never becomes https.
+    const secure = fetchWithin(300, 700);
+    const never = await ended(secure(`${at.replace('http:', 'https:')}/functions/v1/sf-api/ls`, { method: 'POST', body: '{}' }));
+    assert.ok(never.how === none(0) && never.ms < 5000, JSON.stringify(never));
   } finally {
     hole.close();
   }
@@ -254,7 +291,7 @@ test('answers are asked for compressed, and read either way', async () => {
   });
   const at = `http://127.0.0.1:${await port(server)}`;
   try {
-    const ask = fetchWithin(5000, 5000, 100);
+    const ask = fetchWithin(5000, 100);
     assert.equal(await (await ask(`${at}/zip`)).text(), rows);
     assert.ok(sent < rows.length / 5, `${sent} of ${rows.length} bytes`);
     assert.equal(await (await ask(`${at}/plain`)).text(), rows);
@@ -264,37 +301,23 @@ test('answers are asked for compressed, and read either way', async () => {
   }
 });
 
-test('what may take long is waited for, and a slow line is no failure; half an answer is', async () => {
-  const takes = 900;
+test('a slow line is no failure; half an answer is', async () => {
   const server = createServer((req, res) => {
     const what = req.url!.split('/').at(-1);
-    if (what === 'slow') return void setTimeout(() => res.end('{}'), takes);
-    if (what === 'never') return;
     res.writeHead(200);
     if (what === 'half') return void res.write('{"half":');
     // A byte now and then, for longer than the limit in all.
     if (what !== 'dripping') return void res.end('{}');
     let sent = 0;
-    const drip = setInterval(() => (++sent < 8 ? res.write('x') : (clearInterval(drip), res.end())), takes / 8);
+    const drip = setInterval(() => (++sent < 8 ? res.write('x') : (clearInterval(drip), res.end())), 110);
   });
   const at = `http://127.0.0.1:${await port(server)}`;
+  const none = (s: number) => `${new URL(at).host} did not answer in ${s} seconds`;
   try {
-    const ask = fetchWithin(600, 20_000, 700);
-    // An Edge Function and a change to stored files answer when their work is done.
-    const [fn, dripping] = await Promise.all([ended(ask(`${at}/functions/v1/slow`, { method: 'POST', body: '{}' })), ended(ask(`${at}/rest/v1/dripping`))]);
-    assert.deepEqual([fn.how, dripping.how], [200, 200]);
-    assert.ok(fn.ms >= takes - 50 && dripping.ms >= 600, JSON.stringify([fn, dripping]));
-    // A read that stops halfway is given up on, and what waits on its own work beside it is left to finish.
-    const [files, half] = await Promise.all([ended(ask(`${at}/storage/v1/object/slow`, { method: 'DELETE', body: '{}' })), ended(ask(`${at}/rest/v1/half`))]);
-    assert.deepEqual([files.how, half.how], [200, 'Supabase did not answer in 1 seconds']);
-    // The same wait for a read is too long.
-    const read = await ended(fetchWithin(300, 20_000, 700)(`${at}/rest/v1/slow`));
-    assert.ok(read.how === 'Supabase did not answer in 0 seconds' && read.ms < takes, JSON.stringify(read));
-    // An Edge Function that never answers ends too, later, and says nothing about the rest of Supabase.
-    const long = fetchWithin(300, 700, 5000);
-    const never = await ended(long(`${at}/functions/v1/never`, { method: 'POST', body: '{}' }));
-    assert.ok(never.how === 'Supabase did not answer in 1 seconds' && never.ms >= 650, JSON.stringify(never));
-    assert.equal((await ended(long(`${at}/rest/v1/now`))).how, 200);
+    const ask = fetchWithin(600, 700);
+    const dripping = await ended(ask(`${at}/dripping`));
+    assert.ok(dripping.how === 200 && dripping.ms >= 600, JSON.stringify(dripping));
+    assert.equal((await ended(ask(`${at}/half`))).how, none(1));
   } finally {
     server.closeAllConnections();
     server.close();
@@ -316,7 +339,7 @@ test('a row that is not what sf writes takes no list down: every column and ever
     db.team.directory = { people: { 'user-2': 'mate@example.test' }, teams: { 'team-1': 'Team' } };
     db.tables.sf_machines.push({ id: HERE, name: 'laptop' }, { id: MINI, name: 'mini' });
     db.tables.sf_sessions.push(row('a'), odd, row('c'));
-    const found = await remoteSessions(new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, db.impl), HERE);
+    const found = await remoteSessions(new Api({ address: 'https://sf.example.test' }, db.impl), HERE);
     const list = assignShortIds(found.sort((x, y) => y.updatedAt.localeCompare(x.updatedAt)));
     assert.ok(list.length >= 2, `${what}: the rows beside it are listed`);
     sessionRows(list, { showRepo: true, width: 100 });
@@ -355,7 +378,7 @@ test('a message, a step or a progress report that is not one is left out, and th
       { session_id: e.remoteId, seq: 1, turn: 0, body },
       { session_id: e.remoteId, seq: 2, turn: 1, body: p1([5, null, 'x', { kind: 'tool_result', callId: 5, output: 'x' }, { kind: 'reasoning', text: ['x'] }, { kind: 'message', role: 'assistant', text: 'fine', ts: {} }]) },
     );
-    const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, db.impl);
+    const sb = new Api({ address: 'https://sf.example.test' }, db.impl);
     assert.deepEqual(await remoteLatest(sb, e), [{ role: 'user', text: 'hello' }, { role: 'user', text: 'again' }], String(body));
     const whole = await savedConversation(sb, e);
     assert.deepEqual(whole.events.map((ev) => ev.kind), ['message', 'tool_call', 'message', 'message'], String(body));
@@ -414,11 +437,11 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
   };
   // What the session there waits on, as its machine reports it.
   Object.assign(there, { state: 'waiting', state_at: ago(1) });
-  await new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl)
-    .insert('sf_live', sealEvent(keys, { privateKey: miniKey.privateKey, publicKey: miniPublic }, MINI, THERE, { k: 'waiting', what: 'approval', request: 'r1', text: 'Bash: npm test' }));
+  await new Api({ address: 'https://sf.example.test' }, fake.impl)
+    .call('live_send', { events: [sealEvent(keys, { privateKey: miniKey.privateKey, publicKey: miniPublic }, MINI, THERE, { k: 'waiting', what: 'approval', request: 'r1', text: 'Bash: npm test' })] });
   try {
     const request = (await json('status', THERE)).waiting.request;
-    const soon = { pickupSeconds: 60, text: 'mini should answer within seconds (about a minute if Realtime doesn\'t reach it).' };
+    const soon = { pickupSeconds: 60, text: 'mini should answer within seconds (about a minute if live updates don\'t reach it).' };
     for (const args of [start, ['stop', THERE], ['approve', THERE, '--request', request]]) {
       const out = await json(...args);
       assert.deepEqual([out.state, out.machine, out.expect], ['sent', 'mini', soon], `sf ${args.join(' ')}`);
@@ -449,7 +472,7 @@ test('sf new --on, sf stop and sf approve say how soon the machine has them, and
     assert.match((await json('stop', (await json('send', THERE, 'too quick')).message)).note, /^mini is on, so it may have started/);
     // This machine is the one asking, so it is on, whenever it last checked in.
     laptop.last_seen = ago(60);
-    assert.deepEqual((await json('stop', CLAUDE_ID)).expect, { pickupSeconds: 60, text: 'This machine should answer within seconds (about a minute if Realtime doesn\'t reach it).' });
+    assert.deepEqual((await json('stop', CLAUDE_ID)).expect, { pickupSeconds: 60, text: 'This machine should answer within seconds (about a minute if live updates don\'t reach it).' });
   } finally {
     laptop.last_seen = ago(0);
     mini.last_seen = ago(1);
@@ -481,7 +504,7 @@ test('sf sync allow for a session of another machine says where to run it, and a
   const all = JSON.parse((await sf('ls', '--all', '--json')).out) as { id: string; machine?: string; nativeId: string }[];
   const there = all.find((e) => e.machine === 'mini')!;
   const mine = all.find((e) => !e.machine)!;
-  const upload = () => JSON.parse(readFileSync(path.join(state, 'supabase.json'), 'utf8')).upload;
+  const upload = () => JSON.parse(readFileSync(path.join(state, 'provider.json'), 'utf8')).upload;
   const elsewhere = `sf: ${there.id} is a session of mini, and its transcript is there. On that machine: sf sync allow ${there.nativeId}`;
   // By the id sf ls --all gives it and by its id in Supabase, alone and after one of this machine.
   assert.deepEqual(await sf('sync', 'allow', there.id), { out: '', err: `${elsewhere}\n`, code: 1 });

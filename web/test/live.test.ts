@@ -1,15 +1,11 @@
 // The rules of writing to a session that are not about drawing: which of the messages sent from here the
 // conversation still has to show, sending one again without it arriving twice, reading back what was sent
 // however many rows the day has, and when the live screen starts its clocks.
-// Supabase's REST API is a stub fetch here, as in export.test.ts.
+// The page's server, which asks the provider (relay.ts), is a stub fetch here.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-// live.ts runs in a page, which has an address.
-Object.assign(globalThis, { location: new URL('http://127.0.0.1:3000') });
-process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://supabase.test';
-process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_test';
 const { accounts, message, notShown, outcome, Refused, sentTo, signedIn, signIn } = await import('../lib/live.ts');
 const { newScreen, Pipe, sealCommand } = await import('../lib/wire.ts');
 
@@ -26,32 +22,35 @@ const me = { id: crypto.randomUUID(), key };
 const t = { machine: crypto.randomUUID(), session: 'a'.repeat(32), agent: 'claude', account: 'default', nativeId: 'native-1' };
 
 interface Row { id: string; target_machine: string; sender_browser: string; body: string; status: string; result: string | null; created_at: string }
-/** sf_commands, and the few requests the page makes of it. `lose` drops the answer to the next insert, after the row is in. */
-const table = { rows: [] as Row[], asked: [] as string[], lose: false };
-/** sf_live: what a machine posts about a sign-in. */
+/** The commands, and what the page asks about them. `lose` drops the answer to the next one sent, after it got there; `down` every answer. */
+const table = { rows: [] as Row[], asked: [] as any[], lose: false, down: false };
+/** What a machine posts about a sign-in. */
 const events: { id: string; session_id: string; machine_id: string; body: string }[] = [];
-const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+const PAGE = 1000;
 globalThis.fetch = async (input, init) => {
-  const url = new URL(String(input instanceof Request ? input.url : input));
-  if (url.pathname === '/rest/v1/sf_live') return json(events.filter((e) => `eq.${e.session_id}` === url.searchParams.get('session_id')));
-  assert.equal(url.pathname, '/rest/v1/sf_commands');
-  if (init?.method === 'POST') {
-    const row = JSON.parse(String(init.body));
-    if (table.rows.some((r) => r.id === row.id)) return json({ code: '23505', message: 'duplicate key value violates unique constraint "sf_commands_pkey"' }, 409);
-    table.rows.push({ ...row, status: 'queued', result: null, created_at: new Date(Date.now() + table.rows.length).toISOString() });
+  const q = JSON.parse(String(init?.body));
+  if (table.down) throw new TypeError('fetch failed');
+  if (input === '/ask/commands_send') {
+    // The id is the page's, so one sent again is the same one.
+    if (!table.rows.some((r) => r.id === q.id)) table.rows.push({ ...q, status: 'queued', result: null, created_at: new Date(Date.now() + table.rows.length).toISOString() });
     if (table.lose) {
       table.lose = false;
       throw new TypeError('fetch failed');
     }
-    return new Response(null, { status: 201 });
+    return Response.json({});
   }
-  table.asked.push(url.search);
-  const is = (col: keyof Row) => url.searchParams.get(col)?.replace(/^eq\./, '');
-  const found = table.rows.filter((r) => (['id', 'sender_browser', 'target_machine'] as const).every((col) => is(col) === undefined || r[col] === is(col)))
+  if (input === '/ask/commands_done') {
+    const at = table.rows.findIndex((r) => r.id === q.id && r.status === 'queued');
+    if (at >= 0) table.rows.splice(at, 1);
+    return Response.json({ changed: at >= 0 });
+  }
+  assert.equal(input, '/ask/replies');
+  if (q.sessions) return Response.json({ commands: [], events: events.filter((e) => q.sessions.includes(e.session_id)) });
+  table.asked.push(q);
+  const found = table.rows.filter((r) => (q.commands ? q.commands.includes(r.id) : r.sender_browser === q.browser && r.created_at > q.since))
     .toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  const from = Number(url.searchParams.get('offset') ?? 0);
-  const page = found.slice(from, from + Number(url.searchParams.get('limit') ?? 1000));
-  return json(page, 200, { 'content-range': `${page.length ? `${from}-${from + page.length - 1}` : '*'}/${found.length}` });
+  const from = Number(q.next ?? 0);
+  return Response.json({ commands: found.slice(from, from + PAGE), events: [], ...(found.length > from + PAGE && { next: String(from + PAGE) }) });
 };
 
 /** What the machine writes to a row once it has acted on it (sealBrowserResult in cli/src/remote/browser.ts). */
@@ -84,7 +83,7 @@ test('a waiting message is hidden only by its own words; a delivered one also by
 test('a message sent again is the same row, so it arrives once', async () => {
   const id = crypto.randomUUID();
   table.lose = true;
-  await assert.rejects(message(me, t, 'yes', id), /Supabase can't be reached/);
+  await assert.rejects(message(me, t, 'yes', id), /can't be reached/);
   assert.equal(table.rows.filter((r) => r.id === id).length, 1, 'it got there, though the page was not told');
   await message(me, t, 'yes', id);
   assert.equal(table.rows.filter((r) => r.id === id).length, 1);
@@ -109,7 +108,7 @@ test('what was sent is read back through every page of the day, oldest first', a
   table.rows = [];
   const put = async (ask: Parameters<typeof sealCommand>[2], minute: number, to = t) => {
     const row = await sealCommand(me, to, ask);
-    table.rows.push({ ...row, status: 'queued', result: null, created_at: new Date(Date.parse('2026-12-27T00:00:00Z') + minute * 60_000).toISOString() });
+    table.rows.push({ ...row, status: 'queued', result: null, created_at: new Date(Date.now() + (minute - 1430) * 60_000).toISOString() });
     return row.id;
   };
   const first = await put({ kind: 'send', text: 'first, still waiting', by: 'user' }, 0);
@@ -121,7 +120,7 @@ test('what was sent is read back through every page of the day, oldest first', a
   table.asked = [];
   const got = await sentTo(me, t);
   assert.deepEqual(got.map((s) => [s.id, s.text, s.state, s.says]), [[first, 'first, still waiting', 'waiting', undefined], [last, 'last', 'taken', 'sent']]);
-  assert.deepEqual(table.asked.map((q) => new URLSearchParams(q).get('offset')), ['0', '1000']);
+  assert.deepEqual(table.asked.map((q) => q.next), [undefined, '1000']);
 });
 
 test('the live screen starts its clocks at the machine\'s first frame', async (ctx) => {

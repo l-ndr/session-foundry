@@ -3,8 +3,7 @@
 //! Write, Edit, MultiEdit and NotebookEdit calls and Codex's apply_patch
 //! headers. Only document types go up (DOC_TYPES), each at most MAX_FILE, at
 //! most MAX_PER_SESSION per session, redacted like everything else and
-//! compressed into Storage at <user>/<session>/files/<hash>, with one
-//! sf_files row each. Code stays in git; secrets, binaries and big files stay
+//! compressed, each under its hash, and are then listed with the session. Code stays in git; secrets, binaries and big files stay
 //! here.
 //!
 //! It runs with every upload, after the sessions: a transcript that hasn't
@@ -16,9 +15,9 @@ use crate::crypto::{plain_blob, sha256_hex};
 use crate::engine::Failure;
 use crate::js::str_of;
 use crate::redact::{Redactors, REDACT_VERSION};
-use crate::supabase::{Error, Supabase};
+use crate::api::{Api, Error};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -195,7 +194,7 @@ fn save_state(s: &Map<String, Value>) {
 }
 
 /// With the machine: signed in as another one (revoked, or in another project), its files aren't there yet.
-fn version(sb: &Supabase, machine_id: &str) -> String {
+fn version(sb: &Api, machine_id: &str) -> String {
     format!("{FILES_VERSION}@{machine_id}+{REDACT_VERSION}:{}", sb.project_id())
 }
 
@@ -215,7 +214,7 @@ fn needs_look(e: &SessionInfo, state: &Map<String, Value>, machine: &str, versio
 }
 
 /// How many sessions have files to look at (for a dry run).
-pub fn pending(sb: &Supabase, entries: &[SessionInfo], machine_id: &str) -> usize {
+pub fn pending(sb: &Api, entries: &[SessionInfo], machine_id: &str) -> usize {
     let (state, version) = (load_state(), version(sb, machine_id));
     entries.iter().filter(|e| needs_look(e, &state, machine_id, &version)).count()
 }
@@ -226,7 +225,7 @@ pub struct FilesResult {
 }
 
 /// Upload new and changed documents once the session's row exists in the cloud.
-pub fn sync(sb: &mut Supabase, entries: &[SessionInfo], machine_id: &str, ready: &dyn Fn(&SessionInfo) -> bool) -> Result<FilesResult, Error> {
+pub fn sync(sb: &mut Api, entries: &[SessionInfo], machine_id: &str, ready: &dyn Fn(&SessionInfo) -> bool) -> Result<FilesResult, Error> {
     let mut state = load_state();
     let version = version(sb, machine_id);
     let project = sb.project_id();
@@ -277,6 +276,10 @@ pub fn sync(sb: &mut Supabase, entries: &[SessionInfo], machine_id: &str, ready:
         };
         let (n, retry) = match upload_session(sb, e, machine_id, changed, &mut paths, &mut redactors, &mut blocked) {
             Ok(result) => result,
+            Err(Failure::Fatal(err)) if sb.alone_unanswered(&err, false) => {
+                out.failed.push((e.id_label(), err.message));
+                continue;
+            }
             Err(Failure::Fatal(err)) => {
                 save_state(&state);
                 return Err(err);
@@ -287,6 +290,7 @@ pub fn sync(sb: &mut Supabase, entries: &[SessionInfo], machine_id: &str, ready:
                 continue;
             }
         };
+        sb.answered();
         out.uploaded += n;
         let mut next = json!({
             "v": version, "session": session, "project": project, "size": st.len(), "mtimeMs": mtime_ms(&st),
@@ -356,7 +360,7 @@ fn read(path: &Path, previous: &Value, blocked: &mut Vec<String>) -> io::Result<
 }
 
 fn upload_session(
-    sb: &mut Supabase,
+    sb: &mut Api,
     e: &SessionInfo,
     machine_id: &str,
     keys: BTreeSet<String>,
@@ -367,9 +371,9 @@ fn upload_session(
     if keys.is_empty() { return Ok((0, vec![])) }
     let mut retry = Vec::new();
     let session = destination(e, machine_id);
-    let folder = format!("{}/{session}/files", sb.user_id()?);
     let mut rows = Vec::new();
-    let mut uploaded = HashSet::new();
+    // By name: each distinct document goes up once.
+    let mut copies: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut replaced = HashSet::new();
     for key in keys {
         let rec = paths.get(&key).cloned().unwrap_or_else(|| json!({}));
@@ -408,11 +412,7 @@ fn upload_session(
         let clean = red.text(&text);
         drop(text);
         let name = sha256_hex(clean.as_bytes())[..32].to_string();
-        // A previous run may have deleted the checkpoint's copy before saving
-        // state. Upload each distinct document once, even on a retry.
-        if uploaded.insert(name.clone()) {
-            sb.upload(crate::engine::BUCKET, &format!("{folder}/{name}"), plain_blob(clean.into_bytes()))?;
-        }
+        copies.entry(name.clone()).or_insert_with(|| plain_blob(clean.into_bytes()));
         let path = red.text(&shown(&abs, e.cwd.as_deref()));
         rows.push(json!({
             "id": sha256_hex(format!("{session}:{key}").as_bytes())[..32].to_string(),
@@ -430,17 +430,18 @@ fn upload_session(
         paths.insert(key, next);
     }
     let count = rows.len();
-    sb.upsert("sf_files", rows)?;
-    // Only retire copies after every row is saved. A lost acknowledgement can
-    // leave another row sharing a copy the local checkpoint doesn't know about.
-    if !replaced.is_empty() {
-        if let Ok(live) = sb.select("sf_files", &format!("select=name&session_id=eq.{session}")) {
-            for row in live {
-                if let Some(name) = str_of(&row, "name") { replaced.remove(name); }
-            }
-            let gone = replaced.iter().map(|n| format!("{folder}/{n}")).collect::<Vec<_>>();
-            let _ = sb.delete_files(crate::engine::BUCKET, &gone);
+    if count == 0 { return Ok((0, retry)) }
+    // The provider says which of them it lacks: a run that ended before it wrote its state may have sent some.
+    let names: Vec<String> = copies.keys().cloned().collect();
+    for link in sb.links(&session, "documents", &names)? {
+        if let Some(data) = copies.get(&link.name) {
+            sb.put(&link, data)?;
         }
+    }
+    sb.call("files_put", &json!({ "session_id": session, "what": "documents", "documents": rows }))?;
+    // Those they replace, but for one that another document still is: the provider keeps that.
+    if !replaced.is_empty() {
+        let _ = sb.delete_files(&session, "documents", &replaced.into_iter().collect::<Vec<_>>());
     }
     Ok((count, retry))
 }

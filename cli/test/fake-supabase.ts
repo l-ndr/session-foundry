@@ -1,9 +1,11 @@
+import { fakeApi } from './fake-api.js';
+
 /**
  * A tiny in-memory stand-in for Supabase's REST API, enough for sf's own
  * queries, and its Storage API. No RLS: tests that need it check the SQL separately.
  */
 export function fakeSupabase(maxRows = 1000) {
-  const tables: Record<string, any[]> = { sf_sessions: [], sf_messages: [], sf_steps: [], sf_machines: [], sf_commands: [], sf_browsers: [], sf_live: [], sf_files: [], sf_tokens: [], sf_skills: [], sf_skill_versions: [] };
+  const tables: Record<string, any[]> = { sf_sessions: [], sf_messages: [], sf_steps: [], sf_machines: [], sf_commands: [], sf_browsers: [], sf_live: [], sf_files: [], sf_tokens: [], sf_skills: [], sf_skill_versions: [], sf_keyring: [], sf_pairings: [] };
   const pk: Record<string, string[]> = {
     sf_sessions: ['id'],
     sf_messages: ['session_id', 'seq'],
@@ -28,11 +30,15 @@ export function fakeSupabase(maxRows = 1000) {
     /** Teammates' commands: who the caller is to sf_team_command, and what it refuses (by kind). */
     sender: 'user-2',
     refuse: new Map<string, string>(),
+    /** Teammates who left: nothing is written for them any more. */
+    gone: new Set<string>(),
     /** Whether sf_command_sender says the sender still may, and the team that lets them; the offer is the target's own row's (team_offer). */
     allowed: true,
     through: 'eeeeeeee-0000-4000-8000-00000000000e' as string | null,
     /** Whether it says their message may answer a question (they have sf:Approve there). */
     answers: false,
+    /** What the team operations answer. */
+    says: (_op: string, _body: any): any => ({}),
   };
   /** sf_count_call: what this minute's count stands at. */
   const calls = { count: 0 };
@@ -40,8 +46,8 @@ export function fakeSupabase(maxRows = 1000) {
   const actions = ['sf:ListSessions', 'sf:ReadSession', 'sf:ReadTranscript', 'sf:ReadFiles', 'sf:SendMessage', 'sf:ListMachines', 'sf:ReadSkill', 'sf:ManageMembers'];
   /** sf_save's answer; the SQL itself is tested in teams.test.ts. */
   const saved = (b: any) => (b.session === 'gone' ? { error: 'No saved chat gone.' } : { id: b.session ?? 'web1', title: b.title, added: b.events.length });
-  let seq = 0;
   const requests: { method: string; url: string; body?: any }[] = [];
+  const api = fakeApi(tables, files, { team, storage }, maxRows);
   const cmp = (a: any, b: string) => (typeof a === 'number' ? a - Number(b) : String(a ?? '').localeCompare(b));
   const filter = (rows: any[], params: URLSearchParams) => {
     let out = rows;
@@ -108,6 +114,8 @@ export function fakeSupabase(maxRows = 1000) {
     const binary = init?.body instanceof Uint8Array;
     const body = init?.body && !binary ? JSON.parse(init.body) : undefined;
     requests.push({ method: init.method, url: url.pathname + url.search, body });
+    const said = api(init.method, url, init.body);
+    if (said) return said;
     const ok = (data: unknown) => new Response(data === undefined ? '' : JSON.stringify(data), { status: 200 });
     // PostgREST caps table-valued function results just like ordinary reads.
     const page = (rows: any[]) => {
@@ -195,7 +203,7 @@ export function fakeSupabase(maxRows = 1000) {
       return data ? new Response(new Uint8Array(data), { status: 200 }) : missing();
     }
     if (url.pathname === '/rest/v1/rpc/sf_skill_save') {
-      // As setup/supabase/schema.sql's sf_skill_save does it, for one user.
+      // As providers/supabase/schema.sql's sf_skill_save does it, for one user.
       const cur = tables.sf_skills.find((x) => x.name === body.skill_name);
       const fail = (message: string) => new Response(JSON.stringify({ message }), { status: 400 });
       if (body.base != null && (cur?.version ?? 0) !== body.base) return fail(`sf_skill_conflict: ${body.skill_name} is at version ${cur?.version ?? 0}, not ${body.base}`);
@@ -239,7 +247,7 @@ export function fakeSupabase(maxRows = 1000) {
         if (i >= 0 && !/resolution=/.test(prefer)) return new Response(JSON.stringify({ code: '23505', message: 'duplicate key value violates unique constraint' }), { status: 409 });
         if (i >= 0 && /ignore-duplicates/.test(prefer)) continue;
         if (i >= 0) rows[i] = { ...rows[i], ...r };
-        else if (table === 'sf_live') rows.push({ ...r, seq: ++seq, created_at: now });
+        else if (table === 'sf_live') rows.push({ ...r, seq: Math.max(0, ...tables.sf_live.map((x) => x.seq)) + 1, created_at: now });
         else if (table === 'sf_commands') rows.push({ status: 'queued', created_at: now, updated_at: now, ...r });
         else if (table === 'sf_tokens') rows.push({ id: crypto.randomUUID(), ...r });
         else rows.push({ ...r });

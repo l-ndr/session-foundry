@@ -15,8 +15,9 @@ const { inviteText } = await import('../src/invite.js');
 const { allOk } = await import('../src/doctor.js');
 const { syncStatus } = await import('../src/sync/status.js');
 const { installSkills, skillsInstalled, uninstallSkills } = await import('../src/skills.js');
-const { loadProject, NEEDS_SETUP, projectBehind, saveProject, Supabase } = await import('../src/sync/supabase.js');
-const { isSecretKey, isSignUpRefused, newRecovery, projectKey } = await import('../src/sync/signin.js');
+const { Api } = await import('../src/sync/api.js');
+const { loadProvider, saveProvider } = await import('../src/sync/provider.js');
+const { newRecovery, providerKey } = await import('../src/sync/signin.js');
 const { deriveKeys, newContentKey, wrapKey } = await import('../src/sync/crypto.js');
 const { ensureDeviceKey, nameTag, signWith } = await import('../src/remote/device.js');
 const { setSecret } = await import('../src/sync/credstore.js');
@@ -28,7 +29,7 @@ test('sf doctor says what is left, who does it, and what sf works without', () =
   const find = (re: RegExp) => syncStatus().find((c) => re.test(c.label))!;
   assert.deepEqual([find(/^Sync/).ok, find(/^Sync/).who, find(/^Sync/).optional], [false, 'user', true], 'one machine alone is fine');
   assert.ok(allOk(syncStatus()));
-  saveProject({ url: 'https://abc.supabase.co', anonKey: 'sb_publishable_fake', email: 'dev@example.com', machineId: 'm1', machineName: 'laptop' } as any);
+  saveProvider({ address: 'https://sf.example.test', email: 'dev@example.com', machineId: 'm1', machineName: 'laptop' } as any);
   assert.equal(find(/Not signed in/).who, 'user');
   assert.ok(!allOk(syncStatus()));
   setSecret('content-key', Buffer.alloc(32, 7).toString('base64'));
@@ -66,40 +67,58 @@ test('the first sf login makes the key, and the next ones open it with the recov
   setSecret('refresh-token', 'fake-refresh');
   const fake = fakeSupabase();
   fake.tables.sf_keyring = [];
-  const cfg = { url: 'https://abc.supabase.co', anonKey: 'anon' };
-  const sb = new Supabase(cfg, fake.impl);
-  const first = await typing([''], () => projectKey(sb));
+  const cfg = { address: 'https://sf.example.test' };
+  const api = new Api(cfg, fake.impl);
+  const first = await typing([''], () => providerKey(api));
   const [ring] = fake.tables.sf_keyring;
   const codeOn = (screen: string) => /Recovery code: ([A-Z0-9-]+)/.exec(screen)![1];
   const recovery = codeOn(first.screen);
   assert.ok(!JSON.stringify(ring).includes(first.result.toString('base64')) && !JSON.stringify(ring).includes(recovery), 'the key is stored locked');
-  assert.deepEqual((await typing(['a wrong one', recovery.toLowerCase()], () => projectKey(sb))).result, first.result);
+  assert.deepEqual((await typing(['a wrong one', recovery.toLowerCase()], () => providerKey(api))).result, first.result);
   // A new recovery code: the old one, and a passphrase from an older sf, open nothing any more.
   Object.assign(ring, { owner_id: 'user-1', by_passphrase: wrapKey(first.result, 'a long enough one') });
   setSecret('content-key', first.result.toString('base64'));
-  const again = await typing([''], () => newRecovery({ sb, cfg, keys: undefined } as any));
+  const again = await typing([''], () => newRecovery({ api, cfg, keys: undefined } as any));
   assert.equal(ring.by_passphrase, null);
   assert.notEqual(codeOn(again.screen), recovery);
-  assert.deepEqual((await typing([recovery, codeOn(again.screen)], () => projectKey(sb))).result, first.result);
-  await assert.rejects(typing([recovery, recovery, recovery], () => projectKey(sb)), /does not open/);
+  assert.deepEqual((await typing([recovery, codeOn(again.screen)], () => providerKey(api))).result, first.result);
+  await assert.rejects(typing([recovery, recovery, recovery], () => providerKey(api)), /does not open/);
 });
 
 test('two machines set up at the same moment end with one key', async () => {
   setSecret('refresh-token', 'fake-refresh');
   const fake = fakeSupabase();
-  fake.tables.sf_keyring = [];
   const other = newContentKey();
   const theirs = 'ABCDE-FGHJK';
   // The other machine's key arrives while this one makes its own.
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, (async (url: any, init: any) => {
-    if (init?.method !== 'POST' || !String(url).includes('sf_keyring')) return fake.impl(url, init);
-    assert.match(new Headers(init.headers).get('prefer')!, /ignore-duplicates/);
-    fake.tables.sf_keyring = [{ owner_id: 'user-1', by_recovery: wrapKey(other, theirs) }];
-    return new Response(null, { status: 201 });
+  const api = new Api({ address: 'https://sf.example.test' }, (async (url: any, init: any) => {
+    if (String(url).endsWith('/keyring_save')) fake.tables.sf_keyring.push({ owner_id: 'user-1', by_recovery: wrapKey(other, theirs) });
+    return fake.impl(url, init);
   }) as typeof fetch);
-  const { result, screen } = await typing([theirs], () => projectKey(sb));
+  const { result, screen } = await typing([theirs], () => providerKey(api));
   assert.match(screen, /Another machine of yours/);
+  assert.doesNotMatch(screen, /Recovery code: [A-Z0-9]{5}-/);
   assert.deepEqual(result, other);
+});
+
+test('a key that may have been saved is not lost with the answer: its recovery code is shown', async () => {
+  setSecret('refresh-token', 'fake-refresh');
+  const fake = fakeSupabase();
+  const api = new Api({ address: 'https://sf.example.test' }, (async (url: any, init: any) => {
+    const said = await fake.impl(url, init);
+    if (String(url).endsWith('/keyring_save')) throw new TypeError('fetch failed');
+    return said;
+  }) as typeof fetch);
+  let screen = '';
+  const write = process.stdout.write;
+  process.stdout.write = ((x: string) => ((screen += x), true)) as typeof write;
+  try {
+    await assert.rejects(providerKey(api), /fetch failed/);
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.equal(fake.tables.sf_keyring.length, 1);
+  assert.match(screen, /Recovery code: [A-Z0-9]{5}-/);
 });
 
 test('a key that went missing is never replaced by a new one while there are machines', async () => {
@@ -107,7 +126,7 @@ test('a key that went missing is never replaced by a new one while there are mac
   const fake = fakeSupabase();
   fake.tables.sf_keyring = [];
   fake.tables.sf_machines.push({ id: 'm1', name: 'mini' });
-  await assert.rejects(projectKey(new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl)), /their key is gone/);
+  await assert.rejects(providerKey(new Api({ address: 'https://sf.example.test' }, fake.impl)), /their key is gone/);
   assert.equal(fake.tables.sf_keyring.length, 0);
 });
 
@@ -116,8 +135,8 @@ test('a chat saved before the first machine does not stand in the way of making 
   const fake = fakeSupabase();
   fake.tables.sf_keyring = [];
   fake.tables.sf_machines.push({ id: 'chats', name: 'web', platform: 'web' });
-  const sb = new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, fake.impl);
-  assert.equal((await typing([''], () => projectKey(sb))).result.length, 32);
+  const api = new Api({ address: 'https://sf.example.test' }, fake.impl);
+  assert.equal((await typing([''], () => providerKey(api))).result.length, 32);
 });
 
 test('a value the credential store did not take is read before the older one it still has', { skip: process.platform !== 'linux' }, () => {
@@ -145,34 +164,41 @@ esac
   assert.equal(existsSync(path.join(bin, 'state', 'secrets', 'refresh-token')), false, 'and no copy stays in a file');
 });
 
-test('an email the project does not know is told apart from other sign-in errors', () => {
-  assert.ok(isSignUpRefused(new Error('Supabase POST /auth/v1/otp: Database error saving new user')));
-  assert.ok(isSignUpRefused(new Error('Supabase POST /auth/v1/otp: Signups not allowed for otp')));
-  assert.ok(!isSignUpRefused(new Error('Supabase POST /auth/v1/otp: email rate limit exceeded')));
-});
-
-test('a project is behind when its setup is older than this sf needs, or was never recorded', async () => {
-  const answer = (status: number, body: unknown) => new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, (async (u: any) => new Response(JSON.stringify(String(u).includes('/auth/') ? { access_token: 'a', refresh_token: 'r' } : body), { status: String(u).includes('/auth/') ? 200 : status })) as typeof fetch);
-  setSecret('refresh-token', 'fake-refresh');
-  assert.equal(await projectBehind(answer(200, String(NEEDS_SETUP))), false);
-  assert.equal(await projectBehind(answer(200, String(NEEDS_SETUP + 1))), false, 'a newer one still works');
-  assert.equal(await projectBehind(answer(200, String(NEEDS_SETUP - 1))), true);
-  assert.equal(await projectBehind(answer(404, { code: 'PGRST202', message: 'no function' })), true);
-  await assert.rejects(projectBehind(answer(500, { message: 'down' })), /down/);
+test('npm says whether a provider has a newer version or must not be used any more; sf knows none by itself', async () => {
+  const { providerUpdate } = await import('../src/update.js');
+  const asked: string[] = [];
+  const npm = (now: object, latest = '2.1.0') => (async (url: any, init?: any) => {
+    asked.push(String(url));
+    assert.equal(init, undefined, 'nothing is said of who asks');
+    return Response.json(String(url).endsWith('/latest') ? { version: latest } : now);
+  }) as typeof fetch;
+  const at = (version: string) => ({ package: 'session-foundry-acme', version });
+  assert.equal(await providerUpdate(at('2.1.0'), npm({})), undefined);
+  assert.deepEqual(asked, ['https://registry.npmjs.org/session-foundry-acme/latest', 'https://registry.npmjs.org/session-foundry-acme/2.1.0']);
+  assert.deepEqual(await providerUpdate(at('2.0.9'), npm({})), { label: 'Your provider runs session-foundry-acme 2.0.9, and 2.1.0 is out', fix: 'Run sf setup --provider acme in a terminal, on one machine' });
+  assert.equal((await providerUpdate(at('2.0.9'), npm({ deprecated: 'Anyone could read files.\x1b[2J' })))!.label, 'Your provider runs session-foundry-acme 2.0.9, which must not be used any more: Anyone could read files.');
+  assert.match((await providerUpdate({ package: '@acme/sf', version: '1.0.0' }, npm({})))!.fix, /--provider @acme\/sf /);
+  // One that people don't set up themselves names no package. A name that is none, or a version, is never asked about.
+  asked.length = 0;
+  for (const d of [{ version: '1.0.0' }, { package: '../x?y', version: '1.0.0' }, { package: 'a b', version: '1.0.0' }, at('unknown')]) assert.equal(await providerUpdate(d, npm({})), undefined);
+  assert.deepEqual(asked, []);
+  // No answer, or none of npm's: nothing is said.
+  assert.equal(await providerUpdate(at('1.0.0'), (async () => { throw new Error('offline'); }) as typeof fetch), undefined);
+  assert.equal(await providerUpdate(at('1.0.0'), (async () => new Response('no', { status: 404 })) as typeof fetch), undefined);
 });
 
 test('the text for another machine has what it needs and nothing secret', () => {
   setSecret('refresh-token', 'fake-refresh');
-  const joined = loadProject()!;
+  const joined = loadProvider()!;
   const text = inviteText(joined);
-  assert.match(text, /^  sf login abc\.supabase\.co$/m, 'no --email: that skips the code');
+  assert.match(text, /^  sf login sf\.example\.test$/m, 'no --email: that skips the code');
   assert.match(text, /sf-setup\/SKILL\.md/);
-  assert.ok(!text.includes('fake-refresh') && !text.includes('sb_publishable_fake'));
+  assert.ok(!text.includes('fake-refresh'));
   assert.ok(!/https?:\/\/[^/\s]*@/.test(text), 'no login in the repo address');
-  // Joined through a website, the other machine does too: nothing of the project is in the command.
+  // Joined through a website, the other machine does too: only the website is in the command.
   const short = inviteText({ ...joined, site: 'example.com' });
   assert.match(short, /^  sf login example\.com$/m);
-  assert.doesNotMatch(short, /anon-key|supabase\.co|email/);
+  assert.doesNotMatch(short, /sf\.example|email/);
   assert.match(text, /^  npm install -g session-foundry$/m);
 });
 
@@ -194,12 +220,6 @@ test('skills go to each Claude account and once for Codex, and never replace som
   writeFileSync(path.join(other, 'SKILL.md'), 'mine');
   assert.throws(() => installSkills(), /isn't from sf/);
   assert.equal(readFileSync(path.join(other, 'SKILL.md'), 'utf8'), 'mine');
-});
-
-test('secret Supabase keys are recognised', () => {
-  const jwt = (role: string) => `h.${Buffer.from(JSON.stringify({ role })).toString('base64url')}.s`;
-  assert.ok(isSecretKey('sb_' + 'secret_x') && isSecretKey(jwt('service_role')));
-  assert.ok(!isSecretKey('sb_publishable_x') && !isSecretKey(jwt('anon')));
 });
 
 test('sf upgrade updates only a clean checkout on main, and says when there is nothing new', async () => {
@@ -332,39 +352,6 @@ test('sf upgrade builds again after a build that failed, though main has nothing
   }
 });
 
-test('sf upgrade ends by saying whether the Supabase project is behind', async () => {
-  const { execFile } = await import('node:child_process');
-  const { createServer } = await import('node:http');
-  const { fileURLToPath } = await import('node:url');
-  const fake = fakeSupabase();
-  // A project that is behind, then one as this sf needs it.
-  let setup = NEEDS_SETUP - 1;
-  const server = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const c of req) chunks.push(c as Buffer);
-    const r = req.url === '/rest/v1/rpc/sf_setup_version'
-      ? new Response(JSON.stringify(String(setup)))
-      : await fake.impl(`http://x${req.url}`, { method: req.method, body: chunks.length ? Buffer.concat(chunks).toString() : undefined } as any);
-    res.writeHead(r.status, { 'content-type': 'application/json' });
-    res.end(Buffer.from(await r.arrayBuffer()));
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
-  saveProject({ url: `http://127.0.0.1:${(server.address() as any).port}`, anonKey: 'anon', machineId: ME, machineName: 'laptop' });
-  setSecret('refresh-token', 'fake-refresh');
-  setSecret('content-key', newContentKey().toString('base64'));
-  // The step the new build runs after every update, as sf upgrade starts it.
-  const finish = () => new Promise<string>((ok) =>
-    execFile(process.execPath, [fileURLToPath(new URL('../src/cli.js', import.meta.url)), 'upgrade', '--no-update'], { encoding: 'utf8' }, (_err, stdout, stderr) => ok(stdout + stderr)));
-  try {
-    assert.match(await finish(), /Your Supabase project is older than this sf: run sf-setup/);
-    setup = NEEDS_SETUP;
-    assert.doesNotMatch(await finish(), /older than this sf|Could not/);
-  } finally {
-    server.close();
-  }
-});
-
 test('sf trust lists every way in, and rm ends one: never by a guess, and a machine with every other sign-in', async (t) => {
   setSecret('refresh-token', 'fake-refresh');
   const fake = fakeSupabase(1);
@@ -374,28 +361,24 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
   const [ME, OLD, NEW, TWIN, TWIN2, KEEP, LOST, WEB] = [1, 2, 3, 4, 5, 6, 7, 8].map(id);
   const named = (id: string, name: string, more: object = {}) => ({ id, name, name_tag: nameTag(keys, id, name), last_seen: at, platform: 'test', revoked_at: null, ...more });
   fake.tables.sf_machines.push(named(ME, 'here'), named(OLD, 'mini', { revoked_at: '2026-01-01T00:00:00Z' }), named(NEW, 'mini'), named(TWIN, 'twin'), named(TWIN2, 'twin'), named(KEEP, 'studio'),
-    // This one's name was changed in Supabase by someone without the key, to that of a machine to keep.
+    // This one's name was changed in the cloud by someone without the key, to that of a machine to keep.
     { ...named(LOST, 'lost'), name: 'studio' }, { ...named(WEB, 'web'), platform: 'web' });
   const [BROWSER, FORGED, APP, TOKEN, APPTOKEN] = ['a', 'b', 'c', 'd', 'e'].map((x) => `${x.repeat(8)}-0000-4000-8000-000000000000`);
   let down = true;
-  const removed: string[] = [];
   const impl = (async (url: any, init: any) => {
-    if (String(url).includes('/rpc/app_browser_remove')) {
-      removed.push(JSON.parse(init.body).p_id);
-      return new Response('null');
-    }
-    if (!String(url).includes('/logout')) return fake.impl(url, init);
-    if (down) throw new TypeError('fetch failed');
-    return new Response('');
+    const said = await fake.impl(url, init);
+    // Marked as removed, and then the other sign-ins could not be ended.
+    return down && String(url).endsWith('/machines_rm') ? new Response('', { status: 500 }) : said;
   }) as typeof fetch;
-  const conn = { sb: new Supabase({ url: 'https://abc.supabase.co', anonKey: 'anon' }, impl), keys, cfg: { machineId: ME } } as any;
+  const api = new Api({ address: 'https://sf.example.test' }, impl);
+  const conn = { api, keys, cfg: { machineId: ME } } as any;
   // This machine lets a browser and an app in, as their codes do.
-  const dk = await ensureDeviceKey(conn.sb, keys, { machineId: ME, machineName: 'here' });
+  const dk = await ensureDeviceKey(conn.api, keys, { machineId: ME, machineName: 'here' });
   const letIn = (x: string, name: string, app = '') => ({ id: x, name, machine_id: ME, sig: signWith(dk, `sf-letin-${app}v1|${ME}|${x}`), created_at: at, removed_at: null });
   fake.tables.sf_browsers.push(letIn(BROWSER, 'Chrome on macOS'), { ...letIn(FORGED, 'Safari'), sig: 'AAAA' }, letIn(APP, 'Claude', 'app-'));
   fake.tables.sf_tokens.push({ id: TOKEN, name: 'ci', created_at: at, last_used_at: null, scope: { projects: ['payments'], actions: ['sf:ReadSession'] }, app: null }, { id: APPTOKEN, name: 'app Claude', created_at: at, last_used_at: at, scope: null, app: APP });
 
-  fake.tables.sf_keyring = [{ owner_id: 'user-1', created_at: '2026-12-01T00:00:00Z', rotated_at: at }];
+  fake.tables.sf_keyring = [{ owner_id: 'user-1', by_recovery: {}, created_at: '2026-12-01T00:00:00Z', rotated_at: at }];
 
   const { list } = await access(conn);
   const of = (x: string) => list.find((a) => a.id === x)!;
@@ -424,13 +407,13 @@ test('sf trust lists every way in, and rm ends one: never by a guess, and a mach
   await rm('Chrome on macOS');
   await rm('ci');
   await rm('app Claude');
-  assert.deepEqual([removed, fake.tables.sf_tokens.length, asked.length], [[BROWSER, APP], 0, 0]);
+  assert.deepEqual([fake.tables.sf_browsers.filter((b) => b.removed_at).map((b) => b.id), fake.tables.sf_tokens.length, asked.length], [[BROWSER, APP], 0, 0]);
 
   // A machine takes a yes; the others could not be signed out: it is cut off all the same, and running it again does the rest.
   await assert.rejects(rm('mini', async () => false), /exit/);
   assert.equal(when(NEW), null);
   await assert.rejects(rm('mini'), /exit/);
-  assert.match(said.join(''), /"mini" is removed, but .* Run this again/);
+  assert.match(said.join(''), /"mini" may be removed, .* Run this again/);
   assert.ok(when(NEW) >= at);
   down = false;
   await rm('mini');

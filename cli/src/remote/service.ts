@@ -10,14 +10,14 @@ import { looksRunning } from '../fork.js';
 import { atWorkHere } from '../sync/progress.js';
 import type { Keys } from '../sync/crypto.js';
 import { redact, redactText, REDACTION_FAILED, RedactionUnavailable } from '../sync/redact.js';
-import { refused, type Supabase } from '../sync/supabase.js';
+import { refused, type Api } from '../sync/api.js';
 import { cloudId, envWith, expandHome, homeDir, LOG_SAYS_WHY, oneLine, makeStateDir, sfStateDir, shortRequest, topicName, uuidv4, writeJson } from '../util.js';
 import { bgList, bgStart, bgStop, bgSupported, closeOpen, whereIs } from './claude-bg.js';
 import { connectServer } from './codex-server.js';
 import type { Nudges } from './realtime.js';
 import { Pipe, serve } from './screen.js';
 import { commandLine, runCommand } from '../mcp.js';
-import { APP_TOOLS } from '../../../setup/supabase/functions/sf-api/tools.js';
+import { APP_TOOLS } from '../../../api/tools.js';
 import { letInBy, openBrowserCommand, sealBrowserEvent, sealBrowserResult } from './browser.js';
 import { TranscriptFollower } from './follow.js';
 import { loadSealKey, teamName, trustedMachines, type DeviceKey, type SealKey, type TrustedMachine } from './device.js';
@@ -102,7 +102,7 @@ const FRESH_RETRY_MS = 3000;
 export const ATTACH_LEASE_MS = 150_000;
 /** Sessions followed for viewers at once, so watching can't load a busy machine. */
 const MAX_ATTACHED = 8;
-// sf local has no hooks in the sessions a person opens (local/src/machine.ts), so it can only say where to answer.
+// A provider here has no hooks in the sessions a person opens (here.ts), so it can only say where to answer.
 const LOCAL = Boolean(process.env.SF_LOCAL);
 const TERMINALS_OFF = LOCAL ? 'that session is open in a terminal: write to it there, or close it and send this again' : 'that session is open in a terminal on this machine; run "sf remote on" there to let messages reach it';
 const NO_HOOKS = LOCAL ? 'If it is open in a terminal, write to it there' : 'If it is open in a terminal there, run "sf remote on" there and start it again, or fork it with sf fork';
@@ -182,7 +182,22 @@ interface Watcher extends Peer {
 /** How long a teammate's message keeps them told of the turn, at most. */
 const TEAM_WATCH_MS = 6 * 3600_000;
 
-/** What sf_command_sender says about a teammate's command. */
+/** Live events in requests a provider takes (2 MB at most), in order. */
+function inParts(rows: LiveRow[]): LiveRow[][] {
+  const parts: LiveRow[][] = [];
+  let size = Infinity;
+  for (const r of rows) {
+    size += r.body.length + 500;
+    if (size > 1_500_000) {
+      parts.push([]);
+      size = r.body.length + 500;
+    }
+    parts.at(-1)!.push(r);
+  }
+  return parts;
+}
+
+/** What the provider says about a teammate's command, with it. */
 interface Sender {
   email: string;
   machine: string;
@@ -239,13 +254,13 @@ export class RemoteService {
   private lastHosted = new Map<string, number>();
   private outbox: LiveRow[] = [];
   /**
-   * Answers to commands that ran, until Supabase has them (unsent.json): sent again, by the next run if
+   * Answers to commands that ran, until the provider has them (unsent.json): sent again, by the next run if
    * this one ends first, since running the command again is refused.
    */
   private unsent = new Map<string, Record<string, unknown>>();
   /** Events from hosted sessions, redacted together at the next flush: one redactor run per round, not per event. */
   private raw: { session: string; ev: LiveEvent; cwd?: string }[] = [];
-  /** The hooks' files whose events wait in `raw` or `outbox`: removed once those are in Supabase, so a run that ends first loses nothing. */
+  /** The hooks' files whose events wait in `raw` or `outbox`: removed once those are in the cloud, so a run that ends first loses nothing. */
   private relayed = new Set<string>();
   /** Background sessions' prompts that could not be redacted, already said so: their hooks report them again. */
   private withheld = new Set<string>();
@@ -253,7 +268,7 @@ export class RemoteService {
   private trusted: Map<string, TrustedMachine> | undefined;
   private trustedAt = 0;
   private seen: SeenIds;
-  /** New sessions Supabase has no row for yet, so nobody else can find them. */
+  /** New sessions the provider has no row for yet, so nobody else can find them. */
   private fresh = new Set<string>();
   private freshAt = 0;
   private ticking = false;
@@ -264,7 +279,7 @@ export class RemoteService {
   private upgrading: Promise<void> | undefined;
   /** An update ran: this process's code may be older than what is on disk now, so it ends once nothing is hosted. */
   upgraded = false;
-  /** Senders Supabase couldn't tell about yet: their commands wait for the next look, and this run for them. */
+  /** Senders the provider couldn't tell about yet: their commands wait for the next look, and this run for them. */
   private unchecked = new Set<string>();
   /** What apps asked of this run (askedByApp), and how many of those commands are still at it. */
   private asked = new Set<string>();
@@ -282,7 +297,7 @@ export class RemoteService {
   private offerAt = 0;
 
   constructor(
-    private sb: Supabase,
+    private api: Api,
     private keys: Keys,
     private dk: DeviceKey,
     private self: string,
@@ -302,7 +317,7 @@ export class RemoteService {
       upgrade?: (id: string) => Promise<number>;
       /** Runs an sf command an app asked for (default: runCommand). */
       tool?: typeof runCommand;
-      /** Joins a Realtime channel, for sf attach's real screen (screen.ts). */
+      /** Joins a screen's own channel on the provider's live updates, for sf attach's real screen (screen.ts). */
       channel?: (name: string) => Promise<Nudges>;
       /** How often an open screen's sender is checked (default: SCREEN_CHECK_MS). */
       screenCheckMs?: number;
@@ -353,7 +368,7 @@ export class RemoteService {
       await this.reattach();
       if (!loadPolicy().enabled) await this.turnedOff();
       await this.checkOffer();
-      // Commands are asked for only when told one came (Realtime), or when the caller can't be told.
+      // Commands are asked for only when told one came (live updates), or when the caller can't be told.
       if (o.receive !== false) await this.receive();
       this.logins.expire();
       await this.relayTerminals();
@@ -369,7 +384,7 @@ export class RemoteService {
 
   private async trust() {
     if (!this.trusted || Date.now() - this.trustedAt > TRUST_REFRESH_MS) {
-      this.trusted = await trustedMachines(this.sb, this.keys);
+      this.trusted = await trustedMachines(this.api, this.keys);
       this.trustedAt = Date.now();
     }
     return this.trusted;
@@ -377,7 +392,8 @@ export class RemoteService {
 
   private async receive() {
     await this.sendUnsent();
-    const rows = await this.sb.select<CommandRow>('sf_commands', `select=*&target_machine=eq.${this.self}&status=eq.queued&order=created_at.asc&limit=50`);
+    const { commands } = await this.api.call('commands_take', { machine: this.self });
+    const rows = commands as (CommandRow & { sender?: Sender })[];
     this.unchecked.clear();
     if (!rows.length) return;
     // Pick up revocations and new machines before acting.
@@ -391,16 +407,15 @@ export class RemoteService {
       if (this.unchecked.has(by)) continue;
       let status = 'done';
       let message = 'ok';
-      // A teammate's command: the database says who sent it and whether they still may.
-      let sender: Sender | undefined;
+      // A teammate's command: the provider says who sent it and whether they still may.
+      const sender = row.sender_owner ? row.sender : undefined;
       let browser: { name: string; app?: string } | undefined;
       let unknown: unknown;
       try {
-        if (row.sender_owner) sender = await this.sb.rpc<Sender>('sf_command_sender', { command: row.id });
-        if (row.sender_browser) browser = await letInBy(this.sb, trusted, row.sender_browser);
+        if (row.sender_browser) browser = await letInBy(this.api, trusted, row.sender_browser);
       } catch (err) {
         if (!(err instanceof Rejected) && !refused(err)) {
-          // Supabase didn't answer. That says nothing about the sender, so the command waits for the next round.
+          // No answer. That says nothing about the sender, so the command waits for the next round.
           this.unchecked.add(by);
           this.opts.log?.(`remote: could not check who sent command ${row.id.slice(0, 8)} yet: ${(err as Error).message}`);
           continue;
@@ -495,7 +510,7 @@ export class RemoteService {
   }
 
   /**
-   * Sends a command's answer. It is kept in the state folder from before it is sent until Supabase has it,
+   * Sends a command's answer. It is kept in the state folder from before it is sent until the provider has it,
    * so a run that ends in between loses none: a dropped connection leaves it for the next round, or the
    * next run, and doesn't hold up the other commands.
    */
@@ -505,7 +520,8 @@ export class RemoteService {
       this.saveUnsent();
     }
     try {
-      await this.sb.update('sf_commands', `id=eq.${row.id}`, answer);
+      const { status, result, result_sig } = answer as { status: 'done'; result?: string; result_sig?: string };
+      await this.api.call('commands_done', { id: row.id, status, ...(result && { result }), ...(result_sig && { result_sig }) });
     } catch (err) {
       this.opts.log?.(`remote: could not answer command ${row.id.slice(0, 8)}: ${(err as Error).message}`);
       if (!refused(err)) return;
@@ -516,21 +532,19 @@ export class RemoteService {
 
   /**
    * Answers left from earlier rounds or runs, before anything new is taken, wherever their commands are
-   * in the queue. One whose command no longer waits is dropped: the answer had arrived after all, or the
-   * command is gone. So is one too old for anybody to wait for.
+   * in the queue. One whose command no longer waits changes nothing there: the answer had arrived after all, or the
+   * command is gone. One too old for anybody to wait for is dropped.
    */
   private async sendUnsent() {
     // No date that can be read counts as old.
     const old = [...this.unsent].filter(([, a]) => !(Date.now() - Date.parse(String(a.updated_at)) <= UNSENT_KEEP_MS));
     for (const [id] of old) this.unsent.delete(id);
     if (old.length) this.saveUnsent();
-    const ids = [...this.unsent.keys()].slice(0, 50);
-    if (!ids.length) return;
-    const waiting = await this.sb.select<{ id: string }>('sf_commands', `select=id&target_machine=eq.${this.self}&status=eq.queued&id=in.(${ids.join(',')})`);
-    const gone = ids.filter((id) => !waiting.some((r) => r.id === id));
-    for (const id of gone) this.unsent.delete(id);
-    if (gone.length) this.saveUnsent();
-    for (const { id } of waiting) if (this.unsent.has(id)) await this.answer({ id }, this.unsent.get(id)!);
+    for (const [id, a] of [...this.unsent].slice(0, 50)) {
+      await this.answer({ id }, a);
+      // No answer from the provider: the others would each wait for it too.
+      if (this.unsent.has(id)) return;
+    }
   }
 
   private saveUnsent() {
@@ -689,7 +703,7 @@ export class RemoteService {
       link.close();
       args = ['app-server', 'proxy'];
     } else args = ['resume', entry.nativeId];
-    const ch = await this.opts.channel(`sf-screen:${await this.sb.userId()}:${c.channel}`).catch((err: Error) => {
+    const ch = await this.opts.channel(c.channel).catch((err: Error) => {
       this.opts.log?.(`remote: no screen for ${from}: ${err.message}`);
       throw new Rejected(err.message);
     });
@@ -713,8 +727,8 @@ export class RemoteService {
 
   /** Throws once the browser or machine that sent this may not any more. */
   private async stillAllowed(row: CommandRow) {
-    const trusted = await trustedMachines(this.sb, this.keys);
-    if (row.sender_browser) await letInBy(this.sb, trusted, row.sender_browser);
+    const trusted = await trustedMachines(this.api, this.keys);
+    if (row.sender_browser) await letInBy(this.api, trusted, row.sender_browser);
     else if (!trusted.has(row.sender_machine)) throw new Rejected('that machine was revoked');
   }
 
@@ -1303,8 +1317,8 @@ export class RemoteService {
     this.offerAt = Date.now();
     if (!loadPolicy().team) return;
     try {
-      const rows = await this.sb.select<{ team_offer: string | null }>('sf_machines', `select=team_offer&id=eq.${this.self}`);
-      keepOffer(rows[0]?.team_offer);
+      const { machines: [me] } = await this.api.call('machines', { whose: 'all', ids: [this.self], fields: ['team_offer'] });
+      keepOffer(me?.team_offer);
     } catch (err) {
       // Nothing is taken on the strength of this: a command is checked against the offer when it comes.
       this.opts.log?.(`remote: could not ask whether this machine is still offered to its team: ${(err as Error).message}`);
@@ -1453,16 +1467,16 @@ export class RemoteService {
     }
   }
 
-  /** Sends queued events and state changes; keeps them for the next tick if Supabase is unreachable. */
+  /** Sends queued events and state changes; keeps them for the next tick if the provider is unreachable. */
   async flush() {
     this.sealRaw();
     if (this.outbox.length) {
       const relayed = [...this.relayed];
-      // A request for each reader: the database refuses copies for a teammate who left, which must not hold up the rest.
+      // A request for each reader: the provider refuses copies for a teammate who left, which must not hold up the rest.
       for (const reader of new Set(this.outbox.map((r) => r.reader))) {
         const rows = this.outbox.filter((r) => r.reader === reader);
         try {
-          await this.sb.insert('sf_live', rows);
+          for (const events of inParts(rows)) await this.api.call('live_send', { events });
         } catch (err) {
           if (!reader || !refused(err)) throw err;
           this.opts.log?.(`remote: a teammate no longer gets a session's events: ${(err as Error).message}`);
@@ -1478,10 +1492,11 @@ export class RemoteService {
     if (this.stateUpdates.size) {
       const sending = [...this.stateUpdates].filter(([id]) => !this.fresh.has(id)); // those have no row to put it on yet
       saveLocalStates(Object.fromEntries(sending));
-      for (const [id, st] of sending) {
-        await this.sb.update('sf_sessions', `id=eq.${id}`, { state: st.state, state_at: st.at, host_machine: this.self });
+      for (let i = 0; i < sending.length; i += 50) {
+        const part = sending.slice(i, i + 50);
+        await this.api.call('sessions_save', { sessions: part.map(([id, st]) => ({ id, state: st.state, state_at: st.at, host_machine: this.self })) });
         // Unless it changed again while that was on its way.
-        if (this.stateUpdates.get(id) === st) this.stateUpdates.delete(id);
+        for (const [id, st] of part) if (this.stateUpdates.get(id) === st) this.stateUpdates.delete(id);
       }
     }
   }

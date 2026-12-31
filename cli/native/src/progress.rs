@@ -6,7 +6,7 @@
 //!
 //! The check (check.rs) asks for it once a minute while a transcript changes.
 //! Each run reads only what was added since the last one (progress-state.json
-//! holds how far), and writes to Supabase only what is new: the redacted plan
+//! holds how far), and tells the provider only what is new: the redacted plan
 //! or step in `progress` when it changed, else just `progress_at`, when the
 //! session last moved. `progress_at` is null while no turn runs.
 //!
@@ -31,7 +31,6 @@ use crate::engine::{cloud_id, lines_between};
 use crate::js::{one_line, str_of, text_of, truthy};
 use crate::redact::Redactor;
 use crate::store::{list_accounts, load_project, Account};
-use crate::supabase::Supabase;
 use crate::work::{alive, log, now_ms, Lock};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -500,7 +499,7 @@ fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, loaded: &mut dyn F
 #[derive(PartialEq, Debug)]
 pub enum Outcome {
     Done,
-    /// An active session isn't in Supabase yet: the whole work uploads it first.
+    /// An active session isn't with the provider yet: the whole work uploads it first.
     NewSession,
     Failed,
 }
@@ -517,23 +516,33 @@ pub fn any_at_work() -> bool {
     crate::paths::read_state(STATE).get("sessions").and_then(Value::as_object).is_some_and(|s| s.values().any(|s| at_work(s) || ended(s)))
 }
 
-pub fn report() -> Outcome {
-    // A run that is on reports the same sessions.
-    let Some(_lock) = Lock::take("progress.lock") else { return Outcome::Done };
-    let Some(project) = load_project().filter(|p| p.machine_id.is_some()) else { return Outcome::Done };
-    let machine = project.machine_id.clone().unwrap_or_default();
+/// What the sessions here are at, before the provider was told: `changes` is what it doesn't know yet.
+pub struct Look {
+    pub changes: Vec<Value>,
+    /// By path, what is written down of a session once it was told. With whether it is in `changes`.
+    seen: Vec<(String, Value, bool)>,
+    state: Map<String, Value>,
+    machine: String,
+    since: f64,
+    started: f64,
+    new: bool,
+    failure: Option<String>,
+    _lock: Lock,
+}
+
+/// None when a run that is on looks at the same sessions, or nobody is signed in.
+pub fn look() -> Option<Look> {
+    let _lock = Lock::take("progress.lock")?;
+    let machine = load_project()?.machine_id?;
     let started = now_ms();
     let mut state = crate::paths::read_state(STATE);
     if state.get("machine").and_then(Value::as_str) != Some(machine.as_str()) {
         state.clear(); // what was sent, was sent as another machine: its rows aren't this one's
     }
     let since = state.get("at").and_then(Value::as_f64).unwrap_or(started - RECENT_MS);
-    let mut sessions = state.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
     let uploaded = crate::engine::load_state();
-    let mut sb: Option<Supabase> = None;
     let mut env: Option<bool> = None;
-    let mut out = Outcome::Done;
-    let mut failure: Option<String> = None;
+    let mut look = Look { changes: vec![], seen: vec![], state, machine, since, started, new: false, failure: None, _lock };
     let accounts = list_accounts();
     let says = agent_says(&accounts);
     let nothing = Says::default();
@@ -543,7 +552,7 @@ pub fn report() -> Outcome {
             continue;
         }
         let Ok(st) = std::fs::metadata(&e.path) else { continue };
-        let was = sessions.get(&e.path);
+        let was = look.state.get("sessions").and_then(|s| s.get(&e.path));
         let mtime = mtime_ms(&st);
         let says = says.get(&e.native_id).filter(|_| e.agent == Some(Agent::Claude)).unwrap_or(&nothing);
         let told = was.and_then(|w| str_of(w, "said")) != says.needs.as_ref().map(|(n, _)| n.as_str()) || was.is_some_and(|w| truthy(w.get("prompt"))) != says.prompt;
@@ -556,45 +565,46 @@ pub fn report() -> Outcome {
         crate::work::moving();
         if !uploaded.contains_key(&e.path) {
             // Only one that just began: another can't be uploaded, which asking every minute won't change.
-            if e.created_at.as_deref().is_some_and(|c| c >= crate::agents::iso(started - RECENT_MS).as_str()) {
-                out = Outcome::NewSession;
-            }
+            look.new |= e.created_at.as_deref().is_some_and(|c| c >= crate::agents::iso(started - RECENT_MS).as_str());
             continue;
         }
-        let sent = changes(&e, was, says, &mut || *env.get_or_insert_with(crate::shellenv::load)).and_then(|(next, patch)| {
-            if let Some(patch) = patch {
-                if sb.is_none() {
-                    sb = Some(Supabase::new(&project)?);
+        match changes(&e, was, says, &mut || *env.get_or_insert_with(crate::shellenv::load)) {
+            Ok((next, patch)) => {
+                look.seen.push((e.path.clone(), next, patch.is_some()));
+                if let Some(mut patch) = patch {
+                    patch["id"] = cloud_id(&look.machine, e.agent.unwrap_or(Agent::Claude), &e.account, &e.native_id).into();
+                    look.changes.push(patch);
                 }
-                let id = cloud_id(&machine, e.agent.unwrap_or(Agent::Claude), &e.account, &e.native_id);
-                sb.as_mut().unwrap().update("sf_sessions", &format!("id=eq.{id}"), patch).map_err(|x| x.message)?;
             }
-            Ok(next)
-        });
-        match sent {
-            Ok(next) => {
-                sessions.insert(e.path.clone(), next);
-            }
-            Err(x) => failure = Some(x),
+            Err(x) => look.failure = Some(x),
         }
     }
-    // One that waits, or whose agent wrote down what it needs, is kept: forgotten, it would be read and sent again every time.
-    let asked = |s: &Value| truthy(s.get("waits")) || truthy(s.get("said"));
-    sessions.retain(|path, s| {
-        s.get("mtimeMs").and_then(Value::as_f64).is_some_and(|m| started - m < FORGET_MS) || (asked(s) && std::path::Path::new(path).exists())
-    });
-    // The same failure every minute is one line in the log.
-    if let Some(f) = failure.as_ref().filter(|f| state.get("error").and_then(Value::as_str) != Some(f)) {
-        log(&format!("progress: {f}"));
+    Some(look)
+}
+
+impl Look {
+    /// Writes down what was told, so that the next look tells only what is new. What failed is looked at again.
+    pub fn told(self, sent: Result<(), String>) -> Outcome {
+        let Look { seen, mut state, machine, since, started, new, .. } = self;
+        let failure = self.failure.or(sent.as_ref().err().filter(|_| !self.changes.is_empty()).cloned());
+        let mut sessions = state.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
+        sessions.extend(seen.into_iter().filter(|(_, _, changed)| !changed || sent.is_ok()).map(|(path, next, _)| (path, next)));
+        // One that waits, or whose agent wrote down what it needs, is kept: forgotten, it would be read and sent again every time.
+        let asked = |s: &Value| truthy(s.get("waits")) || truthy(s.get("said"));
+        sessions.retain(|path, s| {
+            s.get("mtimeMs").and_then(Value::as_f64).is_some_and(|m| started - m < FORGET_MS) || (asked(s) && std::path::Path::new(path).exists())
+        });
+        // The same failure every minute is one line in the log.
+        if let Some(f) = failure.as_ref().filter(|f| state.get("error").and_then(Value::as_str) != Some(f)) {
+            log(&format!("progress: {f}"));
+        }
+        let out = if new { Outcome::NewSession } else if failure.is_some() { Outcome::Failed } else { Outcome::Done };
+        // What failed or waits for its upload is looked at again: the time to look from stays.
+        state.insert("at".into(), (if out == Outcome::Done { started } else { since }).into());
+        state.insert("machine".into(), machine.into());
+        state.insert("error".into(), json!(failure));
+        state.insert("sessions".into(), sessions.into());
+        crate::paths::write_state(STATE, &state);
+        out
     }
-    if failure.is_some() && out == Outcome::Done {
-        out = Outcome::Failed;
-    }
-    // What failed or waits for its upload is looked at again: the time to look from stays.
-    state.insert("at".into(), (if out == Outcome::Done { started } else { since }).into());
-    state.insert("machine".into(), machine.into());
-    state.insert("error".into(), json!(failure));
-    state.insert("sessions".into(), sessions.into());
-    crate::paths::write_state(STATE, &state);
-    out
 }

@@ -10,7 +10,7 @@ rather than adding instructions to those.
 Code, Codex) on every machine, and continues any of them in the same agent,
 under another account, on another machine, or in a different agent. It reads
 the transcripts the agents already write. Optional sync goes through a
-Supabase project the user owns, with content redacted on the
+provider, a server that answers the sf API (`api/`), such as a Supabase project the user owns, with content redacted on the
 machine before upload. See `README.md` for the user-facing view and
 `docs/` for how it works.
 
@@ -22,7 +22,7 @@ sessions. `sf --help` and `sf <command> --help` are the command reference.
 ## Commands
 
 ```sh
-npm install                 # dev deps only: TypeScript, Node's types, and PGlite with pgvector (sf local's database, for its tests), and marked (the documentation site)
+npm install                 # dev deps only: TypeScript, Node's types, and PGlite with pgvector (the local provider's database, for its tests), and marked (the documentation site)
 npm run build               # tsc -> dist/
 npm test                    # build (the native program too, if this version is missing) + all unit tests
 node --test dist/cli/test/sync.test.js        # one file, after a build
@@ -50,9 +50,9 @@ npm run docs                # the documentation site, in dist/site/; fails on a 
   `e2e.yml` runs the e2e test, weekly too; `full-ci.yml` starts those three when a pull request
   gets the `full-ci` label, and is the only one that listens for labels (a run that a label starts
   and then skips counts as passed); `release.yml` stages a version on npm, for a maintainer to approve there, from a version
-  tag, and `addon.yml` an add-on from its own (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
+  tag, `addon.yml` an add-on from its own, and `provider.yml` a provider from its own (`docs/releasing.md`); `docs.yml` publishes the documentation site from main, with no release. Actions are pinned to a commit, with the version in a comment.
 - **Packages are built only for a release**: a pull request that raises the version in `package.json` also runs
-  `native.yml` and installs the npm package, and one that raises an add-on's version tries its package (`addon.yml`).
+  `native.yml` and installs the npm package, and one that raises an add-on's or a provider's version tries its package (`addon.yml`, `provider.yml`).
   The others only test. After a change to the scheduler or other platform code, start `native.yml` by hand on the branch:
   only it installs the background service for real, and otherwise main is the first to try.
 - **A pull request here is tested on every system**: Linux, macOS and Windows, and the e2e
@@ -77,7 +77,7 @@ Harnesses without skill support can read the file directly.
   sf commands to find the active sessions and works out overlaps itself.
   Users copy it into any project's `.claude/skills/` and `.agents/skills/`.
 
-Keep skills in step with the CLI: if you change `sf-setup`, `login`, `trust`,
+Keep skills in step with the CLI: if you change `sf setup`, `login`, `trust`,
 `sync on` or `doctor` behaviour, update `sf-setup` too; for the remote commands
 and their `--json` output, `sf-control`.
 
@@ -86,7 +86,7 @@ Adding a machine is described in three places that must agree: `README.md`
 `cli/src/invite.ts` (what `sf trust machine` prints). Write them with placeholders
 only (`<project-ref>`, `<your email>`), never a real
 project, key, email or machine name. All three say: install with npm; then the user runs
-`sf login <address>` (a website, or `<project-ref>.supabase.co`) in their own terminal and types the one-time code
+`sf login <address>` (a website, or `<project-ref>.supabase.co/functions/v1/sf-api`) in their own terminal and types the one-time code
 there. README and the skill also say: from a clone, `npm link`
 puts `sf` on the PATH, in a new terminal, or it is "command not found"; on macOS, Full Disk Access for `sf-check`; `/hooks` in Codex once
 per account after `sf remote on`.
@@ -95,24 +95,30 @@ per account after `sf remote on`.
 
 The repository has a folder per part:
 
+- `api/`: the sf API, what sf asks of a provider: `openapi.json` is the contract, `types.ts` sf's own types for it,
+  `groups.ts` which operations are required. Change the contract and the types together (`api/test/types.test.ts` holds one to the
+  other); an operation's meaning never changes, so something new is a new optional field or operation. `api/test/contract.ts` is what
+  every provider has to pass; it runs against the fake one there, and against any address with `SF_API_PROVIDER`.
 - `cli/`: the `sf` command (`src/`), its native program (`native/`) and their tests (`test/`).
-- `setup/`: the `sf-setup` command (`src/`), which sets up a Supabase project, and what it puts there (`supabase/`:
-  the database and the Edge Functions).
+- `providers/`: sf's own providers, each what `sf setup --provider <name>` installs and runs, an npm package released by itself
+  (`provider.yml`). `providers/supabase/` sets up a Supabase project: its program (`src/`), the database (`schema.sql`,
+  `auto-embed.sql`) and the Edge Functions (`functions/`). `providers/local/` is the web app on this machine's sessions with no
+  account: a database inside Node that runs the same `schema.sql`, and the sf API on it.
 - `web/`: the web app, which people start on their own computer (`docs/web-app.md`). It has its own dependencies and its own guide, `web/AGENTS.md`. sessionfoundry.ai is the same app with plans, in a repository of its own that copies this folder.
 
 - `addons/`: add-ons for sf (`docs/addons.md`), each a whole of its own: program, guide, tests and npm package. Only its tests use anything of sf's. It is released by itself (`addon.yml`).
-- `local/`: `sf local`, the web app on this machine's sessions with no Supabase project: a database inside Node and what
-  the uploader and the app need of Supabase's API around it.
 
-`package.json` at the top is the npm package. It has `web/` as source, which `sf local` builds on the user's machine. The build keeps the folders: `cli/src/cli.ts`
-becomes `dist/cli/src/cli.js`.
+`package.json` at the top is sf's npm package, which has nothing of `providers/` or `web/`. The build keeps the folders: `cli/src/cli.ts`
+becomes `dist/cli/src/cli.js`. `providers/pack.mjs` makes a provider's package from the `files` in its own `package.json`, with the same
+folders again (`providers/root.ts`), so its files find each other in both; the local one has `web/` as source, and builds it on the user's machine.
 
-The three meet only in Supabase. `sf-setup` changes the project and never the machine; `sf` changes the
-machine and never the project. `setup/` may use `cli/`'s prompts, credential store and project file; `cli/`
-uses nothing of `setup/` but the list of tools it shares with sf-api (`functions/sf-api/tools.ts`). `local/` uses both, and `cli/` only starts it and finds the one that runs (`case 'local'` and `case 'mcp'` in `commands.ts`). The project keeps a whole number, `SETUP_VERSION`
-(`setup/src/provision.ts`). Raise it with a change in `setup/supabase/` that sf or the web app needs, and with it the
-`NEEDS_SETUP` of the one that needs it (`cli/src/sync/supabase.ts`, `web/lib/setup.ts`), which tells people to run `sf-setup`.
-A security fix in `setup/supabase/` raises all three, though sf and the app would work without it: nothing else tells people to run `sf-setup`.
+They meet only in the sf API. A provider's setup changes the provider; `sf` changes the machine and never the provider. Nothing in `cli/` or
+`web/` names a provider or asks it in its own way (`cli/test/providers.test.ts`; `known.json` is what is left from before), and nothing in `cli/` imports
+from `providers/`. A provider uses of `cli/` only `session-foundry/provider` (`cli/src/provider.ts`): other people's build on it too, so keep it
+small, keep what is there as it is, and list it in `docs/providers.md`. The Supabase project keeps a whole number, `SETUP_VERSION`
+(`providers/supabase/src/provision.ts`). Raise it with a change to its database or functions, and with it the package's version. sf and the web app know no number: an operation the provider lacks
+says what updates it, and `sf upgrade` and `sf doctor` ask npm about the package the provider's discovery names (`providerUpdate` in `cli/src/update.ts`).
+With a security fix, the version before it is marked deprecated on npm with the reason, which sf then shows.
 The database goes first: a change there must work with the sf and the web app people still run.
 
 Each module starts with a comment on what it does and why; this is the map.
@@ -126,30 +132,32 @@ Each module starts with a comment on what it does and why; this is the map.
 | `cli/src/translate.ts`, `cli/src/fork.ts` | `sf fork`: always a new session (fork, translation into the other agent, or handoff), never the original continued (`sf send` and `sf attach` do that). |
 | `cli/src/catalog.ts`, `cli/src/accounts.ts` | Sessions across accounts, short ids, local search; accounts = agent config folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), adopted in place. |
 | `cli/src/auth.ts` | Whether each account is signed in (the agents' own status commands); the encrypted report on `sf_machines.accounts`, hourly and after sign-ins. |
-| `cli/src/update.ts` | `sf upgrade` updating sf itself: npm, or `git pull --ff-only` on a clean `main` and a rebuild; then the new build repairs the hooks and the skill, says whether the project is behind, and restarts background sync only if it changed or doesn't run. The two command lines it does that with (`HANDOVER` there) are what released versions run on the new build, so they stay as they are, though no one types them. |
+| `cli/src/update.ts` | `sf upgrade` updating sf itself: npm, or `git pull --ff-only` on a clean `main` and a rebuild; then the new build repairs the hooks and the skill, says whether the provider needs an update, and restarts background sync only if it changed or doesn't run. The two command lines it does that with (`HANDOVER` there) are what released versions run on the new build, so they stay as they are, though no one types them. |
 | `cli/src/invite.ts`, `cli/src/skills.ts` | The text of `sf trust machine`; the `sf-control` skill that `sf remote on` puts in each agent. |
 | `cli/src/overview.ts`, `cli/src/sync/progress.ts`, `cli/native/src/progress.rs` | What is going on (`sf inbox`, plain `sf`, the plan in `sf status`): `progress.rs` reads each transcript's plan or latest step, the question its turn ended in, and Claude Code's `sessions/<pid>.json` and `jobs/<id>/state.json` for sessions that wait on something they left running or on their person (`needs`), and writes `sf_sessions.progress` at most once a minute; `progress.ts` reads it back. |
 | `cli/src/program.ts` | How to start claude or codex without a shell; on Windows, what npm's `.cmd` starts. Start an agent only through it: arguments can be anyone's text. |
 | `cli/src/trash.ts`, `picker.ts`, `render.ts`, `prompt.ts`, `doctor.ts`, `util.ts` | `sf rm` / `restore` (7-day trash), terminal UI, prompts, `sf doctor` (its sync part is `sync/status.ts`), helpers. |
-| `cli/src/sync/` | `supabase.ts` (small REST client, no SDK; `isBehind` and `projectBehind` are the "run sf-setup" rules), `crypto.ts` (key wrap, remote-control encryption, readable `p1.`/`c0.` content), `redact.ts` (Node's way to the native redactor), `engine.ts` (`nativePush`; pull, readers, prune), `daemon.ts` (the schedulers; `NATIVE_VERSION`), `connect.ts` (the signed-in project and its keys), `status.ts` (what `sf doctor` says of sync), `check.ts`, `work.ts` + `work-main.ts` (Node's part of the background work: commands and the hourly account report), `signin.ts` (`login`, which makes the key on the first machine / `logout` / pairing), `credstore.ts`, `shellenv.ts` (the login shell's variables, through `sf-check --shell-env`), `http.ts`. |
-| `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `slim.rs` for what a transcript line leaves out, `files.rs`), heartbeat, `peek` and the Realtime listener (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `catalog.rs`, `crypto.rs`, `paths.rs`, `store.rs` and `supabase.rs` do what the TypeScript of the same part does, with the same files and formats. `redact/` compiles `redact.rs` to WebAssembly for sf-api (`redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
-| `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `states.ts` (the hosted sessions' states, for `sf ls`), `realtime.ts`, `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted Realtime channel), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
-| `setup/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save` and the web app's `skills_save`, `skills_rm` and `skills_restore`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf trust`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
-| `setup/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`), or the web app's server for one from Add a machine (`web/lib/machine-code.ts`, `app_pair_create`), which brings no key. |
-| `cli/src/sync/search.ts`, `setup/supabase/functions/sf-embed/` | `sf search`: `sf_hybrid_search` (Postgres full text + pgvector, reciprocal rank fusion) and vectors from Supabase's `gte-small`; full text in `sf_chunks`; `setup/supabase/auto-embed.sql` has pg_cron embed new messages. |
+| `cli/src/sync/` | `api.ts` (the client for the sf API: discovery, the sign-in and its renewal, retries, lists page by page, files by links), `provider.ts` (the provider's address and this machine's settings, `provider.json`, and what a typed address is; `known.json` is all that sf knows of one provider by name), `crypto.ts` (key wrap, remote-control encryption, readable `p1.`/`c0.` content), `redact.ts` (Node's way to the native redactor), `engine.ts` (`nativePush`; pull, readers, prune), `daemon.ts` (the schedulers; `NATIVE_VERSION`), `connect.ts` (the signed-in provider and its keys), `status.ts` (what `sf doctor` says of sync), `check.ts`, `work.ts` + `work-main.ts` (Node's part of the background work: commands and the hourly account report), `signin.ts` (`login`, which makes the key on the first machine / `logout` / pairing), `credstore.ts`, `shellenv.ts` (the login shell's variables, through `sf-check --shell-env`), `http.ts`. |
+| `cli/native/` | `sf-check`, the one native program (Rust). `check.rs` is the per-minute check; `--sync` (`work.rs`) the work it starts: upload (`engine.rs`, `steps.rs` for what the console shows, `slim.rs` for what a transcript line leaves out, `files.rs`), the one `beat` (heartbeat, progress, whether commands wait) and the listener for live updates (`listen.rs`, `ws.rs`). Also `--push` (every upload), `--hook` and `--wait` (terminal hooks), `--pty` (a terminal for sf attach's real screen, `pty.rs`), `--redact` and `--shell-env` (for Node), `--probe` (tests). `api.rs` is its client for the sf API: discovery (kept for a day in `provider-answers.json`), retries, refusals. `catalog.rs`, `crypto.rs`, `paths.rs` and `store.rs` do what the TypeScript of the same part does, with the same files and formats. `redact/` compiles `redact.rs` to WebAssembly for sf-api (`bin/redact.wasm.js`, not committed). `npm run native` builds or downloads both; `.github/workflows/native.yml` publishes it from main. |
+| `cli/src/remote/` | Remote control: `device.ts` (Ed25519 device keys, X25519 seal keys, trust list, the machines' signed names), `protocol.ts` (signed, encrypted commands and live events; teammates' sealed to the target's key), `service.ts` (the machine side), `client.ts` (the sender side), `browser.ts` (the web app's Attach: a key per browser, its few commands), `host.ts` (Codex app-server; Claude stream-json on Windows), `codex-server.ts`, `claude-bg.ts` (`claude --bg`), `login.ts`, `replies.ts` (`sf replies`, one list per chat), `states.ts` (the hosted sessions' states, for `sf ls`), `realtime.ts` (Node's side of the provider's live updates), `attach.ts` + `follow.ts` (sf's own view), `screen.ts` (the agent's own screen: `claude attach` in `sf-check --pty`, `cli/native/src/pty.rs`, or the viewer's Codex through `codex app-server proxy` there, over an encrypted channel of the provider's live updates), `policy.ts`, `upgrade.ts`, and `terminal.ts` + `hook.ts` + `hook-main.ts` (sessions open in a terminal, through the agents' hooks and files in the state folder). |
+| `providers/supabase/functions/sf-api/`, `cli/src/mcp.ts`, `cli/src/mcp-push.ts` | The API and MCP server: one list of operations (`OPS`, which only read, but for `save` and the web app's `skills_save`, `skills_rm` and `skills_restore`) behind `POST /sf-api/<operation>` and `POST /sf-api/mcp`, run with the caller's token so RLS applies; long-lived tokens (`sf trust`). `sf mcp` pipes to it with the machine's sign-in and adds the tools that need the machine (`TOOLS` in `api/tools.ts`), MCP 2026-07-28 tasks and the `session.needs_you` event. A new read operation goes in `OPS` only. It also takes the sessions no machine uploads: `save` for chats, `POST /sf-api/telemetry` for Claude Code's cloud sessions; both redact with `cli/native/redact` and store through `sf_save` in the schema. Tested in `cli/test/api.test.ts`. |
+| `providers/supabase/functions/sf-api/v1.ts` | The sf API (`api/openapi.json`) on Supabase, under `sf-api/v1`, and its discovery: signing in, ending sign-ins, the vector of a search, a new machine's one-time code, the agents' door (`mcp`, `save`, `telemetry`: the same code as in `index.ts`), and every operation a long-lived token may ask (`FOR_TOKENS`: what it reads through `OPS`, no more and no less). The others sf calls in the database by themselves (`DIRECT`), so an operation that also needs Supabase Auth must not be listed there. Tested in `cli/test/api-v1.test.ts`, and with the database in `cli/test/api-functions.test.ts`. |
+| `providers/supabase/functions/sf-pair/` | Pairing: spends a one-time code (`sf_pair_claim`) and signs the new machine in with a magic-link token hash; the code itself never leaves the machines (`pairingSecrets`), or the web app's server for one from Add a machine (`web/lib/machine-code.ts`, `app_pair_create`), which brings no key. |
+| `cli/src/sync/search.ts`, `providers/supabase/functions/sf-embed/` | `sf search`: `sf_hybrid_search` (Postgres full text + pgvector, reciprocal rank fusion) and vectors from Supabase's `gte-small`; full text in `sf_chunks`; `providers/supabase/auto-embed.sql` has pg_cron embed new messages. |
 | `cli/src/sync/files.ts` | `sf files`: documents sessions wrote, uploaded by `files.rs` (document types only, redacted). |
-| `cli/src/team.ts` | `sf team` (teams, IAM-style). A front end only: every check and change is a database function in `setup/supabase/schema.sql` (`sf_authorize_for`, `sf_compile`, `sf_team_command`, `sf_audit`). Tested in Postgres by `cli/test/teams.test.ts` (`cli/test/pg.ts`; skipped without Postgres + pgvector, or as root). The one thing it does itself: `put machine` and `rm machine` carry the machine's own yes to teammates' commands to that machine (`remote.json` here, or a signed `team` command to another of the person's machines). |
+| `cli/src/team.ts` | `sf team` (teams, IAM-style). A front end only: every check and change is an operation of the provider's, on Supabase a database function in `providers/supabase/schema.sql` (`sf_authorize_for`, `sf_compile`, `sf_team_command`, `sf_audit`). Tested in Postgres by `cli/test/teams.test.ts` (`cli/test/pg.ts`; skipped without Postgres + pgvector, or as root). The one thing it does itself: `put machine` and `rm machine` carry the machine's own yes to teammates' commands to that machine (`remote.json` here, or a signed `team` command to another of the person's machines). |
 | `cli/src/load.ts` | How busy each machine is (`cli/native/src/load.rs` with the heartbeat), the busy rule and suggestions for `sf new`. |
-| `cli/src/sync/skills.ts` | `sf skills`: the manager session's SKILL.md files, in Supabase only (`sf_skill_save`, last 20 versions); of the agents only `sf mcp --manager` sees them. The web app's Skills page writes them through sf-api, for someone signed in and never with a token. What a SKILL.md must be (`checkSkill`) is in `tools.ts`, for both. |
+| `cli/src/sync/skills.ts` | `sf skills`: the manager session's SKILL.md files, in the cloud only (`sf_skill_save` on Supabase, last 20 versions); of the agents only `sf mcp --manager` sees them. The web app's Skills page writes them through sf-api, for someone signed in and never with a token. What a SKILL.md must be (`checkSkill`) is in `tools.ts`, for both. |
 | `cli/src/remote/switch.ts`, `cli/src/hooks.ts` | `sf remote on/off`: the policy, and sf's hooks in each account's Claude `settings.json` / Codex `hooks.json`, touching only sf's entries. |
-| `local/src/` | `sf local`: `local.ts` (the command, in order; a state folder of its own in sf's, so it never touches the machine's sync), `install.ts` (npm ci and `next build` into the state folder, once per version, from the lockfiles in `local/` and `web/`), `db.ts` (PGlite with the real `schema.sql`), `rest.ts` (the PostgREST requests sf, sf-api and the app make, as SQL under RLS; a new kind of request needs adding here), `server.ts` (sign-in, Storage in a folder, sf-api itself, and `sf-local/<command>` for the page's buttons), `machine.ts` (this computer as the project's one machine: the remote-control service of `cli/` on that database, so sessions are started, written to and approved by the same code), `reach.ts` (how `sf mcp --local` gets there: `SF_LOCAL` in the environment, with sf local's state folder in place of sf's). The app knows it by `web/lib/local.ts`. |
-| `setup/src/` | `sf-setup`: `cli.ts` (arguments, help), `setup.ts` (what it does, in order), `provision.ts` (the Management API: SQL, Edge Functions, the version, the access token). |
-| `setup/supabase/schema.sql` | The whole database and the `sf-traces` bucket, idempotent, RLS on every table. A change to it or a function that sf or the web app needs raises `SETUP_VERSION`. What only the web app calls is at the end and starts with `app_` (tested in `setup/test/database.test.ts`). |
-| `cli/test/` | Unit tests, fixtures (one Claude and one Codex transcript), fakes (`fake-supabase.ts`, `pg.ts`), the e2e harness. |
+| `providers/local/src/` | `sf setup --provider local`: `cli.ts` (help), `local.ts` (what it does, in order), `install.ts` (npm ci and `next build` of `web/` into the state folder, once per version, from its lockfile), `db.ts` (PGlite with the real `schema.sql`), `rest.ts` (the PostgREST requests sf-api makes, as SQL under RLS; it only reads), `api.ts` (the sf API: each operation is the database function of its name), `server.ts` (sign-in, files in a folder, sf-api itself for agents, and `sf-local/<command>` for the page's buttons). sf's side is `cli/src/local.ts` (its state folder, and how `sf mcp --local` gets there: `SF_LOCAL` in the environment) and `cli/src/remote/here.ts` (this computer as its one machine: the remote-control service on that provider). The app knows it by `web/lib/local.ts`. |
+| `cli/src/provider-setup.ts`, `cli/src/provenance.ts`, `cli/src/npm.ts` | `sf setup --provider`: which package a name is, installing it in the state folder's `providers/`, the question before a new version runs, and for a short name the proof that this repository's `provider.yml` built it. |
+| `providers/supabase/src/` | `sf setup --provider supabase`: `cli.ts` (arguments, help), `setup.ts` (what it does, in order), `provision.ts` (the Management API: SQL, Edge Functions, the version, the access token). |
+| `providers/supabase/schema.sql` | The whole database and the `sf-traces` bucket, idempotent, RLS on every table. A change to it or a function that sf or the web app needs raises `SETUP_VERSION`. What only the web app calls is at the end and starts with `app_` (tested in `providers/supabase/test/database.test.ts`). Before it, one `sf_api_<operation>(jsonb)` for each operation of the API that needs only the database: they run as the caller, start with `sf_call_start` and end with `sf_call_failed`. `cli/test/api-functions.test.ts` holds them to the contract, in Postgres and in PGlite, and `cli/test/api-teams.test.ts` tests what teammates and tokens reach through them and how many rows each reads. |
+| `cli/test/` | Unit tests, fixtures (one Claude and one Codex transcript), fakes (`fake-supabase.ts`, `fake-api.ts`: the sf API on the same rows, holding each request to the contract; `pg.ts`), the e2e harness. |
 
 ## Conventions
 
-- **No runtime dependencies.** `sf local` alone downloads some, when it is first run (`local/package.json`, `web/package.json`), never `npm install`. Use Node built-ins only (`node:crypto`,
+- **No runtime dependencies.** The local provider alone has some (`providers/local/package.json`, and `web/package.json` when it first runs), never sf's own package. Use Node built-ins only (`node:crypto`,
   `node:test`, global `fetch` for HTTP). Adding a dependency needs a
   strong reason; say why in the PR.
 - **Adapters own their format.** Agent-specific knowledge stays in
@@ -157,7 +165,7 @@ Each module starts with a comment on what it does and why; this is the map.
   (e.g. Gemini) means a new adapter plus an entry in `AgentName`/`AGENTS` and
   `ADAPTERS`.
 - **The core reads Claude Code and Codex; everything else is an add-on.** It follows `docs/addons.md`, and nothing in
-  `cli/`, `setup/` or `web/` knows one by name. What add-ons need more goes in the standard, for all of them. People
+  `cli/`, `providers/` or `web/` knows one by name. What add-ons need more goes in the standard, for all of them. People
   build on it, so a change that breaks an add-on raises `standard` (`STANDARD` in `addons.ts` and `addons.rs`).
 - **Never modify a user's original transcript.** Forking or translating a
   session writes a new file (new native id); `sf rm` moves to the trash.
@@ -199,12 +207,12 @@ Each module starts with a comment on what it does and why; this is the map.
     `sf_search_hits` finds the rows as a security-definer function that applies the same rules
     itself, and returns only ids and ranks; `sf_hybrid_search` reads the text as the caller.
     A change to who may read goes in both.
-  - The uploader saves up to 50 sessions together (`save` in `engine.rs`), and writes
+  - The uploader saves up to 50 sessions in one `store_write` (`engine.rs`), and writes
     its state file once for them: that file lists every session, so writing it per session
     makes a first upload quadratic.
-  - Supabase returns at most 1000 rows a request, whatever `limit` says: page with
-    `selectAll` (`Caller.all` in sf-api).
-- **Ask Supabase only for what is shown.** Agents run sf again and again, and each byte counts against the project's
+  - An answer has at most 1000 rows, whatever `limit` says: page with
+    `Api.all` (`Caller.all` in sf-api).
+- **Ask the provider only for what is shown.** Agents run sf again and again, and each byte counts against the project's
   egress (5 GB a month on the free plan). The list of every session is about half a megabyte per thousand, so only
   `sf ls`, plain `sf` and an id nobody has seen yet take it (`everySession(true)`). A command about a session
   uses `sessionById`, and one that names a few uses `sessionsOf`. `cli/test/cloud.test.ts` checks what each asks for.
@@ -213,15 +221,15 @@ Each module starts with a comment on what it does and why; this is the map.
   schedule it looks only at file names and dates in the state folder's
   `terminals/`, `inbox/` and `outbox/` (`look_is_due`), to look for commands every
   minute while a terminal session with sf's hooks is open, and at the
-  schedule's `peek` time (`peek_is_due`), when the work asks Supabase whether
+  schedule's `peek` time (`peek_is_due`), when the work asks the provider whether
   commands wait. The one exception to nothing running, made so that
   any command reaches an idle machine in a second: the work then waits on
-  Supabase Realtime (`cli/native/src/listen.rs`, about 6 MB, no Node, no content
+  the provider's live updates (`cli/native/src/listen.rs`, about 6 MB, no Node, no content
   key) in place of the scheduled run, runs the check itself every minute with
   `SF_LISTENING=1`, and ends only when the connection drops or stops answering
   heartbeats, or its program file changes (an update; `cli/native/get.mjs` renames
   the new one over it, which Windows allows for a running .exe); the next
-  check starts it again. Without Realtime it asks once
+  check starts it again. Without live updates it asks once
   (`peek`). Keep it that small. Everything it needs is in the `schedule` file
   that `work.rs` writes.
   Raise the version in `cli/native/Cargo.toml` (and `cli/native/redact/Cargo.toml`) with any change to `cli/native/`, since
@@ -261,7 +269,7 @@ Each module starts with a comment on what it does and why; this is the map.
 - **One job, one command; one command, one endpoint.** Before adding a command
   or flag, look for the one that does it already, and give no command a second
   name. Renaming one removes the old name from everything: no alias, no hint. An API
-  operation (`OPS` in sf-api) or MCP tool (`TOOLS` in `sf-api/tools.ts`) has its
+  operation (`OPS` in sf-api) or MCP tool (`TOOLS` in `api/tools.ts`) has its
   command's name (`sf skills show` is `skills_show`) and takes its arguments
   and flags by their names. What only reads the cloud goes in `OPS`; what needs
   a machine's keys goes in `TOOLS`, which runs the command itself. Commands for a person at a terminal, and those that set up a
@@ -284,7 +292,8 @@ Each module starts with a comment on what it does and why; this is the map.
   `die()` in `cli/common.ts` exits non-zero. Not being signed in is `NOT_SIGNED_IN`.
 - **Environment overrides for tests:** `SF_STATE_DIR` (sf state),
   `SF_HOME_OVERRIDE` (home dir), `SF_CREDSTORE=file` (skip OS keychain),
-  `SF_SUPABASE_URL` / `SF_SUPABASE_ANON_KEY`, `SF_MAX_MB` (the size a
+  `SF_PROVIDER` (the address of the provider),
+  `SF_RETRY_MS` (its first wait before it asks again), `SF_MAX_MB` (the size a
   transcript stays local above). Tests must never touch the real
   `~/.claude`, `~/.codex` or OS credential store; set these before importing.
 - **Comments explain why**, in plain sentences, at the top of a module or
@@ -329,22 +338,22 @@ private code. Treat them as secret.
   them on stdin, as `credstore.ts` does. State goes through `makeStateDir()`
   (mode 700) and files with secrets are written mode 600.
 - A Supabase access token (Management API: it can change everything in the
-  user's Supabase account) is used only by `sf-setup`
-  (`setup/src/provision.ts`). It comes from `SUPABASE_ACCESS_TOKEN`, the Supabase CLI's
+  user's Supabase account) is used only by `sf setup --provider supabase`
+  (`providers/supabase/src/provision.ts`). It comes from `SUPABASE_ACCESS_TOKEN`, the Supabase CLI's
   login file, sf's credential store (`credstore.ts`, only after the user said
   yes), or a prompt in a terminal; never a command line, and never logged.
-- Supabase is reached only over https (`secureUrl`), plain http only to
-  loopback for tests.
+- A provider is reached only over https (`siteOf` in `provider.ts`), plain http only to
+  loopback, and the token goes only to the address's own site.
 - Session content (meta, messages, steps, transcript files) is stored
   readable after redaction, on purpose, so search can run in the
   database. Anything else with user content (remote control, account
   reports) must be encrypted.
-- Every table in `setup/supabase/schema.sql` has row-level security scoped to the
+- Every table in `providers/supabase/schema.sql` has row-level security scoped to the
   owner (the team tables, `sf_allowed_emails`, `sf_calls`, `sf_pairings` and `sf_private.embed`, the automatic vectors'
   secret, have no policies at all, so the API can't reach them). New tables need the same: add them to the RLS loop in the schema,
   and keep the schema safe to re-run. The file describes only the database as it is now. `schema.sql` must
   apply over the database of every released version: what it does to a table that exists stays in the file, written so that it can run again
-  (`alter table ... add column if not exists`, a constraint added only where it is missing), and `setup/test/database.test.ts` applies the
+  (`alter table ... add column if not exists`, a constraint added only where it is missing), and `providers/supabase/test/database.test.ts` applies the
   `schema.sql` of the newest `v*` tag, then this one. The one widening is teams: the read policy
   of each session table (`sf_read`) looks up `sf_grants` once per
   statement. Every team decision is in the database (`sf_authorize_for`);
@@ -374,7 +383,7 @@ private code. Treat them as secret.
   keys, recovery codes, access tokens or decrypted content.
 - Remote/destructive operations (revoke, delete, remote send) must be
   explicit commands, never side effects.
-- Only a person at a terminal lets something in or removes it (`byPerson` in `cli/src/cli/trust.ts`): an agent gets
+- Only a person at a terminal sets up a provider (`provider-setup.ts`: it is a program, which then runs as them), and lets something in or removes it (`byPerson` in `cli/src/cli/common.ts`): an agent gets
   the line to pass on. A code or token printed in an agent's chat would be saved and uploaded with it.
 - An agent approves only what it showed: `sf approve` and `sf deny` with `--json`
   or run in an agent's chat (`chatId`) need `--request` (`requestId` in
