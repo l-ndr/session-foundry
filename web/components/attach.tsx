@@ -3,8 +3,9 @@
 import '@xterm/xterm/css/xterm.css';
 import type { Terminal } from '@xterm/xterm';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AskFirst, openScreen, Refused, whereIs, whoAmI } from '@/lib/live';
+import { AskFirst, asksNow, decide, openScreen, Refused, whereIs, whoAmI, type Asked } from '@/lib/live';
 import type { Pipe } from '@/lib/wire';
+import { Asks } from './asks';
 import { Composer, pretend, Talk, useSent, type Item } from './chat';
 import { LetIn } from './let-in';
 import { Icon } from './icons';
@@ -29,8 +30,10 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * a terminal, typed into here. For either, one of their machines has to let
  * this browser in the first time (lib/live.ts).
  */
-export function Chat({ session, machine, offline, agent, waits, sample, items, more, working }: {
+export function Chat({ session, machine, offline, agent, waits, needs, sample, items, more, working }: {
   session: string; machine: string; offline: boolean; agent: string; waits: boolean;
+  /** What it needs, as far as the provider can read it: a new one is asked about again. */
+  needs?: string;
   /** Demo: what to show in place of a real screen. */
   sample?: string;
   items: Item[]; more?: React.ReactNode; working?: React.ReactNode;
@@ -176,10 +179,10 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
           <Talk items={items} sent={box} machine={machine} offline={offline} more={more} working={working} />
         </div>
         <footer>
+          {waits && <Prompt key={needs} session={session} agent={agent} sample={sample === undefined ? undefined : needs} />}
           <Composer sent={box} placeholder={waits ? `Answer ${agent}` : `Message ${agent}`}>
             <button type="button" className="tool" title="Its own screen, live, to type in" onClick={() => void start()}><Icon name="agent" />Attach</button>
           </Composer>
-          {waits && <p className="faint">If it is asking for permission, attach and allow it there.</p>}
         </footer>
       </div>
       <section className="live" hidden={!on} aria-label="Live screen">
@@ -221,6 +224,58 @@ export function Chat({ session, machine, offline, agent, waits, sample, items, m
         )}
       </section>
     </>
+  );
+}
+
+/**
+ * The prompt a waiting session shows, to allow or refuse here. The machine says what it is; for a question in
+ * the conversation there is none, and the box answers it.
+ */
+function Prompt({ session, agent, sample }: { session: string; agent: string; sample?: string }) {
+  const [now, setNow] = useState<Asked | 'code' | 'let-in' | 'none' | 'attach' | 'done'>(sample ? { request: '', what: 'approval', text: sample } : 'none');
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState('');
+  const gone = useRef<AbortController>(undefined);
+  const look = useCallback(async () => {
+    const { signal } = gone.current!;
+    try {
+      const me = await whoAmI();
+      const asked = me && await asksNow(me, await whereIs(session), signal);
+      if (!signal.aborted) setNow(me ? asked ?? 'none' : 'code');
+    } catch {
+      // Asleep, or its sf is older: the screen still answers it.
+      if (!signal.aborted) setNow('attach');
+    }
+  }, [session]);
+  useEffect(() => {
+    gone.current = new AbortController();
+    if (sample === undefined) void look();
+    return () => gone.current?.abort();
+  }, [look, sample]);
+  // One step allowed often leads to the next prompt, which the provider hears of only within a minute.
+  useEffect(() => {
+    if (now !== 'done' || sample !== undefined) return;
+    const t = setTimeout(() => void look(), 5000);
+    return () => clearTimeout(t);
+  }, [now, look, sample]);
+
+  if (now === 'none') return null;
+  if (now === 'code') return <p className="faint">If it is asking for permission, <button type="button" className="link" onClick={() => setNow('let-in')}>answer it here</button>.</p>;
+  if (now === 'let-in') return <div className="ask-in"><LetIn done={() => void look()} /></div>;
+  if (now === 'attach') return <p className="faint">If it is asking for permission, attach and allow it there.</p>;
+  if (now === 'done') return <p className="faint" role="status">Answered. {agent} goes on.</p>;
+  return (
+    <Asks waiting={now} busy={busy} bad={bad && <p className="bad" role="alert">{bad}</p>} decide={(d) => {
+      if (sample !== undefined) return setNow('done');
+      setBusy(true);
+      setBad('');
+      (async () => {
+        const me = await whoAmI();
+        if (!me) return setNow('code');
+        await decide(me, await whereIs(session), now, d, gone.current!.signal);
+        setNow('done');
+      })().catch((err: Error) => setBad(`${upper(err.message)}.`.replace(/\.\.$/, '.'))).finally(() => setBusy(false));
+    }} />
   );
 }
 

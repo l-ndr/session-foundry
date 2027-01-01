@@ -303,7 +303,7 @@ async function remoteChecks() {
       const w = await client.waitingOn(session);
       assert.match(w.text, new RegExp(made));
       assert.ok(!fs.existsSync(path.join(repo, made)), 'nothing ran before the approval');
-      const ok = await client.send(remote, (ref) => ({ kind: 'answer', request: w.request, decision: 'allow', ...ref }));
+      const ok = await client.send(remote, (ref) => ({ kind: 'answer', request: w.request, decision: 'allow', own: true, ...ref }));
       assert.equal(await withTimeout(client.follow(ok, (ev) => seen.push(ev), { pollMs: 100 }), 90_000), 'done', JSON.stringify(seen));
       assert.ok(fs.existsSync(path.join(repo, made)), 'the approved command ran');
       assert.ok(seen.some((e) => e.k === 'text' && /FAKE/.test(e.text)), JSON.stringify(seen));
@@ -327,7 +327,7 @@ async function remoteChecks() {
         assert.ok(wi, `approval ${i + 1} shows: ${JSON.stringify(twoSeen)}`);
         assert.ok(!answered.includes(wi.request), 'a new request each time');
         answered.push(wi.request);
-        const yes = await client.send(remote, (ref) => ({ kind: 'answer', request: wi.request, decision: 'allow', ...ref }));
+        const yes = await client.send(remote, (ref) => ({ kind: 'answer', request: wi.request, decision: 'allow', own: true, ...ref }));
         assert.equal(await withTimeout(client.follow(yes, (ev) => twoSeen.push(ev), { pollMs: 100 }), 90_000), i === 0 ? 'waiting' : 'done', JSON.stringify(twoSeen));
       }
       if (agentName === 'codex') for (const f of both) assert.ok(fs.existsSync(path.join(repo, f)), `${f} ran after its approval`);
@@ -352,7 +352,7 @@ async function remoteChecks() {
         let end = await follow(build);
         if (end === 'waiting') {
           const wb = await client.waitingOn(session);
-          end = await follow(await client.send(remote, (ref) => ({ kind: 'answer', request: wb.request, decision: 'allow', ...ref })));
+          end = await follow(await client.send(remote, (ref) => ({ kind: 'answer', request: wb.request, decision: 'allow', own: true, ...ref })));
         }
         assert.equal(end, 'done', JSON.stringify(long));
         assert.deepEqual(long.map((e) => e.k).filter((k) => ['text', 'background', 'done'].includes(k)), ['text', 'background', 'text', 'done'], JSON.stringify(long));
@@ -442,7 +442,7 @@ async function remoteChecks() {
       for (let i = 0; i < 300 && !(w = (await client.events(session)).slice(before).find((x) => x.ev.k === 'waiting')); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(w, 'the approval came back after the restart');
       assert.deepEqual(w.ev.commands, [original]);
-      const ok = await client.send(remote, (ref) => ({ kind: 'answer', request: w.ev.request, decision: 'allow', ...ref }));
+      const ok = await client.send(remote, (ref) => ({ kind: 'answer', request: w.ev.request, decision: 'allow', own: true, ...ref }));
       assert.equal(await withTimeout(client.follow(ok, () => undefined, { pollMs: 100 }), 90_000), 'done');
       assert.ok(fs.existsSync(made), 'the command approved after the restart ran');
 
@@ -704,6 +704,66 @@ async function backgroundChecks() {
       await until('its question', () => T.shownQuestion(key));
       assert.equal(await send('BG_GREEN', { by: 'user', typed: Date.now() }), 'answered the question');
       await until('the answer', saw('\\"=\\"BG_GREEN'));
+    });
+
+    await checkAsync('background: what a person writes in the web app is their own turn, and never answers a prompt or takes a half-typed line along', async () => {
+      const { nativeCheck } = await dist('src/sync/daemon.js');
+      const native = nativeCheck();
+      const entries = [];
+      const svc = new RemoteService({}, {}, {}, 'm-bg', { native, binaries: { claude: CLAUDE }, claudeBg: true, sessions: () => entries });
+      const before = new Set(all().map((s) => s.sessionId));
+      sh(`${CLAUDE} --bg --permission-mode default "hello from the person"`);
+      const { sessionId: nativeId } = all().find((s) => !before.has(s.sessionId));
+      const file = path.join(claudeDir, `${nativeId}.jsonl`);
+      entries.push({ id: 'typed', agent: 'claude', account: 'default', nativeId, cwd: repo, path: file, updatedAt: '' });
+      const ref = { session: cloudId('m-bg', 'claude', 'default', nativeId), agent: 'claude', account: 'default', nativeId };
+      const say = (text, more) => svc.run({ kind: 'send', text, by: 'user', typed: Date.now(), own: true, ...ref, ...more }, 'a browser');
+      const turn = (text) => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.type === 'user' && l.message?.content === text);
+      const key = T.terminalKey('claude', nativeId);
+      const idle = async () => (await whereIs(dir, nativeId, CLAUDE)).bg?.status === 'idle' && T.readPresence(key)?.state === 'idle';
+      fs.rmSync(path.join(process.env.SF_STATE_DIR, 'outbox'), { recursive: true, force: true });
+      const own = (text) => assert.deepEqual([turn(text)?.origin?.kind, turn(text)?.promptSource], ['human', 'typed']);
+      // Idle before that turn as well: its reply tells the two apart.
+      await until('its first turn ends', async () => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('"type":"assistant"') && (await idle()));
+      assert.match(await say('yes, merge it\nand say when it is done', { commands: ['cmd-1'] }), /^typed: the session has it/);
+      own('yes, merge it\nand say when it is done');
+      await until('idle again', idle);
+      await until('its reply, for who sent it', () => T.takeOutbox().some(({ out }) => out.events.some((ev) => ev.k === 'done' && ev.commands?.includes('cmd-1'))));
+
+      // A prompt: words are not typed at it, and what it asks is there for the browser, which allows it.
+      assert.match(await say('RUN_TOOL'), /^typed: /);
+      await until('its prompt', () => T.shownPrompt(key));
+      assert.match(await say('BG_LATER'), /^delivered: /);
+      const made = path.join(repo, 'made-by-claude.txt');
+      fs.rmSync(made, { force: true });
+      const asked = svc.asks({ kind: 'asks', ...ref });
+      assert.equal(asked.what, 'approval');
+      assert.match(asked.text, /touch made-by-claude\.txt/);
+      assert.equal(await svc.run({ kind: 'answer', request: asked.request, decision: 'allow', own: true, ...ref }, 'a browser'), 'allowed');
+      await until('what it allowed', () => fs.existsSync(made));
+      await until('idle again', idle);
+      assert.equal(svc.asks({ kind: 'asks', ...ref }), null);
+      await assert.rejects(svc.run({ kind: 'answer', request: asked.request, decision: 'allow', own: true, ...ref }, 'a browser'), /no longer waiting|not running/);
+
+      // A line left in the box is somebody's: the words go in by the hooks, and it stays.
+      const box = spawn(native, ['--pty', '120', '40', CLAUDE, 'attach', all().find((s) => s.sessionId === nativeId).id], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+      const keys = (s) => { const h = Buffer.alloc(5); h.writeUInt32BE(s.length, 1); box.stdin.write(Buffer.concat([h, Buffer.from(s)])); };
+      let shown = '';
+      box.stdout.on('data', (d) => (shown += d));
+      await until('its box', () => shown.includes('❯\u00a0'));
+      keys('half');
+      await until('the half line', () => shown.includes('half'));
+      box.stdin.end();
+      await new Promise((ok) => box.on('exit', ok));
+      assert.match(await say('BG_BY_HOOK'), /^delivered: .*never as the user's approval/);
+      await until('passed on', saw('BG_BY_HOOK'));
+      await until('idle again', idle);
+
+      sh(`${CLAUDE} stop ${all().find((s) => s.sessionId === nativeId).id}`);
+      await until('closed', async () => !(await whereIs(dir, nativeId, CLAUDE)).bg?.pid);
+      await say('BG_REOPENED');
+      await until('opened again with the words', saw('BG_REOPENED'));
+      assert.equal(all().filter((s) => s.sessionId === nativeId).length, 1);
     });
   } finally {
     for (const s of all()) if (s.pid) sh(`${CLAUDE} stop ${s.id}`);

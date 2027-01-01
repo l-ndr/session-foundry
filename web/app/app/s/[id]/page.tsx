@@ -75,7 +75,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   if (needs) talk.push({ kind: 'said', key: 'needs', role: 'assistant', text: needs, ts: null });
 
   const items: Item[] = talk.map((e, i) => {
-    const at = Date.parse(e.ts ?? s.updated_at);
+    const at = e.ts ? Date.parse(e.ts) : Math.max(Date.parse(s.updated_at), Date.parse(last?.ts ?? s.updated_at));
     if (e.kind === 'did') return {
       key: e.key, at,
       node: <li key={e.key} className="did"><details><summary>{didLine(e.tools)}<Icon name="chevron" /></summary><ol>{e.tools.map((t, k) => <li key={k}>{toolLine(t)}</li>)}</ol></details></li>,
@@ -87,7 +87,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
     } : {
       key: e.key, at,
       node: (
-        <li key={e.key} className={`theirs${asks ? ' waits' : ''}`}>
+        <li key={e.key} className={`theirs${asks ? ' waits' : ''}${e.key === 'needs' ? ' needs' : ''}`}>
           <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
           <div>{added ? <div className="text" dir="auto">{e.text}</div> : <Prose text={e.text} />}<div className="said-by"><Ago at={e.ts} />{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
         </li>
@@ -137,7 +137,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
           {LOCAL && !before && !added ? (
             <ChatHere key={s.id} s={s} agent={agent} items={items} more={more} working={working} />
           ) : attach && !before ? (
-            <Chat key={s.id} session={s.id} machine={s.machine} offline={online === false} agent={agent} waits={waits} sample={DEMO ? demoScreen(s) : undefined}
+            <Chat key={s.id} session={s.id} machine={s.machine} offline={online === false} agent={agent} waits={waits && st.label === 'Needs you'} needs={s.progress?.needs ?? undefined} sample={DEMO ? demoScreen(s) : undefined}
               items={items} more={more} working={working} />
           ) : (
             <>
@@ -175,7 +175,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
             <div className="cmds">
               {attach && <Copyable name="Open it live" text={attach} />}
               {attach && <Copyable name="Send it a message" text={`sf send ${ref} "…"`} />}
-              {/* What it waits on is encrypted, so this site can't tell a request for permission from a question. */}
+              {/* What it waits on is encrypted, so this site's server can't tell a request for permission from a question. */}
               {attach && waits && st.label === 'Needs you' && <Copyable name="If it wants permission, allow it" text={`sf approve ${ref}`} />}
               {attach && waits && st.label === 'Needs you' && <Copyable name="Or refuse" text={`sf deny ${ref}`} />}
               {attach && works && <Copyable name="Interrupt what it is doing" text={`sf stop ${ref}`} />}

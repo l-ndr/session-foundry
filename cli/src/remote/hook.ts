@@ -17,6 +17,7 @@ import {
   hasUrgentMail,
   knownDecision,
   readPresence,
+  sweepAnswers,
   removePresence,
   report,
   takeInbox,
@@ -51,7 +52,8 @@ import { loadPolicy } from './policy.js';
  *           and wakes it when a message comes. cli/native/src/check.rs has the same
  *           waiting without Node, which then runs:
  *   wake    takes the messages and wakes the session (exit code 2), once
- *   perm    PermissionRequest  (sessions sf started, claude-bg.ts) holds the approval, or the question, until it is answered
+ *   perm    PermissionRequest  waits for an answer to the approval, or the question, from elsewhere. Claude Code shows it
+ *           in the session meanwhile, and ends the hook when it is answered there
  *   notify  Notification       (sessions sf started) anything else it waits on, which only
  *           the session itself can answer: said, so the person knows to open it
  *
@@ -127,6 +129,7 @@ export async function runHook(agent: AgentName, event: HookEvent, input: any, op
     if (to) report(key, { session: to, events: [{ k: 'ended' }] });
     removePresence(key);
     rmSync(path.join(terminalsDir(), `${key}.waiter`), { force: true });
+    sweepAnswers(key);
     return { code: 0 };
   }
   // Turned off here (sf remote off): do nothing, and leave no trace that would have the daemon look.
@@ -134,7 +137,7 @@ export async function runHook(agent: AgentName, event: HookEvent, input: any, op
   if (!p.enabled || !(p.terminals || isOwned())) return { code: 0 };
   if (event === 'wait') return wait(key, cwd, opts);
   if (event === 'wake') return wake(key, cwd);
-  if (event === 'perm') return isOwned() ? perm(key, input, opts) : { code: 0 };
+  if (event === 'perm') return isOwned() || !oneRun() ? perm(key, input, opts) : { code: 0 };
   if (event === 'notify') return isOwned() ? notify(key, input) : { code: 0 };
 
   // The message sf started or resumed a background session with; only a token sf left a file for counts.
@@ -258,19 +261,24 @@ function agentAlive(parent = process.ppid): () => boolean {
 }
 
 /**
- * PermissionRequest in a session sf started: says what waits, and holds the
- * approval until sf approve / deny answers it, or the question until the
- * person does (service.ts writes the answer file). Without an answer in time, or once the session is gone, it says
+ * PermissionRequest: says what waits, and waits
+ * until sf approve / deny or the web app answers the approval, or the
+ * person the question (service.ts writes the answer file). In a session the person opened, only what they press
+ * in the web app answers. Without an answer in time, or once the session is gone, it says
  * nothing, and Claude Code asks the way it always does, for whoever attaches.
  */
 async function perm(key: string, input: any, opts: { parentAlive?: () => boolean; pollMs?: number; maxMs?: number }): Promise<HookResult> {
-  const to = readPresence(key)?.replyTo ?? readOwner(key)?.session;
-  if (!to) return { code: 0 };
+  const to = isOwned() ? readPresence(key)?.replyTo ?? readOwner(key)?.session : undefined;
+  if (isOwned() && !to) return { code: 0 };
+  // One in a session the person opened goes nowhere: the web app asks this machine for it (asks in service.ts).
+  const say = (events: LiveEvent[], cwd?: string) => to && report(key, { session: to, cwd, events });
   const tool = String(input.tool_name ?? 'a tool');
   const question = tool === 'AskUserQuestion';
   const request = `${question ? ASKS : 'perm-'}${randomUUID().slice(0, 12)}`;
   const always = alwaysAllows(input.permission_suggestions);
-  markWaiting(key, request, true);
+  const ev = { k: 'waiting' as const, request, ...(question ? { what: 'question' as const, text: questionText(input.tool_input) } : { what: 'approval' as const, text: describeRequest(tool, input.tool_input, input.permission_suggestions) }) };
+  const cwd = folder(input);
+  markWaiting(key, request, { ev, cwd });
   const poll = opts.pollMs ?? POLL_MS;
   let pause = poll;
   // When to say what waits: now, once no other approval of this session is shown.
@@ -286,7 +294,7 @@ async function perm(key: string, input: any, opts: { parentAlive?: () => boolean
         askAt = Date.now() + pause;
       } else if (a && !knownDecision(a.decision)) {
         // Not an allow, and nobody denied it either: Claude Code asks in the session, as when no answer came.
-        report(key, { session: to, events: [{ k: 'answered', request, text: `left to the session: ${UNKNOWN_ANSWER}` }] });
+        say([{ k: 'answered', request, text: `left to the session: ${UNKNOWN_ANSWER}` }]);
         return { code: 0 };
       } else if (a) {
         // One message answers all it asked at once. Claude Code reads `answers` from a hook, and passes over `response`.
@@ -300,20 +308,20 @@ async function perm(key: string, input: any, opts: { parentAlive?: () => boolean
                 ? { behavior: 'allow', updatedPermissions: always }
                 : { behavior: 'allow' };
         const text = a.decision === 'deny' ? 'denied' : question ? `answered: ${a.message ?? ''}` : a.decision === 'always' && always.length ? 'allowed for this session' : 'allowed';
-        report(key, { session: to, events: [{ k: 'answered', request, text }] });
+        say([{ k: 'answered', request, text }]);
         return { code: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } }) };
       }
       if (Date.now() >= askAt && (shown ||= takeTurn(key, request))) {
         askAt = Infinity;
-        report(key, { session: to, cwd: folder(input), events: [{ k: 'waiting', request, ...(question ? { what: 'question', text: questionText(input.tool_input) } : { what: 'approval', text: describeRequest(tool, input.tool_input, input.permission_suggestions) }) }] });
+        say([ev], cwd);
       }
       await new Promise((r) => setTimeout(r, poll));
     }
-    if (shown) report(key, { session: to, events: [{ k: 'answered', request, text: 'left to the session (no answer in time)' }] });
+    if (shown) say([{ k: 'answered', request, text: 'left to the session (no answer in time)' }]);
     return { code: 0 };
   } finally {
     if (shown) endTurn(key);
-    markWaiting(key, request, false);
+    markWaiting(key, request);
   }
 }
 

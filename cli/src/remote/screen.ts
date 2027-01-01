@@ -214,7 +214,7 @@ function sizeFrame(cols: number, rows: number): Buffer {
 }
 
 /** What sf-check --pty reads on stdin: kind (0 keys, 1 size), length, bytes. */
-function ptyFrame(kind: 0 | 1, data: Buffer): Buffer {
+export function ptyFrame(kind: 0 | 1, data: Buffer): Buffer {
   const head = Buffer.alloc(5);
   head[0] = kind;
   head.writeUInt32BE(data.length, 1);

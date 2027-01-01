@@ -167,7 +167,7 @@ for (const [name, hook] of [['Node', runHook], ['native', nativeHook]] as const)
 
 test('messages say who wrote them, and only the person’s own are passed on as theirs', () => {
   const by = (b: 'user' | 'agent' | 'teammate', text = 'yes, open it') => ({ ...msg(text), by: b });
-  assert.match(T.forAgent([by('user')]), /^Message from your user, who typed it at a terminal on their machine "mini"/);
+  assert.match(T.forAgent([by('user')]), /^Message from your user, on their machine "mini"/);
   assert.doesNotMatch(T.forAgent([by('user')]), /not your user's approval/);
   for (const b of ['agent', 'teammate'] as const) {
     const t = T.forAgent([by(b)]);
@@ -288,7 +288,7 @@ test('daemon: a message for a session open in a terminal goes through its hooks,
   }
   assert.equal(await follow, 'done');
   assert.deepEqual(seen, ['user', 'text:building', 'background', 'text:README updated', 'done']);
-  assert.match(notes[0], /idle in a terminal there and wakes up for it.*never as the user's approval.*types it in the session itself .*sf attach/);
+  assert.match(notes[0], /idle in a terminal there and wakes up for it.*never as the user's approval.*in the session itself .*sf attach.*--as-user/);
   assert.equal(fake.tables.sf_sessions[0].state, 'idle');
   assert.equal(readdirSync(T.outboxDir()).length, 0);
   const everything = JSON.stringify([fake.tables.sf_commands, fake.tables.sf_live]);

@@ -193,6 +193,14 @@ An agent or script that approves or denies for you must name the request it
 showed you (`--request`). Only an interactive terminal can omit it. If the session has moved on since, nothing is allowed, and sf
 says what it wants now.
 
+In the web app, a session that waits on a request shows it above the box, with **Allow**, **Allow for this
+session** and **Refuse**. The page asks the session's machine for it, so the site and its database never have the words.
+
+That works too for a Claude session you opened yourself, in a terminal or in the background, after `sf remote on`. It
+asks in its own window as always, and the first answer counts, there or from elsewhere.
+`sf status <id>` asks its machine what it wants, and `sf approve` and `sf deny` answer it. `sf inbox` lists only the requests of
+sessions sf started.
+
 When an agent in a terminal asks for several approvals at once, sf shows one at a
 time. The next one appears after you answer.
 
@@ -334,8 +342,20 @@ text from a hook doesn't count as your permission. The session acts on requests
 such as "run the tests", but it still asks at its own terminal before what needs
 your permission. Answer there, or on the session's own screen with `sf attach`.
 
-Every message says who wrote it: you, one of your agents, or a teammate. Only
-what you typed yourself is passed on as yours.
+**What you write in the web app, or with `sf send`, is your own word.** The machine types it on the session's own
+screen, as you would after pressing Attach, so a "yes" in the chat approves what a Claude session asked for. That works
+when the session has stopped and is in the background or closed. In two cases it still goes in through the
+hooks, and the page says so under your message:
+
+- The session is at work. It reads the message after its current step. Answer again once it has stopped.
+- It is open in a terminal window. Press **Send it as my approval**: Claude closes in that window, and the session goes on in the
+  background with your words. `sf send --as-user` does the same.
+
+sf types only into an empty input box. If someone left a half-typed line there, or a dialog is open, it types nothing, and
+your message goes in through the hooks. A message that starts with `/` or `!` is never typed, since Claude Code would run
+it. An agent's message is typed as yours only when the agent says so, with `sf send --as-user`. A teammate's never is.
+
+Every message says who wrote it: you, one of your agents, or a teammate.
 
 ## Pairing a machine
 
