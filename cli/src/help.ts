@@ -122,6 +122,9 @@ Work with running sessions, on any machine:
        [--request <request>]  answer the question you were shown, by its id (sf status, sf replies):
                               how an agent passes on the user's own answer. Refused if the session waits
                               on something else by now
+       [--as-user]            as your own word, so a "yes" approves what a Claude session asked for, also
+                              when an agent sends it. Refused while the session is at work. One idle in
+                              a terminal closes there and goes on in the background
   sf replies [--json]         what came of what you sent from this chat or terminal. A finished one
                               stays listed for an hour (--json: "new" is false once it was shown).
                               Exits 1 when a new one failed
@@ -373,7 +376,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   logout: [],
   status: ['json'],
   mcp: ['manager', 'local'],
-  send: ['now', 'request', ...REMOTE_WAIT],
+  send: ['now', 'request', 'as-user', ...REMOTE_WAIT],
   replies: REMOTE_WAIT,
   attach: [],
   approve: ['always', 'request', ...REMOTE_WAIT],
@@ -413,6 +416,7 @@ export const OPTIONS = {
   manager: { type: 'boolean' },
   always: { type: 'boolean' },
   now: { type: 'boolean' },
+  'as-user': { type: 'boolean' },
   wait: { type: 'string' },
   request: { type: 'string' },
   web: { type: 'string' },

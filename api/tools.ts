@@ -96,6 +96,7 @@ export const TOOLS: Record<string, Tool> = {
       text: { type: 'string', description: 'The message.' },
       now: { type: 'boolean', description: 'Interrupt the turn it is in, like Esc; it then carries on with what it was doing.' },
       request: { type: 'string', description: "Only with the user's own answer to a question: the waiting.request of the one you showed them. Without it, a message answers no question." },
+      as_user: { type: 'boolean', description: "Write as the user, so the session takes a yes as their approval. Only for a decision the user made; show them what the session asked first. Refused while it is at work." },
     },
     required: ['id', 'text'],
   },

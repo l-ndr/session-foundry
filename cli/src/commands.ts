@@ -35,7 +35,7 @@ const NO_SESSIONS = 'No sessions yet. Start Claude Code or Codex in any folder a
 
 /** What a session waits on, if it is still the request the user was shown (`asked`) and sf can answer it. */
 async function shown(client: RemoteClient, e: Entry, asked: string | undefined, nothing: string) {
-  const w = await client.waitingOn(client.target(e));
+  const w = (await client.waitingOn(client.target(e))) ?? (await client.asks(e));
   if (!w) die(`${e.id} isn't waiting on anything${asked ? ' any more' : ''}.`);
   if (isHidden(w.request)) die(`That machine could not show this request: ${LOG_SAYS_WHY}. Look again with sf status ${e.id}, or interrupt the turn with sf stop ${e.id}.`);
   if (asked && asked !== requestId(w)) {
@@ -450,6 +450,7 @@ async function main(argv: string[]) {
       if (!rest[0]?.trim() || !text) die('usage: sf send <id> "text"');
       const e = await session();
       const client = await remoteFor();
+      if (v['as-user'] && (v.request || v.now)) die('--as-user is a message of its own: leave out --request and --now.');
       if (v.request) {
         // The user's own answer to a question, passed on: only to the one they were shown, as approve does.
         if (v.now) die('--request answers a question, and --now ends it: use one of them.');
@@ -459,7 +460,7 @@ async function main(argv: string[]) {
         if (!v.json) process.stdout.write(dim(`Answering: ${safe(w.text)}\n`));
         return dispatch(client, e, sent, 'answer', v);
       }
-      const sent = await client.send(e, (ref) => ({ kind: 'send', text, ...(v.now ? { now: true } : {}), ...ref }));
+      const sent = await client.send(e, (ref) => ({ kind: 'send', text, ...(v.now ? { now: true } : {}), ...(v['as-user'] ? { by: 'user', move: true } : {}), ...ref }));
       if (!v.json) process.stdout.write(dim(`Sent to ${e.agent}/${e.account} ${e.id} on ${sent.machineName}${v.now ? ', to interrupt it' : ''}.\n`));
       return dispatch(client, e, sent, 'send', v);
     }

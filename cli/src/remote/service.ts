@@ -67,6 +67,7 @@ import {
   owned,
   readOwner,
   readPresence,
+  writePresence,
   touchOwner,
   removeOwner,
   removePresence,
@@ -162,8 +163,8 @@ type SessionCommand = Exclude<Command, { kind: 'start' | 'login' | 'login-code' 
 /**
  * `typed`: when the message was written, if it may answer a question the session asks: only its
  * writer's own typing does (receive), and only what was written after the question was raised (run).
- * `own`: from the web app, where the person wrote or pressed it themselves. So a message may be typed on the session's own
- * screen as theirs (typeIn), and an answer reaches a prompt in a session they opened.
+ * `own`: the person's own word, or an agent's that writes as them (sf send --as-user); never a teammate's. So a message may be
+ * typed on the session's own screen (typeIn), and an answer reaches a prompt in a session the person opened.
  */
 type RunCommand = Exclude<SessionCommand, { kind: 'attach' | 'screen' | 'asks' }> & { commands?: string[]; typed?: number; own?: boolean };
 
@@ -468,9 +469,7 @@ export class RemoteService {
         else if (c.kind === 'screen') message = await this.screen(c, from, row);
         else if (c.kind === 'asks') message = JSON.stringify(this.asks(c));
         else {
-          // Only a browser has that key, or here the provider on this computer, whose page runs sf itself. An
-          // agent's message, and one from a machine's sf, which an agent can run, never pass for what the person typed.
-          const own = Boolean(browser) || (LOCAL && c.kind === 'send' && c.by === 'user');
+          const own = !sender && (c.kind !== 'send' || c.by === 'user');
           message = await this.run(c.kind === 'send' ? { ...c, commands: [row.id], typed, own } : { ...c, own }, from);
         }
         if (sender) this.watch(c, sender, row, message);
@@ -892,8 +891,7 @@ export class RemoteService {
       (c.kind === 'answer' || (c.kind === 'send' && !c.now && h.host.pending.what === 'question'))) {
       throw new Rejected(`sf could not show this prompt: ${LOG_SAYS_WHY}. sf stop interrupts the turn.`);
     }
-    // One the person opened has the same hook (sf remote on). Its prompts are theirs alone to answer: an agent that
-    // could would allow itself, or the session next to it, what only its person may.
+    // One the person opened has the same hook (sf remote on). A teammate answers only in what sf started.
     if (c.kind === 'answer' && !h && (mine || (c.own && awaitsAnswer(key, c.request)))) {
       if (!mine && !loadPolicy().terminals) throw new Rejected(TERMINALS_OFF);
       if (c.request.startsWith('note-')) throw new Rejected('only the session itself can answer that: open it with sf attach');
@@ -955,7 +953,7 @@ export class RemoteService {
       if (question) return noAnswer(c);
       if (term.state === 'working' && c.now) return 'delivered: the session is working in a terminal there; it stops before its next step to read it (a command already running finishes first)';
       // What a hook passes on is never the user's own word to Claude Code, whoever typed it.
-      const worth = `Claude Code takes it as a request, never as the user's approval: if it asks for one, the user types it in the session itself (${LOCAL ? 'claude attach opens it' : 'sf attach opens it, from any machine'})`;
+      const worth = `Claude Code takes it as a request, never as the user's approval: if it asks for one, the user gives it in the session itself (${LOCAL ? 'claude attach opens it' : 'sf attach opens it, from any machine'}), or sf send --as-user does, between turns`;
       if (term.state === 'working') return `delivered: the session is working in a terminal there and reads it after its current step${entry.agent === 'claude' ? `. ${worth}` : ''}`;
       if (entry.agent === 'claude' && waiterGone(key, Date.now() - term.at)) return `queued: the session has been idle in a terminal there for so long that sf can't wake it; it reads this when its next turn starts (or once that terminal closes, sf resumes it here). ${worth}`;
       if (entry.agent === 'claude') return `delivered: the session is idle in a terminal there and wakes up for it. ${worth}`;
@@ -970,7 +968,7 @@ export class RemoteService {
   }
 
   /**
-   * Gives a session what its person wrote in the web app's chat as they would give it at its own screen, so
+   * Gives a session what its person wrote, or an agent as them, as they would give it at its own screen, so
    * that it is theirs to Claude Code too, and a "yes" approves what the session asked for. For one between turns in the
    * background, or closed, which opens there. One open in a terminal has no screen to type on until it moves
    * (c.move). Undefined when it can't be typed: then its hooks pass it on, and the answer says what that is worth.
@@ -1005,13 +1003,19 @@ export class RemoteService {
         return no(err.message);
       }
     }
+    // Its hooks say what came of the turn to whoever sent the words, as of a message they pass on themselves.
+    const was = readPresence(key);
+    writePresence(key, { state: 'idle', replyTo: c.session, commands: c.commands, ...(was?.waits && { waits: was.waits }) });
     const did = await typeIn({ native: this.opts.native, program: binary, id: id!, env: envWith(ADAPTERS.claude.resume(dir, '').env), cwd, words: c.text, transcript: entry.path });
-    if ('not' in did) return no(did.not);
+    if ('not' in did) {
+      if (was) writePresence(key, was);
+      return no(did.not);
+    }
     this.opts.log?.(`remote: typed a message from ${from} into claude ${entry.nativeId}`);
-    return did.taken ? 'typed: the session has it as your own words' : 'typed: it is on the session\'s screen, but Claude Code has not begun on it; attach to see why';
+    return did.taken ? 'typed: the session has it as the user\'s own words' : 'typed: it is on the session\'s screen, but Claude Code has not begun on it; attach to see why';
   }
 
-  /** What the session waits on, for a browser (Asked). Redacted like everything else that leaves the machine. */
+  /** What the session waits on, for whoever asks (Asked). Redacted like everything else that leaves the machine. */
   private asks(c: Extract<Command, { kind: 'asks' }>): Asked {
     const h = this.hosted.get(c.session);
     const key = terminalKey(c.agent, c.nativeId);

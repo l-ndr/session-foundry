@@ -276,16 +276,16 @@ already running (a test suite, a build) still finishes first.
   if it is an idle Claude session. An idle Codex session can't be woken: the
   answer is `queued` until someone types there or that terminal closes. Such a
   session treats your message as a request, never as the user's approval of
-  something it asked them; leave approvals in that terminal to the user.
+  something it asked them, unless it is sent with `--as-user` (below).
 - A running `claude --bg` session also needs sf's hooks. If sf says it has
   none, leave it running. The user can type in it with `sf attach` and run
   `sf remote on` there before starting future sessions.
-- What you send is marked as written by an agent, even when you pass on the
-  user's words, so a "yes" from you doesn't confirm what a session asked them
-  (opening a pull request, deleting something). Don't send it again in other
-  words: tell the user to answer it on that session's page in the web app, or to type it in that
-  session (`note` says where).
-  Permission prompts of sessions sf started are different: `sf approve` answers those.
+- What you send is marked as written by an agent, so a "yes" from you doesn't confirm what a session asked the
+  user (opening a pull request, deleting something). When the user decided it, pass that on as their own word:
+  `sf send <id> --json --as-user "yes, open it"`. Show them what the session asked first, and never decide for
+  them. It is refused while the session is at work, so send it once the turn is over. A session open in a
+  terminal closes there and goes on in the background, so say so.
+  Permission prompts are different: `sf approve` answers those.
 - Write the prompt so it stands alone. The other session can't see this
   conversation, and it may redo work if you send the same thing twice: check
   `sf replies`, `sf inbox` or `sf status` before sending again.
@@ -352,7 +352,7 @@ sf deny <id> "why" --request <request> --json
 
 - Always pass `--request`. It is required for agents and scripts.
   `<request>` is `waiting.request` from `sf inbox`, `sf status` or
-  `sf replies`: the one you showed the user. If the session moved on, nothing
+  `sf replies`: the one you showed the user. For a session the user opened, only `sf status <id>` has it. If the session moved on, nothing
   is allowed and the error says what it wants now: show the user that, and ask
   again. Never fetch a new request id and approve it on the old yes.
   If there is no request ID for an approval, have the user check the session

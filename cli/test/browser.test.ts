@@ -30,6 +30,7 @@ const { findSession } = await import('../src/cli/sessions.js');
 const { Api } = await import('../src/sync/api.js');
 const { saveProvider } = await import('../src/sync/provider.js');
 const { cloudId } = await import('../src/util.js');
+const { RemoteClient } = await import('../src/remote/client.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
 
 // From dist/cli/test, or cli/test: the web app is never built with sf.
@@ -246,7 +247,7 @@ test('a machine takes a browser only while a machine it trusts vouches for it', 
   svc.closeAll();
 });
 
-test('a browser reads what a session waits on and answers it; only what a browser wrote may be typed as the person\'s own', async () => {
+test('a browser reads what a session waits on and answers it, as the machines can; only what counts as the person\'s own may be typed', async () => {
   const p = project([MACHINE, 'mini']);
   const { fake } = p;
   const me = await letIn(p);
@@ -285,25 +286,28 @@ test('a browser reads what a session waits on and answers it; only what a browse
   assert.equal(await ask({ kind: 'answer', request: asked.request, decision: 'allow' }), 'done: allowed');
   assert.match((await hook).stdout!, /"behavior":"allow"/);
 
-  // An agent here has sf, but not that browser's key: the same answer from this machine reaches nothing.
+  // The same from one of the machines, which an agent there can send (sf approve); a teammate's has no `own`.
   const later = runHook('claude', 'perm', { session_id: nativeId, cwd: tmp, tool_name: 'Bash', tool_input: { command: 'npm test' } }, { pollMs: 5, parentAlive: () => true });
   await new Promise((ok) => setTimeout(ok, 50));
   const { request } = T.shownPrompt(key)!;
-  const byMachine = sealCommand(keys, loadDeviceKey()!, MACHINE, MACHINE, { kind: 'answer', request, decision: 'allow', own: true, session, agent: 'claude', account: 'default', nativeId } as any);
-  fake.tables.sf_commands.push({ ...byMachine, status: 'queued', created_at: new Date().toISOString() });
+  const ref = { session, agent: 'claude' as const, account: 'default', nativeId };
+  await assert.rejects(run({ kind: 'answer', request, decision: 'allow', own: false, ...ref }, 'a teammate'), /not running|no longer waiting/);
+  const client = new RemoteClient({ api: p.api, cfg: { machineId: MACHINE }, keys } as any);
+  await client.init();
+  const entry = { id: 'e', agent: 'claude', account: 'default', nativeId, cwd: tmp } as any;
+  const asking = client.asks(entry);
+  for (let done = false; !done; await svc.tick()) done = await Promise.race([asking.then(() => true), new Promise<boolean>((ok) => setTimeout(() => ok(false), 20))]);
+  assert.deepEqual(await asking, { k: 'waiting', request, what: 'approval', text: 'Bash: npm test' });
+  await client.send(entry, (r) => ({ kind: 'answer', request, decision: 'deny', ...r }));
   await svc.tick();
-  assert.equal(fake.tables.sf_commands.at(-1)!.status, 'rejected');
-  assert.ok(T.awaitsAnswer(key, request));
-  assert.equal(await ask({ kind: 'answer', request, decision: 'deny' }), 'done: denied');
   assert.match((await later).stdout!, /"behavior":"deny"/);
 
-  // `own` comes from how a message arrived, never from what it says of itself.
+  // Who wrote a message decides whether it is the person's own word: an agent says so itself (--as-user).
   ran.length = 0;
   await ask({ kind: 'send', text: 'yes', by: 'user' });
-  const row = sealCommand(keys, loadDeviceKey()!, MACHINE, MACHINE, { kind: 'send', text: 'yes', by: 'user', own: true, session, agent: 'claude', account: 'default', nativeId } as any);
-  fake.tables.sf_commands.push({ ...row, status: 'queued', created_at: new Date().toISOString() });
+  for (const by of ['user', 'agent'] as const) await client.send(entry, (r) => ({ kind: 'send', text: 'yes', by, ...r }));
   await svc.tick();
-  assert.deepEqual(ran.map((c) => c.own), [true, false]);
+  assert.deepEqual(ran.map((c) => c.own), [true, true, false]);
   svc.closeAll();
 });
 

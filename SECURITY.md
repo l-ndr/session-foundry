@@ -176,9 +176,10 @@ yourself after it asked, or by an agent that names the question it showed you
 That keeps honest agents from speaking for you. It doesn't stop a
 program that runs as you and hides what it is.
 
-The web app is where you answer as yourself. What you write there is typed on a Claude session's own screen, and the
-buttons there answer its permission prompts, also in sessions you opened. Both need a browser you let in, whose key no
-agent is given. sf marks as yours nothing that came another way.
+What you write in the web app or with `sf send` is typed on a Claude session's own screen, so it counts as yours. An
+agent of yours can do the same with `sf send --as-user` (`as_user` over MCP), and `sf approve` answers permission prompts,
+also in sessions you opened. So an agent that was misled can approve in your name. Don't allow those tools for good: then
+your agent asks you first. A teammate's message is never taken for yours.
 
 **Attach.** `sf attach` with the session's own screen is full keyboard control,
 as if you sat there, permission prompts and modes included. The screen can't have secrets removed, so it is encrypted

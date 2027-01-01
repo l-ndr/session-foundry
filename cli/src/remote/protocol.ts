@@ -39,9 +39,9 @@ export type Command =
    * now: interrupt the turn the session is in (like Esc) instead of waiting
    * for it to end; the session then carries on with what it was doing.
    */
-  | ({ kind: 'send'; text: string; now?: boolean; via?: string; by?: Author; /** From the web app: it may leave its terminal for this, as for screen (below). */ move?: true } & SessionRef)
-  | ({ kind: 'answer'; request: string; decision: 'allow' | 'always' | 'deny'; message?: string; /** From a browser: Asked's, given back. */ asked?: number } & SessionRef)
-  /** What the session waits on, word for word, for a browser: it can't read the live events, which are for the machines (Asked). */
+  | ({ kind: 'send'; text: string; now?: boolean; via?: string; by?: Author; /** From the web app, or --as-user: it may leave its terminal for this, as for screen (below). */ move?: true } & SessionRef)
+  | ({ kind: 'answer'; request: string; decision: 'allow' | 'always' | 'deny'; message?: string; /** Asked's, given back. */ asked?: number } & SessionRef)
+  /** What the session waits on, word for word (Asked): for a browser, which can't read the live events, and of a session the person opened, which has none. */
   | ({ kind: 'asks' } & SessionRef)
   | ({ kind: 'stop' } & SessionRef)
   /**

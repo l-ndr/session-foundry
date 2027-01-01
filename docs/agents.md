@@ -23,7 +23,7 @@ running and add `sf mcp --local` instead.
 Then ask that chat what is going on. It shows what each session wants and passes
 on your messages, approvals and answers. It must name the question or the approval
 it showed you, so nothing else is answered by it; any other message from an agent is
-never taken for your answer. Or run `sf remote on`, which teaches your agents to use the
+never taken for your answer, unless it says that it writes as you (`as_user`). Or run `sf remote on`, which teaches your agents to use the
 `sf` command itself. You need only one of the two.
 
 Your agent asks you before it uses a tool, unless you allowed it. Think twice

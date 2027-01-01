@@ -254,7 +254,7 @@ export const INTERRUPT_NOTE =
 
 /** Who a message is from, in the words the agent reads. */
 function author(m: Pick<InboxMessage, 'by' | 'from'>): string {
-  if (m.by === 'user') return `your user, who typed it at a terminal on their machine "${m.from}"`;
+  if (m.by === 'user') return `your user, on their machine "${m.from}"`;
   if (m.by === 'teammate') return `your user's teammate ${m.from}`;
   return `another agent your user runs, on their machine "${m.from}"`;
 }

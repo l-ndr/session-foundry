@@ -721,11 +721,13 @@ async function backgroundChecks() {
       const turn = (text) => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((l) => l.type === 'user' && l.message?.content === text);
       const key = T.terminalKey('claude', nativeId);
       const idle = async () => (await whereIs(dir, nativeId, CLAUDE)).bg?.status === 'idle' && T.readPresence(key)?.state === 'idle';
+      fs.rmSync(path.join(process.env.SF_STATE_DIR, 'outbox'), { recursive: true, force: true });
       const own = (text) => assert.deepEqual([turn(text)?.origin?.kind, turn(text)?.promptSource], ['human', 'typed']);
       await until('its first turn ends', idle);
-      assert.match(await say('yes, merge it\nand say when it is done'), /^typed: the session has it/);
+      assert.match(await say('yes, merge it\nand say when it is done', { commands: ['cmd-1'] }), /^typed: the session has it/);
       own('yes, merge it\nand say when it is done');
       await until('idle again', idle);
+      await until('its reply, for who sent it', () => T.takeOutbox().some(({ out }) => out.events.some((ev) => ev.k === 'done' && ev.commands?.includes('cmd-1'))));
 
       // A prompt: words are not typed at it, and what it asks is there for the browser, which allows it.
       assert.match(await say('RUN_TOOL'), /^typed: /);

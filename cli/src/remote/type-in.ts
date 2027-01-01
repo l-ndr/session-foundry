@@ -4,10 +4,10 @@ import { stripControl } from '../util.js';
 import { ptyFrame } from './screen.js';
 
 /**
- * Types what a person wrote in the web app's chat into their Claude session, on the session's own screen,
+ * Types what a person wrote (in the web app's chat, or with sf send) into their Claude session, on the session's own screen,
  * as they would after pressing Attach. A hook can bring words into a session too (terminal.ts), but Claude Code tells the
  * agent that those are no user input and approve nothing. Typed on the screen, they are the person's own
- * turn, so a "yes" is a yes. Only what the person typed themselves may come this way (service.ts): never an agent's message.
+ * turn, so a "yes" is a yes. An agent's message comes this way only with sf send --as-user, a teammate's never (`own` in service.ts).
  *
  * It runs `claude attach` in a terminal of its own (sf-check --pty), and presses Enter only when the screen says
  * where the words went: into an empty input box. Enter in a dialog would accept what it asks, and a line someone left
