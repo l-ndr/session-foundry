@@ -242,16 +242,18 @@ async function main(argv: string[]) {
       const id = rest[0];
       if (id === undefined) return trashList(conn, v.json);
       if (conn && !listTrash().some((t) => t.id.startsWith(id) || t.info.nativeId.startsWith(id))) {
-        if ((await cloudTrash(conn.api)).some((t) => t.id === id)) {
+        if ((await conn.api.call('ls', { ids: [id], deleted: true, whose: 'mine', fields: ['id'] })).sessions.length) {
           await markDeleted(conn.api, id, false);
-          process.stdout.write(v.json ? JSON.stringify({ id, restored: true }) + '\n' : `Restored ${id} in the cloud.\n`);
+          if (v.json) printJson({ id, restored: true });
+          else process.stdout.write(`Restored ${id} in the cloud.\n`);
           return;
         }
       }
       const t = restoreSession(id);
       if (conn) await markDeleted(conn.api, inCloud(conn, t.info), false).catch(() =>
         process.stderr.write('Restored the local file, but the cloud update failed. Run sf restore, then sf restore with its cloud id.\n'));
-      process.stdout.write(v.json ? JSON.stringify({ id: t.id, path: t.info.path, restored: true }, null, 2) + '\n' : `Restored ${t.id} to ${t.info.path}\n`);
+      if (v.json) printJson({ id: t.id, path: t.info.path, restored: true });
+      else process.stdout.write(`Restored ${t.id} to ${t.info.path}\n`);
       return;
     }
 

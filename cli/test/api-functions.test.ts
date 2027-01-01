@@ -1,5 +1,4 @@
 import { after } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { contract } from '../../api/test/contract.js';
 import { openDb } from '../../providers/local/src/db.js';
 import { functionsProvider, inPglite, type Database } from './api-functions.js';

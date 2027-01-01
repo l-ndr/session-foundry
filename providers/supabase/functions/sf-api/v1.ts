@@ -5,20 +5,25 @@
 // with a long-lived token, which only this function can turn into a sign-in.
 
 type Json = Record<string, any>;
-interface Env {
+export interface Env {
   url: string;
   /** The project's own domain, where it has one: sf and the web app send a sign-in only to the site they were given. */
   site?: string;
   /** Set up by whoever runs it, not by the people who use it: discovery then names no package, so that none of them is told to update it. */
   hosted?: boolean;
   anonKey: string;
+  /** Only for a new machine's code and for long-lived tokens: making them, and reading the session each one keeps. */
   serviceKey?: string;
   /** Where the request that is being answered came from. */
   from?: string;
+  /** A query's vector for search (Supabase's built-in gte-small); without it, search is by keywords. */
   embed?: (text: string) => Promise<number[]>;
-  /** sf's redactor, over every string in a JSON value. */
+  /** sf's redactor, over every string in a JSON value. Without it nothing can be saved. */
   redact?: (value: unknown) => Promise<any>;
 }
+
+/** The headers that act as a key. Only a legacy key is a JWT; Supabase refuses a new one as a Bearer token. */
+export const asKey = (key: string): Record<string, string> => (key.startsWith('eyJ') ? { apikey: key, authorization: `Bearer ${key}` } : { apikey: key });
 
 export const DISCOVERY = '.well-known/session-foundry.json';
 /** Put in by sf setup as it deploys this. */
@@ -37,7 +42,7 @@ const DIRECT = [
 const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save'];
 /** The agents' door, which index.ts answers. An agent's program may send more at once than sf does. */
 const DOOR = ['mcp', 'save', 'telemetry'];
-const MAX_DOOR = 5_000_000;
+export const MAX_DOOR = 5_000_000;
 /**
  * What a long-lived token may ask: exactly what the operations in index.ts give it. It may be where others can read
  * it, so all it changes here is what it saves, and doesn't see keys, the trash, the steps between messages or who is in a team.
@@ -194,7 +199,7 @@ async function claim(env: Env, given: Json): Promise<Json> {
   const call = async (path: string, body?: Json) => {
     const res = await fetch(env.url + path, {
       method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
-      headers: { apikey: key, 'content-type': 'application/json', ...(key.startsWith('eyJ') && { authorization: `Bearer ${key}` }) },
+      headers: { ...asKey(key), 'content-type': 'application/json' },
     });
     if (!res.ok) throw new Error(`${path.split('?')[0]}: ${res.status}`);
     return res.json();
@@ -222,7 +227,7 @@ function rpc(env: Env, fn: string, body: string, authz: string, trace: string | 
 
 /** A call to Storage, as the caller unless `key` is given. */
 async function storage(env: Env, method: string, path: string, body: Json, authz: string, key?: string): Promise<{ status: number; body: any }> {
-  const as = key ? { apikey: key, ...(key.startsWith('eyJ') && { authorization: `Bearer ${key}` }) } : { apikey: env.anonKey, authorization: authz };
+  const as = key ? asKey(key) : { apikey: env.anonKey, authorization: authz };
   const res = await fetch(`${env.url}/storage/v1/object/${path}`, { method, headers: { ...as, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const said = await res.json().catch(() => undefined);
   // It often answers 400 and puts the real status in the body.

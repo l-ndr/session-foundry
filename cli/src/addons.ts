@@ -5,9 +5,9 @@ import { addonHome } from './agents/addon.js';
 import { byPerson, die, printJson } from './cli/common.js';
 import { COMMAND_FLAGS } from './help.js';
 import { isAgent, isSource } from './model.js';
+import { PACKAGE_NAME, run } from './npm.js';
 import { confirm } from './prompt.js';
 import { dim, table } from './render.js';
-import { connect } from './sync/connect.js';
 import { NEEDS_NATIVE, nativeCheck } from './sync/daemon.js';
 import { homeDir, makeStateDir, sfStateDir, stripControl as safe, writeJson } from './util.js';
 
@@ -136,10 +136,9 @@ export function runAddon(name: string | undefined, args: string[]): boolean {
 function folderOf(what: string): string {
   const dir = path.resolve(what.replace(/^~(?=$|[\\/])/, homeDir()));
   if (existsSync(path.join(dir, MANIFEST))) return dir;
-  if (/^(@[\w.-]+\/)?[\w.-]+$/.test(what)) {
-    // npm is a .cmd script on Windows, which only starts through a shell. Nothing here is anyone's text.
-    const root = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' }).stdout?.trim();
-    if (root && existsSync(path.join(root, what, MANIFEST))) return path.join(root, what);
+  if (PACKAGE_NAME.test(what)) {
+    const installed = path.join(run('npm', ['root', '-g'], homeDir()), what);
+    if (existsSync(path.join(installed, MANIFEST))) return installed;
   }
   die(existsSync(dir) && statSync(dir).isDirectory() ? `${safe(dir)} is no add-on: it has no ${MANIFEST}.` : `No add-on "${safe(what)}" here. Give its folder, or install its package first: npm install -g <package>`);
 }

@@ -83,13 +83,15 @@ pub fn write_state(name: &str, value: &serde_json::Map<String, serde_json::Value
     let _ = serde_json::to_vec(value).map(|data| write_private(&state(name), &data));
 }
 
-/// util.ts makeStateDir: the state folder, mode 700.
-pub fn make_state_dir() {
-    let dir = state_dir();
-    let _ = fs::create_dir_all(&dir);
+/// A folder only this user can open (mode 700).
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
+    fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
+/// util.ts makeStateDir.
+pub fn make_state_dir() {
+    let _ = private_dir(&state_dir());
 }

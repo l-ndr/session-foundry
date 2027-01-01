@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { stripControl } from '../util.js';
 import { ptyFrame } from './screen.js';
 
@@ -59,18 +59,7 @@ function hasTurn(file: string, from: number, words: string): boolean {
 }
 
 /** Where the transcript ends now. */
-function endOf(file: string): number {
-  try {
-    const fd = openSync(file, 'r');
-    try {
-      return fstatSync(fd).size;
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return 0;
-  }
-}
+const endOf = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0;
 
 /**
  * `before` runs just before Enter. `not`: why nothing was typed. `sent`: Enter was pressed; `taken` is whether the transcript has the turn.

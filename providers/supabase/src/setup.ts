@@ -21,7 +21,7 @@ export interface Options {
   byHand?: string;
 }
 
-export function projectRef(url: string): string {
+function projectRef(url: string): string {
   const m = HOSTED.exec(url);
   if (!m) throw new Error(`Use a hosted Supabase URL like https://<project-ref>.supabase.co without a path or query.`);
   return m[1];

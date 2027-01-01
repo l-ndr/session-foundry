@@ -9,6 +9,8 @@ import { change, TeamError, teamOf } from '@/lib/team';
 // again itself, so a form that shouldn't have been shown changes nothing.
 
 const text = (form: FormData, name: string) => String(form.get(name) ?? '').trim();
+/** A team's or a project's name, as the provider takes it. */
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 const list = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 
 async function run(back: string, done: string, work: () => Promise<unknown>, next = back): Promise<never> {
@@ -25,7 +27,7 @@ async function run(back: string, done: string, work: () => Promise<unknown>, nex
 const page = (team: string, tab = '') => `/app/team/${encodeURIComponent(team)}${tab}`;
 
 export async function makeTeam(form: FormData) {
-  const name = text(form, 'name').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  const name = slug(text(form, 'name'));
   if (!name) redirect(`/app/team?error=${encodeURIComponent('Give the team a name in letters or digits.')}`);
   await run('/app/team', 'made', async () => {
     const out = await change<{ created?: boolean }>('team_put_team', { team: name });
@@ -89,7 +91,7 @@ export async function takeBack(form: FormData) {
 export async function putProject(form: FormData) {
   const team = text(form, 'team');
   const repos = list(text(form, 'repos'));
-  const name = text(form, 'name').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+  const name = slug(text(form, 'name'));
   if (!name || !repos.length) redirect(`${page(team, '/shared')}?error=${encodeURIComponent('Give the project a name and at least one folder.')}`);
   await run(page(team, '/shared'), 'saved', async () => {
     // The provider replaces a project of the same name, so an existing one is never overwritten from this form.

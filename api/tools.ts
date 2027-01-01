@@ -162,7 +162,7 @@ export const TOOLS: Record<string, Tool> = {
   skills_save: {
     manager: true,
     description:
-      'Saves a skill in Supabase, where the manager session reads it on any machine (never write skills into a local skill folder): a SKILL.md with frontmatter (name: lowercase-with-hyphens, description: when to use it) and the steps. To change one, read it with skills_show and give its version as base, so a save another session made meanwhile is not lost. Secrets are redacted before it goes up.',
+      'Saves a skill in the cloud, where the manager session reads it on any machine (never write skills into a local skill folder): a SKILL.md with frontmatter (name: lowercase-with-hyphens, description: when to use it) and the steps. To change one, read it with skills_show and give its version as base, so a save another session made meanwhile is not lost. Secrets are redacted before it goes up.',
     input: {
       text: { type: 'string', description: 'The whole SKILL.md, starting with its --- frontmatter.' },
       base: { type: 'integer', description: 'The version you read and changed (from skills_show); 0 for a new skill. Leave out to overwrite.' },

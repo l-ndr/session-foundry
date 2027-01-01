@@ -118,12 +118,7 @@ pub fn set_secret(name: &str, value: &str) {
 fn write_secret_file(name: &str, value: &str) {
     paths::make_state_dir();
     let file = file_for(name);
-    let _ = std::fs::create_dir_all(file.parent().unwrap());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(file.parent().unwrap(), std::fs::Permissions::from_mode(0o700));
-    }
+    let _ = paths::private_dir(file.parent().unwrap());
     let _ = write_private(&file, value.as_bytes());
 }
 

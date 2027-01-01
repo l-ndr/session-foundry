@@ -14,7 +14,6 @@ const { deriveKeys, decryptText, newContentKey, newRecoveryCode } = await import
 const { redact } = await import('../src/sync/redact.js');
 const { Api } = await import('../src/sync/api.js');
 const { siteOf } = await import('../src/sync/provider.js');
-const { fakeSupabase } = await import('./fake-supabase.js');
 const { makeStateDir, writeJson } = await import('../src/util.js');
 
 // Fake tokens are put together at run time so secret scanners don't flag the repo.

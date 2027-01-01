@@ -208,20 +208,14 @@ fn is_icon(d: &str) -> bool {
     (2..=2000).contains(&d.len()) && d.starts_with(['M', 'm']) && d.bytes().all(|b| b.is_ascii_digit() || b"MmZzLlHhVvCcSsQqTtAaEe+-., ".contains(&b))
 }
 
-fn private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 /// Runs one add-on and keeps what it prints. A session is kept once all of it is there: the next one began, or the
 /// add-on ended well.
 fn read(name: &str, folder: &Path) -> Result<(), String> {
     let mut cmd = program(name, folder)?;
     let (sessions, data) = (home(name).join("sessions"), home(name).join("data"));
-    private_dir(&sessions)?;
-    private_dir(&data)?;
+    for dir in [&sessions, &data] {
+        paths::private_dir(dir).map_err(|e| e.to_string())?;
+    }
     let removed: Vec<Value> = std::fs::read_to_string(data.join("removed.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not start it: {e}"))?;
     let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
@@ -308,7 +302,7 @@ pub fn refresh(only: Option<&str>, log: bool) {
                     if log {
                         crate::work::log(&format!("{name}: {e}"));
                     }
-                    let _ = private_dir(&home(&name)).map(|()| paths::write_private(&file, e.as_bytes()));
+                    let _ = paths::private_dir(&home(&name)).map(|()| paths::write_private(&file, e.as_bytes()));
                 }
             }
         }

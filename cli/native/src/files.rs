@@ -3,8 +3,8 @@
 //! Write, Edit, MultiEdit and NotebookEdit calls and Codex's apply_patch
 //! headers. Only document types go up (DOC_TYPES), each at most MAX_FILE, at
 //! most MAX_PER_SESSION per session, redacted like everything else and
-//! compressed, each under its hash, and are then listed with the session. Code stays in git; secrets, binaries and big files stay
-//! here.
+//! compressed, each under its hash, and are then listed with the session. Code
+//! stays in git; secrets, binaries and big files stay here.
 //!
 //! It runs with every upload, after the sessions: a transcript that hasn't
 //! changed since its last look costs one stat. files-state.json remembers how

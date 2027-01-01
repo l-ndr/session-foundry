@@ -755,7 +755,7 @@ test('commands to a teammate\'s session: checked, consented, logged, and only th
   pg.as(id('carol'), `insert into public.sf_live (id, session_id, machine_id, body, sig, reader, reader_machine) values (gen_random_uuid(), 'carol-pay', '${machine('carol')}', 'x1.b', 's', '${id('ben')}', '${machine('ben')}');`);
   assert.equal(pg.as(id('ben'), `select count(*) from public.sf_live where session_id = 'carol-pay'`), '1');
   assert.equal(pg.as(id('fay'), `select count(*) from public.sf_live`), '0');
-  // Sent again after a lost answer (insert in cli/src/sync/supabase.ts): the row that is there stays, without an error.
+  // Sent again after a lost answer (live_send in the sf API): the row that is there stays, without an error.
   const again = `insert into public.sf_live (id, session_id, machine_id, body, sig) values ('${sent.cmd}', 'carol-pay', '${machine('carol')}', 'x1.b', 's') on conflict (id) do nothing;`;
   pg.as(id('carol'), again);
   pg.as(id('carol'), again);

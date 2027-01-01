@@ -3,10 +3,9 @@
 //!
 //! Here it joins the topic the provider gives for this machine (`live` in
 //! api/openapi.json), which gets an empty nudge when a command is queued for
-//! it. On a nudge, or when a hook leaves a
-//! reply in the outbox, it starts Node's look for commands (SF_LOOK) at once,
-//! which does the work: the nudge only says when to look. It
-//! carries nothing, so no content goes that way.
+//! it. On a nudge, or when a hook leaves a reply in the outbox, it starts
+//! Node's look for commands (SF_LOOK) at once, which does the work: the nudge
+//! only says when to look. It carries nothing, so no content goes that way.
 //!
 //! It is the one thing sf keeps running, on every signed-in machine, so any
 //! command (sf attach, sf send, an update) reaches an idle machine in about a
