@@ -11,7 +11,7 @@ import { atWorkHere } from '../sync/progress.js';
 import type { Keys } from '../sync/crypto.js';
 import { redact, redactText, REDACTION_FAILED, RedactionUnavailable } from '../sync/redact.js';
 import { refused, type Api } from '../sync/api.js';
-import { cloudId, envWith, expandHome, homeDir, LOG_SAYS_WHY, oneLine, makeStateDir, sfStateDir, shortRequest, topicName, uuidv4, writeJson } from '../util.js';
+import { cloudId, envWith, expandHome, homeDir, LOG_SAYS_WHY, oneLine, makeStateDir, sfStateDir, shortRequest, stripControl, topicName, uuidv4, writeJson } from '../util.js';
 import { bgList, bgStart, bgStop, bgSupported, closeOpen, whereIs } from './claude-bg.js';
 import { connectServer } from './codex-server.js';
 import type { Nudges } from './realtime.js';
@@ -38,6 +38,7 @@ import {
   sealTeamEvent,
   sealTeamResult,
   SeenIds,
+  type Asked,
   type Command,
   type CommandEnvelope,
   type CommandRow,
@@ -51,6 +52,7 @@ import {
 } from './protocol.js';
 import { dropAccount, moveAccount } from './switch.js';
 import { startUpgrade, takePosted } from './upgrade.js';
+import { isCommand, typeIn } from './type-in.js';
 import {
   ASKS,
   awaitsAnswer,
@@ -65,6 +67,7 @@ import {
   owned,
   readOwner,
   readPresence,
+  writePresence,
   touchOwner,
   removeOwner,
   removePresence,
@@ -78,6 +81,7 @@ import {
   terminalKey,
   knownDecision,
   UNKNOWN_ANSWER,
+  shownPrompt,
   shownQuestion,
   writeAnswer,
   writeOwner,
@@ -159,8 +163,10 @@ type SessionCommand = Exclude<Command, { kind: 'start' | 'login' | 'login-code' 
 /**
  * `typed`: when the message was written, if it may answer a question the session asks: only its
  * writer's own typing does (receive), and only what was written after the question was raised (run).
+ * `own`: the person's own word, or an agent's that writes as them (sf send --as-user); never a teammate's. So a message may be
+ * typed on the session's own screen (typeIn), and an answer reaches a prompt in a session the person opened.
  */
-type RunCommand = Exclude<SessionCommand, { kind: 'attach' | 'screen' }> & { commands?: string[]; typed?: number };
+type RunCommand = Exclude<SessionCommand, { kind: 'attach' | 'screen' | 'asks' }> & { commands?: string[]; typed?: number; own?: boolean };
 
 /** A session someone watches with sf attach: its transcript, followed, and who watches until when. */
 interface Attachment {
@@ -461,7 +467,11 @@ export class RemoteService {
         else if (c.kind === 'team') message = this.team(c, from);
         else if (c.kind === 'attach') message = this.attach(c, from, sender?.machine_id);
         else if (c.kind === 'screen') message = await this.screen(c, from, row);
-        else message = await this.run(c.kind === 'send' ? { ...c, commands: [row.id], typed } : c, from);
+        else if (c.kind === 'asks') message = JSON.stringify(this.asks(c));
+        else {
+          const own = !sender && (c.kind !== 'send' || c.by === 'user');
+          message = await this.run(c.kind === 'send' ? { ...c, commands: [row.id], typed, own } : { ...c, own }, from);
+        }
         if (sender) this.watch(c, sender, row, message);
       } catch (err) {
         // Why it failed can name folders here, so only this machine's log has it.
@@ -739,7 +749,7 @@ export class RemoteService {
    * A closed session is opened there. One idle in a terminal is closed in it
    * first, only once the person agreed (c.move); until then, `ask` says so.
    */
-  private async toBackground(entry: AgentEntry, c: Extract<Command, { kind: 'screen' }>, dir: string, cwd: string, from: string): Promise<string | { ask: string }> {
+  private async toBackground(entry: AgentEntry, c: Pick<Extract<Command, { kind: 'screen' }>, 'session' | 'move'>, dir: string, cwd: string, from: string): Promise<string | { ask: string }> {
     const binary = this.opts.binaries?.claude;
     const { bg, open } = await whereIs(dir, entry.nativeId, binary);
     if (bg) return bg.id;
@@ -881,7 +891,9 @@ export class RemoteService {
       (c.kind === 'answer' || (c.kind === 'send' && !c.now && h.host.pending.what === 'question'))) {
       throw new Rejected(`sf could not show this prompt: ${LOG_SAYS_WHY}. sf stop interrupts the turn.`);
     }
-    if (c.kind === 'answer' && mine) {
+    // One the person opened has the same hook (sf remote on). A teammate answers only in what sf started.
+    if (c.kind === 'answer' && !h && (mine || (c.own && awaitsAnswer(key, c.request)))) {
+      if (!mine && !loadPolicy().terminals) throw new Rejected(TERMINALS_OFF);
       if (c.request.startsWith('note-')) throw new Rejected('only the session itself can answer that: open it with sf attach');
       if (!awaitsAnswer(key, c.request)) throw new Rejected('that session is no longer waiting for this answer');
       const question = c.request.startsWith(ASKS) && c.decision !== 'deny';
@@ -890,7 +902,8 @@ export class RemoteService {
       return c.decision === 'deny' ? 'denied' : question ? 'answered the question' : 'allowed';
     }
     if (c.kind === 'answer') {
-      if (!h?.host.alive || h.host.pending?.request !== c.request) throw new Rejected('that session is no longer waiting for this answer');
+      // Codex numbers its requests from the start again after a restart: the moment tells two apart.
+      if (!h?.host.alive || h.host.pending?.request !== c.request || (c.asked !== undefined && c.asked !== h.host.asked)) throw new Rejected('that session is no longer waiting for this answer');
       const question = h.host.pending.what === 'question' && c.decision !== 'deny';
       if (question && !c.message?.trim()) throw new Rejected(NEEDS_WORDS);
       h.host.answer(c.request, c.decision, c.message);
@@ -916,6 +929,10 @@ export class RemoteService {
     }
     const entry = this.find(c);
     const claude = entry.agent === 'claude' && this.bg();
+    if (claude && c.own && !c.now) {
+      const said = await this.asTyped(entry, c, key, Boolean(mine), from);
+      if (said) return said;
+    }
     let term = openInTerminal(key);
     // Silent for long, or idle with its waiting hook gone (claude stop ends that before it can say so).
     if (claude && (!term || (term.state === 'idle' && waiterGone(key, Date.now() - term.at)))) {
@@ -924,7 +941,7 @@ export class RemoteService {
     if (term) {
       if (!loadPolicy().terminals && !mine) throw new Rejected(TERMINALS_OFF);
       // As for a session sf hosts, above: a question it asks is answered by what its person typed after it.
-      const question = mine && !c.now ? shownQuestion(key) : undefined;
+      const question = (mine || c.own) && !c.now ? shownQuestion(key) : undefined;
       if (question && this.withheld.has(question.request)) throw new Rejected(`sf could not show this prompt: ${LOG_SAYS_WHY}. sf stop interrupts the turn.`);
       if (question && c.typed !== undefined && c.typed >= question.at) {
         writeAnswer(key, question.request, { decision: 'allow', message: c.text });
@@ -936,7 +953,7 @@ export class RemoteService {
       if (question) return noAnswer(c);
       if (term.state === 'working' && c.now) return 'delivered: the session is working in a terminal there; it stops before its next step to read it (a command already running finishes first)';
       // What a hook passes on is never the user's own word to Claude Code, whoever typed it.
-      const worth = `Claude Code takes it as a request, never as the user's approval: if it asks for one, the user types it in the session itself (${LOCAL ? 'claude attach opens it' : 'sf attach opens it, from any machine'})`;
+      const worth = `Claude Code takes it as a request, never as the user's approval: if it asks for one, the user gives it in the session itself (${LOCAL ? 'claude attach opens it' : 'sf attach opens it, from any machine'}), or sf send --as-user does, between turns`;
       if (term.state === 'working') return `delivered: the session is working in a terminal there and reads it after its current step${entry.agent === 'claude' ? `. ${worth}` : ''}`;
       if (entry.agent === 'claude' && waiterGone(key, Date.now() - term.at)) return `queued: the session has been idle in a terminal there for so long that sf can't wake it; it reads this when its next turn starts (or once that terminal closes, sf resumes it here). ${worth}`;
       if (entry.agent === 'claude') return `delivered: the session is idle in a terminal there and wakes up for it. ${worth}`;
@@ -948,6 +965,69 @@ export class RemoteService {
       throw new Rejected(`that session was at work on this machine moments ago, and sf can't reach it. If it has closed, send again in 2 minutes. ${NO_HOOKS}`);
     }
     return this.host(entry, c.session, c.text, origin);
+  }
+
+  /**
+   * Gives a session what its person wrote, or an agent as them, as they would give it at its own screen, so
+   * that it is theirs to Claude Code too, and a "yes" approves what the session asked for. For one between turns in the
+   * background, or closed, which opens there. One open in a terminal has no screen to type on until it moves
+   * (c.move). Undefined when it can't be typed: then its hooks pass it on, and the answer says what that is worth.
+   */
+  private async asTyped(entry: AgentEntry, c: Extract<RunCommand, { kind: 'send' }>, key: string, mine: boolean, from: string): Promise<string | undefined> {
+    const no = (why: string) => {
+      if (c.move) throw new Rejected(why);
+      this.opts.log?.(`remote: did not type a message from ${from} into ${entry.nativeId}: ${why}`);
+      return undefined;
+    };
+    if (!this.opts.native) return no('this machine has no real screen to give (sf upgrade, there)');
+    if (isCommand(c.text)) return no('a message that starts with / or ! is a command in Claude Code: attach to give it one');
+    const { dir } = accountFor('claude', entry.account);
+    const binary = this.opts.binaries?.claude ?? 'claude';
+    const cwd = entry.cwd && existsSync(entry.cwd) ? entry.cwd : homeDir();
+    const { bg, open } = await whereIs(dir, entry.nativeId, binary);
+    if ((bg?.pid || open) && !mine && !loadPolicy().terminals) return no(TERMINALS_OFF);
+    // At work it reads the message after its current step, through its hooks. Waiting on a prompt, Enter would answer that.
+    if (bg?.pid && ((bg.status !== 'idle' && bg.status !== 'shell') || bg.waitingFor)) return no('it is at work: send this again when it is done');
+    if (open && !c.move) return undefined;
+    let id = bg?.id;
+    if (!bg?.pid) {
+      try {
+        if (bg) await this.makeRoom(cwd, key);
+        else {
+          const there = await this.toBackground(entry, c, dir, cwd, from);
+          if (typeof there !== 'string') return undefined;
+          id = there;
+        }
+      } catch (err) {
+        if (!(err instanceof Rejected)) throw err;
+        return no(err.message);
+      }
+    }
+    // Its hooks say what came of the turn to whoever sent the words, as of a message they pass on themselves.
+    const before = () => {
+      const now = readPresence(key);
+      writePresence(key, { state: now?.state ?? 'idle', replyTo: c.session, commands: [...(now?.commands ?? []), ...(c.commands ?? [])], ...(now?.waits && { waits: now.waits }) });
+    };
+    const did = await typeIn({ native: this.opts.native, program: binary, id: id!, env: envWith(ADAPTERS.claude.resume(dir, '').env), cwd, words: c.text, transcript: entry.path, before });
+    if ('not' in did) return no(did.not);
+    this.opts.log?.(`remote: typed a message from ${from} into claude ${entry.nativeId}`);
+    return did.taken ? 'typed: the session has it as the user\'s own words' : 'typed: it is on the session\'s screen, but Claude Code has not begun on it; attach to see why';
+  }
+
+  /** What the session waits on, for whoever asks (Asked). Redacted like everything else that leaves the machine. */
+  private asks(c: Extract<Command, { kind: 'asks' }>): Asked {
+    const h = this.hosted.get(c.session);
+    const key = terminalKey(c.agent, c.nativeId);
+    const entry = this.find(c);
+    if (!h && readOwner(key)?.session !== c.session && !loadPolicy().terminals) return null;
+    const hook = h ? undefined : shownPrompt(key);
+    const pending = h?.host.pending;
+    const ev = pending ? { k: 'waiting' as const, ...pending } : hook?.ev;
+    if (!ev) return null;
+    this.opts.beforeStart?.();
+    const [clean] = cleanEvents([ev], h ? h.entry.cwd : hook?.cwd ?? entry.cwd);
+    if (clean.k !== 'waiting' || clean.request !== ev.request) throw new Rejected(`sf could not show this prompt: ${LOG_SAYS_WHY}`);
+    return { request: clean.request, what: clean.what, text: stripControl(clean.text), ...(h && { asked: h.host.asked }) };
   }
 
   /**

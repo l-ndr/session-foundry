@@ -173,18 +173,19 @@ export async function closeOpen(pid: number, ms = 10_000): Promise<boolean> {
  */
 export function bgSettings(dir: string): string {
   const all = hookEntries('claude', { owned: true });
-  let has = false;
+  let has: string[] = [];
   // Claude's own to-do list, off by default on newer models: sf inbox shows how far a session is from it.
   let todos = process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? '1';
   try {
     // sf's hooks for this state folder; ones for another (another sf, a test) don't reach this one.
     const text = readFileSync(path.join(dir, 'settings.json'), 'utf8');
-    has = text.includes('hook-main.js') && text.includes(JSON.stringify(sfStateDir()).slice(1, -1));
+    const mine = (groups: unknown) => ['hook-main.js', JSON.stringify(sfStateDir()).slice(1, -1)].every((part) => JSON.stringify(groups).includes(part));
+    has = Object.entries(JSON.parse(text).hooks ?? {}).filter(([, groups]) => mine(groups)).map(([event]) => event);
     todos = String(JSON.parse(text).env?.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? todos);
   } catch {
     /* none */
   }
-  const hooks = has ? { PermissionRequest: all.PermissionRequest, Notification: all.Notification } : all;
+  const hooks = Object.fromEntries(Object.entries(all).filter(([event]) => !has.includes(event)));
   return JSON.stringify({ env: { SF_OWNED: '1', CLAUDE_CODE_ENABLE_TODO_TOOLS: todos }, hooks });
 }
 

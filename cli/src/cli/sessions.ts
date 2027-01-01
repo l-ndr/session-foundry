@@ -442,7 +442,8 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   };
   const waits = async (conn: Connection, id: string) => {
     // With its machine: a teammate's session is read from the copies that machine sealed for this one.
-    const w = await (await remoteFor(conn)).waitingOn({ session: id, machine: e.machineId ?? conn.cfg.machineId }).catch(() => undefined);
+    const client = await remoteFor(conn);
+    const w = await client.waitingOn({ session: id, machine: e.machineId ?? conn.cfg.machineId }).then((w) => w ?? client.asks(e)).catch(() => undefined);
     if (w) out.waiting = { what: w.what, text: w.text, request: requestId(w) };
   };
   if (!e.remoteId) {

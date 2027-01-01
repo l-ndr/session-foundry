@@ -184,10 +184,12 @@ test('a card shows the question on its own only when the message ends in a short
 });
 
 test('what a machine did with a message is said in a few words, and when it can\'t approve anything', () => {
-  assert.deepEqual(toldOf('sent'), { text: 'Delivered', soft: false });
-  assert.deepEqual(toldOf('answered the question'), { text: 'Delivered', soft: false });
+  assert.deepEqual(toldOf('sent'), { text: 'Delivered', soft: undefined });
+  assert.deepEqual(toldOf('answered the question'), { text: 'Delivered', soft: undefined });
   assert.match(toldOf('delivered: the session is working in a terminal there and reads it after its current step').text, /current step/);
-  assert.deepEqual(toldOf("queued: idle for long. Claude Code takes it as a request, never as the user's approval: x"), { text: 'It reads this when its next turn starts', soft: true });
+  assert.deepEqual(toldOf("queued: idle for long. Claude Code takes it as a request, never as the user's approval: x"), { text: 'It reads this when its next turn starts', soft: 'terminal' });
+  assert.equal(toldOf("delivered: the session is working in a terminal there. Claude Code takes it as a request, never as the user's approval: x").soft, 'work');
+  assert.deepEqual(toldOf('typed: the session has it as your own words'), { text: 'Delivered', soft: undefined });
   assert.match(toldOf('held: someone is attached to this session').text, /^Held/);
 });
 

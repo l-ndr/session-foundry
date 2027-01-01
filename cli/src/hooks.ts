@@ -57,7 +57,7 @@ export function nativeHooks(): string | undefined {
  * What each agent runs, by its own event names. Claude gets the program and
  * its arguments without a shell (with `args`, Claude Code starts `command`
  * itself); Codex gets one line for a shell, each word quoted for it. `owned`:
- * also PermissionRequest, for the background sessions sf starts
+ * also Notification, for the background sessions sf starts
  * (cli/src/remote/claude-bg.ts).
  */
 export function hookEntries(agent: AgentName, o: { node?: string; script?: string; state?: string; hooks?: string; owned?: boolean } = {}): Record<string, Groups> {
@@ -76,10 +76,11 @@ export function hookEntries(agent: AgentName, o: { node?: string; script?: strin
   if (agent === 'claude') {
     const wait = { asyncRewake: true, timeout: WAIT_TIMEOUT_S };
     const waiting = hooks ? { type: 'command', command: hooks, args: ['--wait', state, node, script], ...wait } : claude('wait', wait);
-    // Holds an approval until it is answered from another machine, so always Node (it reports and waits).
+    // Waits for an answer to an approval from elsewhere, so always Node (it reports and waits).
     const perm = { type: 'command', command: node, args: [script, 'claude', 'perm', state], timeout: WAIT_TIMEOUT_S };
     return {
-      ...(o.owned ? { PermissionRequest: [{ hooks: [perm] }], Notification: [{ hooks: [claude('notify')] }] } : {}),
+      ...(o.owned ? { Notification: [{ hooks: [claude('notify')] }] } : {}),
+      PermissionRequest: [{ hooks: [perm] }],
       SessionStart: [{ hooks: [claude('start'), waiting] }],
       UserPromptSubmit: [{ hooks: [claude('prompt')] }],
       PreToolUse: [{ hooks: [claude('pre')] }],

@@ -36,7 +36,7 @@ const NO_SESSIONS = 'No sessions yet. Start Claude Code or Codex in any folder a
 
 /** What a session waits on, if it is still the request the user was shown (`asked`) and sf can answer it. */
 async function shown(client: RemoteClient, e: Entry, asked: string | undefined, nothing: string) {
-  const w = await client.waitingOn(client.target(e));
+  const w = (await client.waitingOn(client.target(e))) ?? (await client.asks(e));
   if (!w) die(`${e.id} isn't waiting on anything${asked ? ' any more' : ''}.`);
   if (isHidden(w.request)) die(`That machine could not show this request: ${LOG_SAYS_WHY}. Look again with sf status ${e.id}, or interrupt the turn with sf stop ${e.id}.`);
   if (asked && asked !== requestId(w)) {
@@ -459,7 +459,7 @@ async function main(argv: string[]) {
       const thread = link ?? cloudThread(found!.nativeId);
       if (thread) {
         // Claude Code's own command takes it there, and has nothing to interrupt, answer or wait with.
-        for (const flag of ['now', 'request', 'waitMs'] as const) if (v[flag]) die(`--${flag === 'waitMs' ? 'wait' : flag} doesn't work with a cloud session, which only takes messages.`);
+        for (const flag of ['now', 'request', 'as-user', 'waitMs'] as const) if (v[flag]) die(`--${flag === 'waitMs' ? 'wait' : flag} doesn't work with a cloud session, which only takes messages.`);
         const url = tellCloud(findAccount('claude', v.account), thread, text);
         const next = `Its answer is at ${url}, or here after: sf sync ${found?.id ?? url}`;
         if (v.json) return printJson({ id: found?.id ?? null, thread, state: 'sent', url, note: next });
@@ -468,6 +468,7 @@ async function main(argv: string[]) {
       if (v.account) die('--account is for a cloud session (a claude.ai/code link); any other answers under its own account.');
       const e = found!;
       const client = await remoteFor();
+      if (v['as-user'] && (v.request || v.now)) die('--as-user is a message of its own: leave out --request and --now.');
       if (v.request) {
         // The user's own answer to a question, passed on: only to the one they were shown, as approve does.
         if (v.now) die('--request answers a question, and --now ends it: use one of them.');
@@ -477,7 +478,7 @@ async function main(argv: string[]) {
         if (!v.json) process.stdout.write(dim(`Answering: ${safe(w.text)}\n`));
         return dispatch(client, e, sent, 'answer', v);
       }
-      const sent = await client.send(e, (ref) => ({ kind: 'send', text, ...(v.now ? { now: true } : {}), ...ref }));
+      const sent = await client.send(e, (ref) => ({ kind: 'send', text, ...(v.now ? { now: true } : {}), ...(v['as-user'] ? { by: 'user', move: true } : {}), ...ref }));
       if (!v.json) process.stdout.write(dim(`Sent to ${e.agent}/${e.account} ${e.id} on ${sent.machineName}${v.now ? ', to interrupt it' : ''}.\n`));
       return dispatch(client, e, sent, 'send', v);
     }

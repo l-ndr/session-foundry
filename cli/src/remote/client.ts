@@ -18,6 +18,7 @@ import {
   sealCommand,
   sealTeamCommand,
   TEAM_KINDS,
+  type Asked,
   type Author,
   type Command,
   type CommandRow,
@@ -38,6 +39,9 @@ import { chatId, forCommand, turnEvents } from './replies.js';
  */
 
 /** Who writes what is sent from here: an agent, when sf runs in its chat; else the person at this terminal. */
+/** How long a machine that is on may take to say what a session waits on. */
+const ASKS_MS = 10_000;
+
 const author = (): Author => (chatId() ? 'agent' : 'user');
 
 /** What nobody does to a teammate's session: it stays theirs to delete or change. */
@@ -159,7 +163,7 @@ export class RemoteClient {
     }
     const command = make({ session: t.session, agent: t.agent, account: e.account, nativeId: e.nativeId });
     // Redacted like everything else that goes up.
-    if (command.kind === 'send') Object.assign(command, { text: redactText(command.text, e.cwd), by: author() });
+    if (command.kind === 'send') Object.assign(command, { text: redactText(command.text, e.cwd), by: command.by ?? author() });
     if (command.kind === 'answer' && command.message) command.message = redactText(command.message, e.cwd);
     const after = await this.lastSeq(t);
     return { row: await this.queue(m, command), machineName: e.owner ? `${m.name} (${e.owner})` : t.machineName, session: t.session, after, message: command.kind === 'send' };
@@ -281,6 +285,23 @@ export class RemoteClient {
       page = await this.recent(at, EVENT_ROWS, evs[0].seq);
     }
     return evs.reduce<Waiting | undefined>((w, row) => pendingAfter(w, row.ev), undefined);
+  }
+
+  /**
+   * What a Claude session the person opened themselves waits on. Its hook tells only the machine it is on, so this asks
+   * there. Undefined when it waits on nothing, or that machine doesn't answer soon.
+   */
+  async asks(e: Entry): Promise<Waiting | undefined> {
+    if (e.agent !== 'claude' || e.owner) return undefined;
+    const { row } = await this.send(e, (ref) => ({ kind: 'asks', ...ref }));
+    for (const end = Date.now() + ASKS_MS; Date.now() < end; await sleep(300)) {
+      const r = await this.result(row.id);
+      if (!r) continue;
+      const a = r.status === 'done' ? (JSON.parse(r.message) as Asked | null) : null;
+      return a ? { k: 'waiting', request: a.request, what: a.what, text: a.text } : undefined;
+    }
+    await this.takeBack(row.id);
+    return undefined;
   }
 
   async result(id: string) {
