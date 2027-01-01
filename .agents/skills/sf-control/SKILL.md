@@ -283,8 +283,9 @@ already running (a test suite, a build) still finishes first.
 - What you send is marked as written by an agent, even when you pass on the
   user's words, so a "yes" from you doesn't confirm what a session asked them
   (opening a pull request, deleting something). Don't send it again in other
-  words: tell the user to type it in that session (`note` says where).
-  Permission prompts are different: `sf approve` answers those.
+  words: tell the user to answer it on that session's page in the web app, or to type it in that
+  session (`note` says where).
+  Permission prompts of sessions sf started are different: `sf approve` answers those.
 - Write the prompt so it stands alone. The other session can't see this
   conversation, and it may redo work if you send the same thing twice: check
   `sf replies`, `sf inbox` or `sf status` before sending again.

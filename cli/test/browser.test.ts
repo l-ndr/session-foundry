@@ -18,6 +18,9 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 const { browserKey, letInBy, createBrowserPairing } = await import('../src/remote/browser.js');
 const { ensureDeviceKey, loadDeviceKey, newDeviceKey, signWith, trustedMachines } = await import('../src/remote/device.js');
 const { savePolicy } = await import('../src/remote/policy.js');
+const { sealCommand } = await import('../src/remote/protocol.js');
+const { runHook } = await import('../src/remote/hook.js');
+const T = await import('../src/remote/terminal.js');
 const { Pipe: MachinePipe, receiver } = await import('../src/remote/screen.js');
 const { RemoteService } = await import('../src/remote/service.js');
 const { deriveKeys, newContentKey, seal } = await import('../src/sync/crypto.js');
@@ -240,6 +243,67 @@ test('a machine takes a browser only while a machine it trusts vouches for it', 
   fake.tables.sf_machines.find((m) => m.id === OTHER).revoked_at = new Date().toISOString();
   assert.equal(await run(await wire.sealCommand(again, target, leave), again), NO);
   await assert.rejects((svc as any).stillAllowed({ sender_browser: again.id }), { message: why }, 'a screen it has open closes');
+  svc.closeAll();
+});
+
+test('a browser reads what a session waits on and answers it; only what a browser wrote may be typed as the person\'s own', async () => {
+  const p = project([MACHINE, 'mini']);
+  const { fake } = p;
+  const me = await letIn(p);
+  savePolicy({ enabled: true, terminals: true });
+  const nativeId = '8e8e8e8e-0000-4000-8000-000000000000';
+  const key = T.terminalKey('claude', nativeId);
+  const session = cloudId(MACHINE, 'claude', 'default', nativeId);
+  const target = { machine: MACHINE, session, agent: 'claude', account: 'default', nativeId };
+  const svc = new RemoteService(p.api, keys, loadDeviceKey()!, MACHINE, { claudeBg: false, sessions: () => [{ agent: 'claude', account: 'default', nativeId, cwd: tmp, path: 'x', updatedAt: '' }] as any[] });
+  const ran: any[] = [];
+  const run = svc.run.bind(svc);
+  svc.run = (c, from) => (ran.push(c), c.kind === 'send' ? Promise.resolve('sent') : run(c, from));
+  const ask = async (command: any) => {
+    const row = await wire.sealCommand(me, target, command);
+    fake.tables.sf_commands.push({ ...row, status: 'queued', created_at: new Date().toISOString() });
+    await svc.tick();
+    const now = fake.tables.sf_commands.find((r) => r.id === row.id)!;
+    return `${now.status}: ${await wire.openResult(me, now)}`;
+  };
+  assert.equal(await ask({ kind: 'asks' }), 'done: null');
+
+  // A session the person opened: Claude Code asks in it, and sf's hook waits beside that.
+  const token = ['ghp', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'].join('_');
+  const hook = runHook('claude', 'perm', { session_id: nativeId, cwd: tmp, tool_name: 'Bash', tool_input: { command: `git push https://${token}@example.test` } }, { pollMs: 5, parentAlive: () => true });
+  await new Promise((ok) => setTimeout(ok, 50));
+  const said = await ask({ kind: 'asks' });
+  const asked = JSON.parse(said.slice('done: '.length));
+  assert.deepEqual([asked.what, asked.text.startsWith('Bash: git push')], ['approval', true]);
+  assert.ok(!said.includes(token), 'redacted before it leaves');
+  assert.deepEqual(T.takeOutbox(), [], 'nothing of it goes anywhere else');
+  assert.match(await ask({ kind: 'answer', request: 'perm-another', decision: 'allow' }), /^rejected: .*no longer waiting/);
+  savePolicy({ enabled: true, terminals: false });
+  assert.equal(await ask({ kind: 'asks' }), 'done: null', 'terminals are kept to themselves there');
+  assert.match(await ask({ kind: 'answer', request: asked.request, decision: 'allow' }), /^rejected: that session is open in a terminal/);
+  savePolicy({ enabled: true, terminals: true });
+  assert.equal(await ask({ kind: 'answer', request: asked.request, decision: 'allow' }), 'done: allowed');
+  assert.match((await hook).stdout!, /"behavior":"allow"/);
+
+  // An agent here has sf, but not that browser's key: the same answer from this machine reaches nothing.
+  const later = runHook('claude', 'perm', { session_id: nativeId, cwd: tmp, tool_name: 'Bash', tool_input: { command: 'npm test' } }, { pollMs: 5, parentAlive: () => true });
+  await new Promise((ok) => setTimeout(ok, 50));
+  const { request } = T.shownPrompt(key)!;
+  const byMachine = sealCommand(keys, loadDeviceKey()!, MACHINE, MACHINE, { kind: 'answer', request, decision: 'allow', own: true, session, agent: 'claude', account: 'default', nativeId } as any);
+  fake.tables.sf_commands.push({ ...byMachine, status: 'queued', created_at: new Date().toISOString() });
+  await svc.tick();
+  assert.equal(fake.tables.sf_commands.at(-1)!.status, 'rejected');
+  assert.ok(T.awaitsAnswer(key, request));
+  assert.equal(await ask({ kind: 'answer', request, decision: 'deny' }), 'done: denied');
+  assert.match((await later).stdout!, /"behavior":"deny"/);
+
+  // `own` comes from how a message arrived, never from what it says of itself.
+  ran.length = 0;
+  await ask({ kind: 'send', text: 'yes', by: 'user' });
+  const row = sealCommand(keys, loadDeviceKey()!, MACHINE, MACHINE, { kind: 'send', text: 'yes', by: 'user', own: true, session, agent: 'claude', account: 'default', nativeId } as any);
+  fake.tables.sf_commands.push({ ...row, status: 'queued', created_at: new Date().toISOString() });
+  await svc.tick();
+  assert.deepEqual(ran.map((c) => c.own), [true, false]);
   svc.closeAll();
 });
 

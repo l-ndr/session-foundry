@@ -33,10 +33,10 @@ import { checkTimes, Rejected, type Command, type CommandEnvelope, type CommandR
  */
 
 /**
- * What a browser may ask: a session's screen, the attach lease that goes with it, a message to a session that has
- * no screen, and to sign an agent's account in again: which accounts there are, the sign-in, and Claude's code for it.
+ * What a browser may ask: a session's screen, the attach lease that goes with it, a message to a session, what a
+ * session waits on and the answer to it, and to sign an agent's account in again: which accounts there are, the sign-in, and Claude's code for it.
  */
-const BROWSER_KINDS: ReadonlySet<Command['kind']> = new Set(['screen', 'attach', 'send', 'accounts', 'login', 'login-code']);
+const BROWSER_KINDS: ReadonlySet<Command['kind']> = new Set(['screen', 'attach', 'send', 'asks', 'answer', 'accounts', 'login', 'login-code']);
 
 /** `app`: an app's key, in place of a browser's. */
 export const browserKey = (keys: Keys, id: string, app = false): Buffer => Buffer.from(sign(keys, `sf-${app ? 'app' : 'browser'}-v1:${id}`), 'base64url');

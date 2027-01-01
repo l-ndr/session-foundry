@@ -477,12 +477,32 @@ export function writeAnswer(key: string, request: string, a: AnswerFile) {
   writeJson(file, a);
 }
 
-/** The hook's side: says it waits, and later collects the answer. */
-export function markWaiting(key: string, request: string, on: boolean) {
-  const file = `${answerFile(key, request)}.wait`;
-  if (!on) return rmSync(file, { force: true });
+/** What a hook waits on: the live event it reports, and the folder whose .env values are redacted from it. */
+export type Prompt = { ev: LiveEvent & { k: 'waiting' }; cwd?: string };
+
+/** The hook's side: says that it waits and on what, and later collects the answer. */
+export function markWaiting(key: string, request: string, prompt?: Prompt) {
+  const file = answerFile(key, request);
+  if (!prompt) return ['.wait', '.ask'].forEach((end) => rmSync(file + end, { force: true }));
   ensure(answersDir());
-  writeFileSync(file, String(process.pid), { mode: 0o600 });
+  sweepAnswers(key);
+  writeJson(`${file}.ask`, prompt);
+  writeFileSync(`${file}.wait`, String(process.pid), { mode: 0o600 });
+}
+
+/** Clears what killed hooks left behind: Claude Code kills one whose prompt was answered in the session itself. */
+export function sweepAnswers(key: string) {
+  let names: string[] = [];
+  try {
+    names = readdirSync(answersDir());
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    if (!n.startsWith(`${key}.`) || !n.endsWith('.wait')) continue;
+    const request = n.slice(key.length + 1, -5);
+    if (!awaitsAnswer(key, request)) markWaiting(key, request);
+  }
 }
 
 /**
@@ -515,17 +535,25 @@ export function endTurn(key: string) {
 /** Question requests start with this, so whoever answers one knows it takes words. */
 export const ASKS = 'ask-';
 
-/** The question of a session shown now, and since when: only what was written after that can be its answer. */
-export function shownQuestion(key: string): { request: string; at: number } | undefined {
+/** What a session waits on now, and since when. */
+export function shownPrompt(key: string): (Prompt & { request: string; at: number }) | undefined {
   const by = shownBy(key);
   if (!by || !alive(by)) return undefined;
   try {
     const at = statSync(path.join(answersDir(), `${key}.shown`)).mtimeMs;
-    const name = readdirSync(answersDir()).find((n) => n.startsWith(`${key}.${ASKS}`) && n.endsWith('.wait') && Number(readFileSync(path.join(answersDir(), n), 'utf8')) === by);
-    return name ? { request: name.slice(key.length + 1, -5), at } : undefined;
+    const name = readdirSync(answersDir()).find((n) => n.startsWith(`${key}.`) && n.endsWith('.wait') && Number(readFileSync(path.join(answersDir(), n), 'utf8')) === by);
+    if (!name) return undefined;
+    const request = name.slice(key.length + 1, -5);
+    return { ...(JSON.parse(readFileSync(`${answerFile(key, request)}.ask`, 'utf8')) as Prompt), request, at };
   } catch {
     return undefined;
   }
+}
+
+/** The same when it is a question: only what was written after it was asked can be its answer. */
+export function shownQuestion(key: string): { request: string; at: number } | undefined {
+  const p = shownPrompt(key);
+  return p?.request.startsWith(ASKS) ? p : undefined;
 }
 
 function shownBy(key: string): number {

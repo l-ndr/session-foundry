@@ -5,6 +5,7 @@ import { useState, useTransition, type ReactNode } from 'react';
 import { act, deleted, type Deleted, type Did } from '@/app/app/here';
 import { ago } from '@/lib/format';
 import type { Session, Waiting } from '@/lib/sf';
+import { Asks } from './asks';
 import { Composer, Talk, useSent, type Item } from './chat';
 import { Icon } from './icons';
 
@@ -30,24 +31,11 @@ export const writeHere = (id: string, waiting?: Waiting | null) => async (text: 
   return did.says;
 };
 
-/** What a session waits on, and the buttons that allow or refuse it. A question is answered in the box below it. */
-export function Asks({ id, waiting }: { id: string; waiting: Waiting }) {
+/** What a session waits on, answered here by sf's own commands. */
+export function AsksHere({ id, waiting }: { id: string; waiting: Waiting }) {
   const { busy, run, bad } = useAct();
   const { request } = waiting;
-  return (
-    <div className="asks" role="group" aria-label="It waits for you">
-      <p>{waiting.what === 'approval' ? 'May it do this?' : 'It asks'}</p>
-      <pre dir="auto" tabIndex={0}>{waiting.text}</pre>
-      {waiting.what === 'approval' && (
-        <div className="row">
-          <button type="button" className="button sm primary" disabled={busy} onClick={() => run('approve', { id, request })}>Allow</button>
-          <button type="button" className="button sm" disabled={busy} onClick={() => run('approve', { id, request, always: true })}>Allow for this session</button>
-          <button type="button" className="button sm" disabled={busy} onClick={() => run('deny', { id, request })}>Refuse</button>
-        </div>
-      )}
-      {bad}
-    </div>
-  );
+  return <Asks waiting={waiting} busy={busy} bad={bad} decide={(d) => (d === 'deny' ? run('deny', { id, request }) : run('approve', { id, request, ...(d === 'always' && { always: true }) }))} />;
 }
 
 /** The conversation, with a box to write in. */
@@ -58,7 +46,7 @@ export function ChatHere({ s, agent, items, more, working }: { s: Session; agent
     <>
       <div className="chat-scroll" tabIndex={0}><Talk items={items} sent={box} machine={s.machine} offline={false} more={more} working={working} /></div>
       <footer>
-        {s.waiting && <Asks key={s.waiting.request} id={s.id} waiting={s.waiting} />}
+        {s.waiting && <AsksHere key={s.waiting.request} id={s.id} waiting={s.waiting} />}
         <Composer sent={box} placeholder={s.waiting?.what === 'question' ? `Answer ${agent}` : `Message ${agent}`}>
           {(working || s.waiting) && <button type="button" className="tool" disabled={busy} title="Interrupt what it is doing" onClick={() => run('stop', { id: s.id })}><Icon name="pause" />Stop</button>}
         </Composer>

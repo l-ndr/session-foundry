@@ -46,6 +46,7 @@ const PROGRESS: Record<string, Progress> = {
     plan: [step('Show the current plan and next payment', 'done'), step('List past invoices, newest first', 'done'), step('Link each invoice to its PDF', 'done'),
       step('Test an account with no invoices', 'doing'), step('Check it on a phone', 'todo')],
   },
+  h9p3e7d0: { needs: 'Bash: npm run db:migrate -- --env staging' },
   s4n1b9a3: { last: 'Copying rows to the new index, 70% done' },
 };
 
@@ -61,7 +62,7 @@ const TALK: Record<string, Turn[]> = {
   ],
   h9p3e7d0: [
     [80, 'user', 'Build the OAuth consent page. Show the app name, what it can read, and Allow or Cancel.'],
-    [42, 'assistant', 'The page is ready and shows the app name, the two read scopes and both buttons. Should Cancel send people back to the app with an error, as the OAuth spec says, or keep them here?'],
+    [42, 'assistant', 'The page is ready and shows the app name, the two read scopes and both buttons. Cancel sends people back to the app with an error, as the OAuth spec says. To try it on staging, I have to add its table there first.'],
   ],
   b7m2c4f8: [
     [35, 'user', 'Add a billing page: current plan, next payment, and past invoices with a PDF link.'],

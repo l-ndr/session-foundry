@@ -125,9 +125,11 @@ export interface Sent { id: string; text: string; at: number; state: 'waiting' |
 /**
  * Leaves a message for the session. Its machine picks it up when it is next awake, within a day. The page gives
  * the row its id, so a message that may not have got there is sent again as the same row, and arrives once.
+ * The machine types it on the session's own screen where it can, so it counts as the person's own words. `move`:
+ * a session idle in a terminal may leave that for it, as when attaching.
  */
-export async function message(me: Me, t: Target, words: string, id: string): Promise<void> {
-  await send(me, t, { kind: 'send', text: words, by: 'user' }, id);
+export async function message(me: Me, t: Target, words: string, id: string, move = false): Promise<void> {
+  await send(me, t, { kind: 'send', text: words, by: 'user', ...(move && { move }) }, id);
 }
 
 /** What came of a message, once its machine has answered. One it marked done was delivered, whether or not what it said about it can be read. */
@@ -245,6 +247,18 @@ export async function openScreen(me: Me, t: Target, size: { cols: number; rows: 
   return pipe;
 }
 
+// ---- What a session waits on ----
+
+/** A prompt of a session's (Asked in cli/src/remote/protocol.ts), as its machine has it now. */
+export interface Asked { request: string; what: 'approval' | 'question'; text: string; asked?: number }
+
+/** The provider has these words only encrypted for the machines, so the session's own machine is asked. Null: it waits on no prompt, and what it asked is in the conversation. */
+export const asksNow = async (me: Me, t: Target, signal: AbortSignal): Promise<Asked | null> => JSON.parse(await askMachine(me, t, { kind: 'asks' }, signal));
+
+/** Allows or refuses what was shown, and nothing else: the machine takes the answer only while the session still waits on that. */
+export const decide = (me: Me, t: Target, a: Asked, decision: 'allow' | 'always' | 'deny', signal: AbortSignal) =>
+  askMachine(me, t, { kind: 'answer', request: a.request, decision, ...(a.asked !== undefined && { asked: a.asked }) }, signal);
+
 // ---- Signing an agent's account in again ----
 //
 // As sf accounts login --on does: the agent's own sign-in runs on its machine, and only its link and a
@@ -256,8 +270,8 @@ export interface Account { agent: string; account: string; state: 'signed-in' | 
 export interface SignIn { login: string; url: string; code?: string; paste: boolean }
 
 /** Asks a machine for something and waits for what it says. */
-async function askMachine(me: Me, machine: string, what: Parameters<typeof sealCommand>[2], signal: AbortSignal): Promise<string> {
-  const id = await send(me, { machine }, what);
+async function askMachine(me: Me, t: Target | Pick<Target, 'machine'>, what: Parameters<typeof sealCommand>[2], signal: AbortSignal): Promise<string> {
+  const id = await send(me, t, what);
   for (const until = Date.now() + ANSWER_MS; !signal.aborted && Date.now() < until; await wait(1000)) {
     const a = await answer(me, id);
     if (a?.done && a.text !== undefined) return a.text;
@@ -269,16 +283,16 @@ async function askMachine(me: Me, machine: string, what: Parameters<typeof sealC
   throw new Error("The machine didn't answer. It may be asleep or offline.");
 }
 
-export const accounts = async (me: Me, machine: string, signal: AbortSignal): Promise<Account[]> => JSON.parse(await askMachine(me, machine, { kind: 'accounts' }, signal));
+export const accounts = async (me: Me, machine: string, signal: AbortSignal): Promise<Account[]> => JSON.parse(await askMachine(me, { machine }, { kind: 'accounts' }, signal));
 
 export async function signIn(me: Me, machine: string, a: Account, signal: AbortSignal): Promise<SignIn> {
-  const s: SignIn = JSON.parse(await askMachine(me, machine, { kind: 'login', agent: a.agent, account: a.account }, signal));
+  const s: SignIn = JSON.parse(await askMachine(me, { machine }, { kind: 'login', agent: a.agent, account: a.account }, signal));
   if (!s.url.startsWith('https://')) throw new Error('The machine gave no link that can be opened.');
   return s;
 }
 
 /** Passes on the code Claude's page showed. Whether it was right comes as the sign-in's end. */
-export const giveCode = (me: Me, machine: string, a: Account, code: string, signal: AbortSignal) => askMachine(me, machine, { kind: 'login-code', agent: a.agent, account: a.account, code }, signal);
+export const giveCode = (me: Me, machine: string, a: Account, code: string, signal: AbortSignal) => askMachine(me, { machine }, { kind: 'login-code', agent: a.agent, account: a.account, code }, signal);
 
 /** The machine ends a sign-in nobody finished after 15 minutes, and says so. */
 const SIGN_IN_MS = 16 * 60_000;

@@ -21,7 +21,8 @@ export interface SentBox {
   notes: Note[];
   /** Words held back until this browser is let in. */
   held?: string;
-  send: (words: string) => void;
+  /** move: a session idle in a terminal may leave that, so that the words count as the person's own. */
+  send: (words: string, move?: boolean) => void;
   letIn: () => void;
   notNow: () => void;
   cancel: (id: string) => void;
@@ -78,7 +79,7 @@ export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | un
     return () => gone.current?.abort();
   }, [session, far, list, follow]);
 
-  const send = (words: string) => {
+  const send = (words: string, move = false) => {
     const signal = gone.current!.signal;
     const { id, at } = lost.current.get(words) ?? { id: crypto.randomUUID(), at: Date.now() };
     lost.current.delete(words);
@@ -91,7 +92,7 @@ export function useSent(session: string, items: Pick<Item, 'at' | 'mine'>[] | un
         setNotes((l) => l.filter((n) => n.id !== id));
         return setHeld(words);
       }
-      await message(me, await whereIs(session), words, id);
+      await message(me, await whereIs(session), words, id, move);
       put(id, { state: 'waiting' });
       await follow(me, id, signal);
     })().catch((err: Error) => {
@@ -143,7 +144,14 @@ export function Fate({ n, sent, machine, offline }: { n: Note; sent: SentBox; ma
   }
   if (n.state !== 'taken') return <div className="said-by bad" role="alert">Not delivered: {n.says ?? 'no reason given'} <button type="button" className="link" onClick={() => sent.send(n.text)}>Try again</button></div>;
   const { text, soft } = toldOf(n.says);
-  return <div className="said-by" role="status">{text}{Date.now() - n.at > 60_000 && <> · <Ago at={new Date(n.at).toISOString()} /></>}{soft && sent.far && '. To approve something, attach and say so there.'}</div>;
+  return (
+    <div className="said-by" role="status">
+      {text}{Date.now() - n.at > 60_000 && <> · <Ago at={new Date(n.at).toISOString()} /></>}
+      {soft && sent.far && '. Claude takes this as a request, not as your approval. '}
+      {soft === 'work' && sent.far && 'If it asks for that, answer once it has stopped.'}
+      {soft === 'terminal' && sent.far && <><button type="button" className="link" onClick={() => sent.send(n.text, true)}>Send it as my approval</button> It closes in the terminal there and goes on in the background.</>}
+    </div>
+  );
 }
 
 /** The box to write in. Enter sends; on a touch keyboard it is a new line, as in any chat. */

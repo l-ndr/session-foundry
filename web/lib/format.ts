@@ -10,14 +10,14 @@ export function progressOf(progress?: Progress | null) {
   return { plan, count, step };
 }
 
-/** What a machine did with a message (service.ts in sf), in a few words. `soft`: it can't stand for the person's approval. */
-export function toldOf(says = ''): { text: string; soft: boolean } {
+/** What a machine did with a message (service.ts in sf), in a few words. `soft`: it can't stand for the person's approval, because the session was at work, or is open in a terminal. */
+export function toldOf(says = ''): { text: string; soft?: 'work' | 'terminal' } {
   const kind = says.split(':')[0];
   const text = kind === 'held' ? 'Held until whoever has it open leaves'
     : kind === 'queued' ? 'It reads this when its next turn starts'
       : kind === 'delivered' && /is working/.test(says) ? 'Delivered, it reads this after its current step'
         : 'Delivered';
-  return { text, soft: /never as the user's approval/.test(says) };
+  return { text, soft: !/never as the user's approval/.test(says) ? undefined : /is working/.test(says) ? 'work' : 'terminal' };
 }
 
 /** sf's session states (sf_sessions.state) as the dashboard groups them. */

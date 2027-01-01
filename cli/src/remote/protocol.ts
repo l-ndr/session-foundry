@@ -39,8 +39,10 @@ export type Command =
    * now: interrupt the turn the session is in (like Esc) instead of waiting
    * for it to end; the session then carries on with what it was doing.
    */
-  | ({ kind: 'send'; text: string; now?: boolean; via?: string; by?: Author } & SessionRef)
-  | ({ kind: 'answer'; request: string; decision: 'allow' | 'always' | 'deny'; message?: string } & SessionRef)
+  | ({ kind: 'send'; text: string; now?: boolean; via?: string; by?: Author; /** From the web app: it may leave its terminal for this, as for screen (below). */ move?: true } & SessionRef)
+  | ({ kind: 'answer'; request: string; decision: 'allow' | 'always' | 'deny'; message?: string; /** From a browser: Asked's, given back. */ asked?: number } & SessionRef)
+  /** What the session waits on, word for word, for a browser: it can't read the live events, which are for the machines (Asked). */
+  | ({ kind: 'asks' } & SessionRef)
   | ({ kind: 'stop' } & SessionRef)
   /**
    * Someone is watching this session with sf attach (viewer: one id per
@@ -170,6 +172,7 @@ export const EXPIRY_MS = {
   // Someone waits at a terminal for it.
   screen: 60_000,
   answer: 15 * 60_000,
+  asks: 60_000,
   // A sign-in link is wanted now, and its code lasts minutes.
   login: 15 * 60_000,
   'login-code': 15 * 60_000,
@@ -268,6 +271,9 @@ export type LiveEvent = { commands?: string[] } & (
   | { k: 'background'; text: string }
   | { k: 'error'; text: string }
   | { k: 'ended'; text?: string });
+
+/** The answer to `asks`: the request an answer names. Nothing (null) when it waits on no prompt. */
+export type Asked = { request: string; what: 'approval' | 'question'; text: string; asked?: number } | null;
 
 export type Waiting = LiveEvent & { k: 'waiting'; at?: string };
 

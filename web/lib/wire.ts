@@ -66,12 +66,14 @@ export interface Target { machine: string; session: string; agent: string; accou
 type Ask =
   | { kind: 'screen'; channel: string; key: string; mode: 'pty'; cols: number; rows: number; move?: true }
   | { kind: 'attach'; viewer: string; leave?: boolean }
-  | { kind: 'send'; text: string; by: 'user' }
+  | { kind: 'send'; text: string; by: 'user'; move?: true }
+  | { kind: 'asks' }
+  | { kind: 'answer'; request: string; decision: 'allow' | 'always' | 'deny'; asked?: number }
   | { kind: 'accounts' }
   | { kind: 'login'; agent: string; account: string }
   | { kind: 'login-code'; agent: string; account: string; code: string };
 /** How long a machine may still act on each. */
-const TTL = { screen: 60_000, attach: 120_000, send: 24 * 3600_000, accounts: 60_000, login: 60_000, 'login-code': 60_000 };
+const TTL = { screen: 60_000, attach: 120_000, send: 24 * 3600_000, asks: 60_000, answer: 120_000, accounts: 60_000, login: 60_000, 'login-code': 60_000 };
 
 /** A row for sf_commands, to a session or to the machine itself. With `id`, the same command again: the table takes an id once, so it is never there twice. */
 export async function sealCommand(me: Me, t: Target | Pick<Target, 'machine'>, ask: Ask, id: string = crypto.randomUUID()) {
