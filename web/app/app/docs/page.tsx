@@ -53,7 +53,7 @@ export default async function Docs() {
             <p>A session without a word beside it has nothing left to do.</p>
             {LOCAL ? <p>Write in the box under a session to answer it or to give it more to do.</p> : <>
               <p>Write in the box under a session to answer it. When it asks for permission, the buttons to allow or refuse it are there too. <b>Attach</b> opens its own screen. The first time, the page asks for a code: run <code>sf trust browser</code> on one of your machines and type what it shows. The session&apos;s own machine needs <code>sf remote on</code>.</p>
-              <p className="faint">Machines report once a minute what their sessions are doing and asking. A reply can take 5 minutes to show here; <b>Attach</b> shows it as it is written.</p>
+              <p className="faint">Machines report once a minute, so a page can be that far behind. <b>Attach</b> shows a reply as it is written.</p>
             </>}
           </section>
 
