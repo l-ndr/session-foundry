@@ -108,10 +108,11 @@ const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' ||
 
 /**
  * The person's own words in a line that another thread of the project, or its chat, passed on: Claude Code marks
- * the line as context, or keeps it beside the turn it came into. Each is told once, however often it is passed on.
+ * the line as context, or keeps it beside the turn it came into. Older ones say only whose message it was.
+ * Each is told once, however often it is passed on.
  */
 function passedOn(e: any, told: Set<string>): any {
-  const rows = (e?.hearthRelayRows ?? e?.attachment?.hearthRelayRows ?? []).filter((r: any) => r?.own_words === true && typeof r.text === 'string' && !told.has(r.id));
+  const rows = (e?.hearthRelayRows ?? e?.attachment?.hearthRelayRows ?? []).filter((r: any) => (r?.own_words ?? r?.author_kind === 'owner') && typeof r.text === 'string' && !told.has(r.id));
   if (!rows.length) return e;
   for (const r of rows) told.add(r.id);
   return { ...e, type: 'user', isMeta: undefined, message: { role: 'user', content: rows.map((r: any) => r.text).join('\n\n') } };

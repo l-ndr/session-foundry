@@ -80,7 +80,7 @@ test("a copy tells what the person wrote elsewhere for it, and neither notices n
     line('user', '<session-context nonce="x">\nThread title: "Fix the login"\n</session-context>', 0, { isMeta: true }),
     line('user', '<relay from="coordinator"><cited>fix it</cited><note>Start here.</note></relay>', 1, { isMeta: true, hearthRelayRows: [row('m1', 'fix it'), row('m2', 'a note', false)] }),
     said('Looking.', 2),
-    { ...line('attachment', '', 3), message: undefined, attachment: { type: 'queued_command', prompt: '<relay/>', hearthRelayRows: [row('m1', 'fix it'), row('m3', 'and the tests')] } },
+    { ...line('attachment', '', 3), message: undefined, attachment: { type: 'queued_command', prompt: '<relay/>', hearthRelayRows: [row('m1', 'fix it'), { id: 'm3', text: 'and the tests', author_kind: 'owner' }, { id: 'm4', text: 'noted', author_kind: 'agent' }] } },
     post('Both are done.', 4),
     said('Resolved the thread.', 5),
     line('user', '<task-notification>\n<status>pending</status>\n</task-notification>', 6),
