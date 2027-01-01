@@ -27,7 +27,8 @@ import { nextNeed, overview, planText, saw, Shown, unseen } from './overview.js'
 import { chatId, forget, pendingSent, replies, type SentRecord } from './remote/replies.js';
 import { VERSION, OVERVIEW, commandHelp, flagsFor } from './help.js';
 import { byPerson, parseCli, requireConnection, printJson, die, asAgent, confirm, countOf, onlyThere } from './cli/common.js';
-import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, withQuestions, materialize, sessionStatus, remove, refuseRunning, picked, knownNames } from './cli/sessions.js';
+import { cloudThread, tellCloud } from './agents/claude-cloud.js';
+import { sessionFilesCommand, search, fork, inCloud, findSession, sessionById, sessionsOf, shownCloudId, everySession, OVERVIEW_WAIT_MS, goingOn, withQuestions, materialize, sessionStatus, remove, refuseRunning, picked, knownNames, syncCloud } from './cli/sessions.js';
 import { printEvent, remoteFor, dispatch, printReplies, busyStop, roomHere } from './cli/remote.js';
 import { allowTranscripts, syncSettings, skillsCommand, reportHere, accountsList, accountsLoginOn, accountsChange, upgradeOn } from './cli/machine.js';
 
@@ -337,7 +338,12 @@ async function main(argv: string[]) {
       if (rest[0] === 'allow') return allowTranscripts(rest.slice(1), v.remove);
       if (rest[0] === 'on') return void (process.exitCode = await syncOn());
       if (rest[0] === 'off') return void process.stdout.write(`${uninstallService()}\nThis machine no longer syncs in the background, and takes no commands from your others (sf sync on starts it again).\n`);
-      if (rest[0]) die('usage: sf sync [on | off | set | allow <id>... | prune]');
+      if (rest[0]) {
+        if (rest.length > 1) die('usage: sf sync <claude.ai/code link or id>');
+        if (v['dry-run']) die("--dry-run doesn't go with a cloud session.");
+        return syncCloud(rest[0], v);
+      }
+      if (v.account || v.json) die(`--${v.account ? 'account' : 'json'} goes with a cloud session: sf sync <claude.ai/code link or id>.`);
       const conn = requireConnection();
       // A sign-in that has ended is said here, once: the uploader would say it of every session, in the provider's words.
       if (!v['dry-run']) await conn.api.accessToken().catch((err) => signInEnded(err) && die((err as Error).message));
@@ -448,7 +454,19 @@ async function main(argv: string[]) {
     case 'send': {
       const text = rest.slice(1).join(' ').trim();
       if (!rest[0]?.trim() || !text) die('usage: sf send <id> "text"');
-      const e = await session();
+      const link = cloudThread(rest[0]);
+      const found = link ? undefined : await session();
+      const thread = link ?? cloudThread(found!.nativeId);
+      if (thread) {
+        // Claude Code's own command takes it there, and has nothing to interrupt, answer or wait with.
+        for (const flag of ['now', 'request', 'as-user', 'waitMs'] as const) if (v[flag]) die(`--${flag === 'waitMs' ? 'wait' : flag} doesn't work with a cloud session, which only takes messages.`);
+        const url = tellCloud(findAccount('claude', v.account), thread, text);
+        const next = `Its answer is at ${url}, or here after: sf sync ${found?.id ?? url}`;
+        if (v.json) return printJson({ id: found?.id ?? null, thread, state: 'sent', url, note: next });
+        return void process.stdout.write(dim(`Sent to the cloud session. ${next}\n`));
+      }
+      if (v.account) die('--account is for a cloud session (a claude.ai/code link); any other answers under its own account.');
+      const e = found!;
       const client = await remoteFor();
       if (v['as-user'] && (v.request || v.now)) die('--as-user is a message of its own: leave out --request and --now.');
       if (v.request) {

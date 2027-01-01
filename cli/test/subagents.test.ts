@@ -142,6 +142,26 @@ test('one that was saved as a session is hidden, and its documents are the sessi
   assert.ok(steps.some((s: any) => s.kind === 'tool_result' && s.output === 'And in the lexer.'));
 });
 
+test('one saved as a session is hidden too when its transcript has moved since', { skip }, async () => {
+  const fake = fakeSupabase();
+  const shown = () => fake.tables.sf_sessions.filter((s) => !s.deleted_at).map((s) => s.id);
+  const id = (native: string) => cloudId('m-2', 'codex', 'default', native);
+  const read = readFileSync(child, 'utf8');
+  rollout(uuid(2), {}, childLines);
+  await upload(fake, { machineId: 'm-2', transcripts: 'off' });
+  assert.ok(shown().includes(id(uuid(2))));
+
+  // Codex archives a transcript by moving its file.
+  const archive = path.join(home, '.codex', 'archived_sessions');
+  mkdirSync(archive, { recursive: true });
+  rmSync(child);
+  writeFileSync(path.join(archive, path.basename(child)), read);
+  const r = await upload(fake, { machineId: 'm-2', transcripts: 'off' });
+  assert.deepEqual([r.failed, shown()], [[], [id(ROOT)]]);
+  rmSync(archive, { recursive: true });
+  writeFileSync(child, read);
+});
+
 test('sf rm takes them along, and sf restore brings them back', () => {
   const [e] = listSessions();
   trashSession(e, partsOf(e));

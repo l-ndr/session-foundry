@@ -1,6 +1,7 @@
 //! Uploads: sessions, as cli/src/sync/engine.ts reads them back. sync-state.json
 //! holds how far each one went up, so the next run sends only what is new.
 
+use crate::catalog::follow;
 use crate::agents::{ends_turn, goes_on, mtime_ms, whole_words, Agent, Said, SessionInfo, TITLE};
 use crate::crypto::{plain_blob, plain_text, random, sha256_hex};
 use crate::js::{one_line, str_of, trim, truncate_middle, truthy};
@@ -162,6 +163,8 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &Pu
         Some(crate::work::Lock::take("sync.lock").ok_or_else(|| Error::local("Another sync is already running on this machine."))?)
     };
     let mut state = load_state();
+    follow(&mut state, entries);
+    follow(&mut state, parts);
     let started = Instant::now();
     // Only Claude needs to rebuild conversations for edits of the first prompt.
     let steps = |n| format!("{SLIM_VERSION}@{}+{REDACT_VERSION}+s{n}:{}", o.machine_id, sb.project_id());

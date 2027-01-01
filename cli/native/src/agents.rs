@@ -345,11 +345,11 @@ fn strip_prompt_context(text: &str) -> String {
 
 fn decode_entities(text: &str) -> String {
     static ENT: OnceLock<Regex> = OnceLock::new();
-    re(&ENT, "&(lt|gt|quot|apos|#39|amp);")
+    re(&ENT, "&(lt|gt|quot|#34|apos|#39|amp);")
         .replace_all(text, |c: &regex::Captures| match &c[1] {
             "lt" => "<",
             "gt" => ">",
-            "quot" => "\"",
+            "quot" | "#34" => "\"",
             "amp" => "&",
             _ => "'",
         })

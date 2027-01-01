@@ -6,10 +6,30 @@ use crate::agents::{mtime_ms, SessionInfo};
 use crate::paths;
 use crate::store::Account;
 use serde_json::{Map, Value};
+use std::path::Path;
 
 const CACHE: &str = "index-cache.json";
 /// catalog.ts CACHE_FORMAT: raised with what is read of a session, so that each is read again.
 const FORMAT: u64 = 3;
+
+/// What a state file has of each session is under its transcript's path, and an agent moves one: Claude Code to another
+/// project folder when its session goes into a worktree, Codex to its archive. Under a new path a session takes what was
+/// written down under the old one, so that it isn't read and uploaded again from its start. Whoever reads an entry
+/// still checks that it is this session's and that the file is the same up to there.
+pub fn follow(state: &mut Map<String, Value>, sessions: &[SessionInfo]) {
+    let moved: Vec<&SessionInfo> = sessions.iter().filter(|e| !state.contains_key(&e.path)).collect();
+    if moved.is_empty() {
+        return;
+    }
+    let name = |path: &str| Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
+    let known: std::collections::HashMap<_, _> = state.keys().filter_map(|k| Some((name(k)?, k.clone()))).collect();
+    for e in moved {
+        let Some(was) = name(&e.path).and_then(|n| known.get(&n)).filter(|was| !Path::new(was).exists()) else { continue };
+        if let Some(entry) = state.remove(was) {
+            state.insert(e.path.clone(), entry);
+        }
+    }
+}
 
 pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
     list_all(accounts).0
