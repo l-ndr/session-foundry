@@ -17,7 +17,7 @@ const { newContentKey, deriveKeys } = await import('../src/sync/crypto.js');
 const { setSecret } = await import('../src/sync/credstore.js');
 const { Api } = await import('../src/sync/api.js');
 const { nativeCheck } = await import('../src/sync/daemon.js');
-const { activeSessions, atWorkHere, movedAt, progressLine, progressTime } = await import('../src/sync/progress.js');
+const { activeSessions, atWorkHere, movedAt, progressLine, progressTime, stateNow } = await import('../src/sync/progress.js');
 const { requestId, sealEvent } = await import('../src/remote/protocol.js');
 const { ensureDeviceKey } = await import('../src/remote/device.js');
 const { fakeSupabase } = await import('./fake-supabase.js');
@@ -32,6 +32,16 @@ test('a session is at work from its transcript, or from a newer state', () => {
   assert.equal(movedAt({ state: 'running', state_at: ago(3) }), ago(3), 'started a moment ago');
   assert.equal(movedAt({ progress_at: ago(180) }), undefined, 'a terminal closed in the middle');
   assert.equal(movedAt({}), undefined);
+});
+
+test('a state nobody took back does not last', () => {
+  assert.equal(stateNow({ state: 'running', state_at: ago(3) }), 'running');
+  assert.equal(stateNow({ state: 'running', state_at: ago(20) }), 'idle', 'its machine sees no turn: it was killed');
+  assert.equal(stateNow({ state: 'running', state_at: ago(20), progress_at: ago(25) }), 'running', 'a long command');
+  assert.equal(stateNow({ state: 'running', state_at: ago(3000), progress_at: ago(3000) }), 'idle', 'its machine was turned off');
+  assert.equal(stateNow({ state: 'waiting', state_at: ago(3000), progress_at: ago(1) }), 'waiting');
+  assert.equal(stateNow({ state: 'waiting', state_at: ago(8 * 1440) }), 'idle');
+  assert.deepEqual([stateNow({ state: 'error', state_at: ago(1) }), stateNow({})], ['error', undefined]);
 });
 
 test('progress in words: counted, never guessed', () => {
@@ -63,6 +73,7 @@ test('plans and steps as the agents write them', { skip: !native && 'not built; 
   assert.equal(claude[7].moved, '2026-12-01T10:00:07Z');
   assert.equal(claude[8].moved, null, 'interrupted: the turn is over');
 
+  const reply = (text: string) => ({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
   // A command left running: between turns the session waits on it, if Claude Code says it is still at work.
   const bash = (id: string, description: string) => ({ type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'x', description } }] } });
   const answered = (id: string, toolUseResult: object) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, toolUseResult });
@@ -73,9 +84,11 @@ test('plans and steps as the agents write them', { skip: !native && 'not built; 
   ]);
   assert.deepEqual([left[4].shown, left[4].open.last], [null, 'waiting for long build']);
   assert.equal(left[5].open.last, 'waiting for something it left running');
+  // Two ends that nothing is said of: the agent stopped it itself, and a monitor's time was up.
+  const stopped = read('claude', [bash('t1', 'long build'), answered('t1', { backgroundTaskId: 'b1' }), bash('t2', 'watch'), answered('t2', { taskId: 'm1', timeoutMs: 1000, persistent: false }), reply('Building.'), answered('t9', { task_id: 'b1', task_type: 'local_bash' })]);
+  assert.deepEqual([stopped[4].open.last, stopped[5].open.last], ['waiting for long build', 'waiting for something it left running']);
 
   // A turn that ends in a question waits for its person; one that ends in anything else doesn't.
-  const reply = (text: string) => ({ type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
   const go = { type: 'user', message: { role: 'user', content: 'go' } };
   const asks = read('claude', [go, reply('Is it the limit? Yes, it was.\n\nFixed it.\n\nAll tests pass.\n\nPushed.'), go, reply('Tests pass.\n\n**Shall I push?**\n\nI will wait.'), go, bash('t3', 'push')]);
   assert.deepEqual(asks.map((x) => x.shown?.needs), [undefined, undefined, undefined, '**Shall I push?**', undefined, undefined]);

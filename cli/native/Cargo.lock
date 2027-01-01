@@ -479,7 +479,7 @@ dependencies = [
 
 [[package]]
 name = "sf-check"
-version = "2.26.0"
+version = "2.27.0"
 dependencies = [
  "base64",
  "brotli",

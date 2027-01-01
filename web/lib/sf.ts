@@ -71,7 +71,8 @@ export interface Shown {
   more: boolean;
   files: FileRow[];
   online: boolean | null;
-  synced_at: string | null;
+  /** When its machine last reported: what is shown is as of then. */
+  seen_at?: string | null;
 }
 
 type Filters = { on?: string };

@@ -119,7 +119,26 @@ export function Talk({ items, sent, machine, offline, more, working }: { items: 
     ...items,
     ...sent.notes.map((n) => ({ key: n.id, at: n.at, node: <li key={n.id} className={`mine ${n.state}`}><div className="text" dir="auto">{n.text}</div><Fate n={n} sent={sent} machine={machine} offline={offline} /></li> })),
   ].toSorted((a, b) => a.at - b.at);
-  return <ol className="talk">{more}{all.map((i) => i.node)}{working}</ol>;
+  return <ol className="talk">{more}{all.map((i) => i.node)}{working || (
+    <Soon sent={sent} heard={items.findLast((i) => i.mine === undefined)?.at}>
+      <li className="theirs now" role="status"><span /><div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>What it does next shows here within a minute</span></div></li>
+    </Soon>
+  )}</ol>;
+}
+
+/** A machine reports within this long; after that the page has what the session did, or it did nothing. */
+const SOON_MS = 90_000;
+
+/** After a message was taken, until its machine reports what came of it: the page would look as if nothing happened. `heard`: when the agent last said something. */
+export function Soon({ sent, heard = 0, children }: { sent: SentBox; heard?: number; children: ReactNode }) {
+  const last = sent.notes.findLast((n) => n.state === 'taken' && n.at > heard && !/^(held|queued):/.test(n.says ?? ''));
+  const [over, setOver] = useState<string>();
+  useEffect(() => {
+    if (!last) return;
+    const t = setTimeout(() => setOver(last.id), Math.max(0, last.at + SOON_MS - Date.now()));
+    return () => clearTimeout(t);
+  }, [last?.id, last?.at]);
+  return last && last.id !== over ? children : null;
 }
 
 /** What became of a message, under it. */

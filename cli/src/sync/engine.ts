@@ -10,7 +10,7 @@ import { alive, makeStateDir, sfStateDir } from '../util.js';
 import { ApiError, type Api } from './api.js';
 import { readBlob, readText, type Keys } from './crypto.js';
 import { NEEDS_NATIVE, nativeCheck } from './daemon.js';
-import { movedAt } from './progress.js';
+import { movedAt, stateNow } from './progress.js';
 
 /**
  * Sessions in the cloud. A session is stored in two places:
@@ -209,7 +209,7 @@ export async function remoteSessions(api: Api, ownMachineId: string, keys?: Keys
     if (!asText(r.id) || !asText(r.machine_id)) continue;
     const meta = remoteMeta(r.meta);
     // At work, whether or not sf or its hooks report its state.
-    const moved = r.state === 'waiting' ? undefined : movedAt(r);
+    const moved = movedAt(r);
     // Rows are their writers': a teammate's, or another version of sf's. One this sf can't show (another agent's, say) is left out.
     const info = soundInfo({
       agent: r.agent,
@@ -227,7 +227,7 @@ export async function remoteSessions(api: Api, ownMachineId: string, keys?: Keys
       machine: names.get(r.machine_id!) ?? r.machine_id!.slice(0, 8),
       machineId: r.machine_id,
       remoteId: r.id,
-      state: moved ? 'running' : (r.state ?? undefined),
+      state: stateNow(r),
       stateAt: moved ?? r.state_at ?? undefined,
       ...(another(r) && { owner: asText(who?.people?.[r.owner_id!]) ?? 'a team member', team: r.team_id ? who?.teams?.[r.team_id] : undefined }),
     });

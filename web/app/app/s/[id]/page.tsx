@@ -109,7 +109,10 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   const working = works && (
     <li className="theirs now">
       <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
-      <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div>
+      <div>
+        <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div>
+        {!LOCAL && shown.seen_at && <div className="said-by">{s.machine} reported this <Ago at={shown.seen_at} />. It does so about once a minute.</div>}
+      </div>
     </li>
   );
 
@@ -153,8 +156,6 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
               </ol>
             </section>
           ) : null}
-          {st.group !== 'done' && shown.synced_at && Date.now() - Date.parse(shown.synced_at) > 180_000 && <p className="faint">This session last synced <Ago at={shown.synced_at} />, so this may have moved on.</p>}
-
           {!added && (
             <section className="part">
               <h2>Artifacts {files.length > 0 && <span>{files.length}</span>}</h2>

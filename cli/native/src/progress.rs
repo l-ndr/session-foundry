@@ -16,7 +16,8 @@
 //! itself once that does. So Claude Code's own record of each open session
 //! (`sessions/<pid>.json`) is read too: while it says the session is at work,
 //! so do we, and `progress_at` is moved on now and then, with when it really
-//! last moved in the text.
+//! last moved in the text. And once it says otherwise, or has no such record of the
+//! session, no turn runs: a session closed or killed in the middle of one just stops writing.
 //!
 //! A session also waits for its person when its turn ended in a question. Claude
 //! Code writes down what a session in the background needs (`jobs/<id>/state.json`),
@@ -24,7 +25,7 @@
 //! last lines say it. It goes up as `needs`, with when it asked in `moved`, and
 //! readers then take the session as waiting (app_state in schema.sql).
 
-use crate::agents::{mtime_ms, Agent, SessionInfo, whole_words, RAW_TEXT};
+use crate::agents::{iso, mtime_ms, Agent, SessionInfo, whole_words, RAW_TEXT};
 use crate::catalog::list_sessions;
 use crate::crypto::{plain_text, sha256_hex};
 use crate::engine::{cloud_id, lines_between};
@@ -33,7 +34,7 @@ use crate::redact::Redactor;
 use crate::store::{list_accounts, load_project, Account};
 use crate::work::{alive, log, now_ms, Lock};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const STATE: &str = "progress-state.json";
 /// A session seen for the first time is read from this far before its end.
@@ -64,6 +65,18 @@ pub struct Step {
 }
 
 #[derive(Clone, Default)]
+struct Call {
+    id: String,
+    /// What it does.
+    what: String,
+    /// When it began.
+    at: String,
+    /// Once it was left running: its number as a task, and when it stops by itself.
+    task: Option<String>,
+    until: Option<String>,
+}
+
+#[derive(Clone, Default)]
 pub struct Progress {
     /// A turn runs: the agent works, or waits for an answer in the middle of one.
     active: bool,
@@ -73,8 +86,8 @@ pub struct Progress {
     plan: Vec<Step>,
     /// Codex wrote that a turn began, so it also writes when it ends, and a reply alone doesn't end it.
     marked: bool,
-    /// Claude's calls that run, or were left running in the background: the call's id, and what it does.
-    calls: Vec<(String, String)>,
+    /// Claude's calls that run, or were left running in the background.
+    calls: Vec<Call>,
     /// The question the latest reply ends in, if any.
     asks: String,
 }
@@ -166,21 +179,32 @@ impl Progress {
             // Something left running ended. A monitor's events come the same way, without a status.
             Some("queue-operation") => {
                 if let Some(text) = str_of(line, "content").filter(|t| t.starts_with("<task-notification>") && t.contains("<status>")) {
-                    self.calls.retain(|(id, _)| !text.contains(&format!("<tool-use-id>{id}</tool-use-id>")));
+                    self.calls.retain(|c| !text.contains(&format!("<tool-use-id>{}</tool-use-id>", c.id)));
                 }
             }
             Some("system") if str_of(line, "subtype") == Some("turn_duration") => self.active = false,
             Some("user") => {
-                // A result ends its call, unless it says that the work goes on in the background: a command, a monitor, a subagent.
-                let result = line.get("toolUseResult");
-                let has = |k: &str| result.is_some_and(|r| truthy(r.get(k)));
-                if !(has("backgroundTaskId") || has("isAsync") || (has("taskId") && result.is_some_and(|r| r.get("timeoutMs").is_some()))) {
-                    for id in blocks().filter_map(|b| str_of(b, "tool_use_id")) {
-                        self.calls.retain(|(c, _)| c != id);
+                // A result ends its call, unless it says that the work goes on in the background: a command, a subagent, a monitor.
+                let result = line.get("toolUseResult").unwrap_or(&Value::Null);
+                let lasts = result.get("timeoutMs").and_then(Value::as_f64);
+                let task = str_of(result, "backgroundTaskId").or(str_of(result, "agentId").filter(|_| truthy(result.get("isAsync")))).or(str_of(result, "taskId").filter(|_| lasts.is_some()));
+                for id in blocks().filter_map(|b| str_of(b, "tool_use_id")) {
+                    match (task, self.calls.iter_mut().find(|c| c.id == id)) {
+                        (Some(task), Some(call)) => {
+                            call.task = Some(task.into());
+                            // Nothing in the transcript says for sure that a monitor's time was up.
+                            call.until = lasts.filter(|ms| *ms > 0.0).zip(ts.and_then(crate::api::seconds)).map(|(ms, s)| iso(s as f64 * 1000.0 + ms));
+                        }
+                        (None, Some(_)) => self.calls.retain(|c| c.id != id),
+                        _ => {}
                     }
                 }
+                // The agent stopped one itself, of which it isn't told.
+                if let Some(task) = str_of(result, "task_id") {
+                    self.calls.retain(|c| c.task.as_deref() != Some(task));
+                }
                 // TaskCreate's number comes with its result.
-                if let Some(task) = line.get("toolUseResult").and_then(|r| r.get("task")) {
+                if let Some(task) = result.get("task") {
                     if let (Some(id), Some(subject)) = (str_of(task, "id"), str_of(task, "subject")) {
                         if self.plan.iter().all(|s| s.state == "done") {
                             self.plan.clear();
@@ -211,7 +235,7 @@ impl Progress {
                             called = true;
                             self.claude_call(str_of(b, "name").unwrap_or("a tool"), b.get("input").unwrap_or(&Value::Null));
                             if let (Some(id), Some("Bash" | "PowerShell" | "Monitor" | "Agent" | "Task")) = (str_of(b, "id"), str_of(b, "name")) {
-                                self.calls.push((id.into(), self.last.clone()));
+                                self.calls.push(Call { id: id.into(), what: self.last.clone(), at: ts.unwrap_or_default().into(), ..Call::default() });
                                 if self.calls.len() > MAX_CALLS {
                                     self.calls.remove(0);
                                 }
@@ -222,6 +246,7 @@ impl Progress {
                 }
                 let stop = message.and_then(|m| str_of(m, "stop_reason"));
                 if called {
+                    self.asks.clear(); // it didn't wait for the answer
                     self.go_on(ts);
                 } else if text && stop != Some("tool_use") {
                     // Older versions wrote no reason: then the reply ends the turn until another step follows.
@@ -313,6 +338,21 @@ impl Progress {
         }
     }
 
+    /// What its agent knows better than the transcript, which says nothing of a session that was closed or killed.
+    /// `now`: when the agent said it. A turn that moved after that has begun since.
+    pub fn settle(&mut self, says: &Says, now: &str) {
+        self.calls.retain(|c| c.until.as_deref().is_none_or(|t| t > now) && says.started.as_ref().is_none_or(|t| c.at >= *t));
+        if says.quiet && self.moved.as_deref().is_none_or(|t| t <= now) {
+            if self.active {
+                self.asks.clear(); // said on the way, not at the end
+            }
+            self.active = false;
+            if !says.open {
+                self.calls.clear();
+            }
+        }
+    }
+
     /// When it last moved in the turn it is in.
     pub fn moved(&self) -> Option<&str> {
         self.active.then_some(self.moved.as_deref()).flatten()
@@ -322,8 +362,8 @@ impl Progress {
     fn waits_on(&self) -> String {
         match self.calls.as_slice() {
             [] => "waiting for something it left running".into(),
-            [(_, one)] => format!("waiting for {one}"),
-            [(_, first), rest @ ..] => format!("waiting for {first} and {} more", rest.len()),
+            [one] => format!("waiting for {}", one.what),
+            [first, rest @ ..] => format!("waiting for {} and {} more", first.what, rest.len()),
         }
     }
 
@@ -370,13 +410,17 @@ impl Progress {
         json!({
             "active": self.active, "since": self.since, "moved": self.moved, "last": self.last, "marked": self.marked,
             "plan": self.plan.iter().map(|s| json!([s.id, s.text, s.state])).collect::<Vec<_>>(),
-            "calls": self.calls, "asks": self.asks,
+            "calls": self.calls.iter().map(|c| json!([c.id, c.what, c.at, c.task, c.until])).collect::<Vec<_>>(), "asks": self.asks,
         })
     }
 
     fn from_json(v: &Value) -> Progress {
         let s = |k: &str| str_of(v, k).map(String::from);
         let step = |i: &Value| Some(Step { id: i.get(0)?.as_str()?.into(), text: i.get(1)?.as_str()?.into(), state: step_state(i.get(2)?.as_str()) });
+        let call = |i: &Value| {
+            let s = |k: usize| i.get(k).and_then(Value::as_str).map(String::from);
+            Some(Call { id: s(0)?, what: s(1)?, at: s(2)?, task: s(3), until: s(4) })
+        };
         Progress {
             active: truthy(v.get("active")),
             since: s("since"),
@@ -385,14 +429,18 @@ impl Progress {
             plan: v.get("plan").and_then(Value::as_array).map(|a| a.iter().filter_map(step).collect()).unwrap_or_default(),
             marked: truthy(v.get("marked")),
             asks: s("asks").unwrap_or_default(),
-            calls: v.get("calls").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default(),
+            calls: v.get("calls").and_then(Value::as_array).map(|a| a.iter().filter_map(call).collect()).unwrap_or_default(),
         }
     }
 }
 
-/// What Claude Code itself says of a session. Not there in older versions, for `claude -p`, or for Codex.
+/// What Claude Code itself says of a session. Not there for Codex.
 #[derive(Clone, Default)]
 pub struct Says {
+    /// No turn runs: it is idle, only has something left running, or nobody has it open.
+    pub quiet: bool,
+    /// When it was opened. What it had left running before that ended with it.
+    pub started: Option<String>,
     /// It is open and at work: `busy` in a turn or with a subagent at work, `shell` with a command or a monitor left running.
     pub open: bool,
     /// It is open and waits on a prompt: a permission, or a question with choices.
@@ -401,29 +449,38 @@ pub struct Says {
     pub needs: Option<(String, String)>,
 }
 
-/// Of every Claude session on this machine that Claude Code has something to say of, by its id.
-fn agent_says(accounts: &[Account]) -> HashMap<String, Says> {
+/// Of every Claude session on this machine that Claude Code has something to say of, by its id. And the accounts
+/// where it keeps such records: there, a session without one is not open.
+fn agent_says(accounts: &[Account]) -> (HashMap<String, Says>, HashSet<&str>) {
     let mut out: HashMap<String, Says> = HashMap::new();
+    let closed = || Says { quiet: true, ..Says::default() };
+    let mut kept = HashSet::new();
     let files = |dir: std::path::PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path());
     let read = |f: std::path::PathBuf| std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     for a in accounts.iter().filter(|a| a.agent == Agent::Claude) {
+        if a.dir.join("sessions").is_dir() {
+            kept.insert(a.name.as_str());
+        }
         for s in files(a.dir.join("sessions")).filter(|f| f.extension().is_some_and(|x| x == "json")).filter_map(read) {
-            let (Some(status @ ("busy" | "shell" | "waiting")), Some(id), Some(pid)) = (str_of(&s, "status"), str_of(&s, "sessionId"), s.get("pid").and_then(Value::as_u64)) else { continue };
+            let (Some(id), Some(pid)) = (str_of(&s, "sessionId"), s.get("pid").and_then(Value::as_u64)) else { continue };
             // Left behind by a crash: nobody is there.
             if alive(pid as u32) {
-                let says = out.entry(id.into()).or_default();
+                let status = str_of(&s, "status").unwrap_or_default();
+                let says = out.entry(id.into()).or_insert_with(closed);
                 says.prompt |= status == "waiting";
-                says.open |= status != "waiting";
+                says.open |= matches!(status, "busy" | "shell");
+                says.quiet &= matches!(status, "idle" | "shell");
+                says.started = s.get("startedAt").and_then(Value::as_f64).map(iso).into_iter().chain(says.started.take()).min();
             }
         }
         for s in files(a.dir.join("jobs")).map(|d| d.join("state.json")).filter_map(read) {
             let needs = str_of(&s, "needs").or_else(|| s.get("needsAsk").and_then(|n| str_of(n, "text"))).filter(|n| !n.is_empty());
             if let (Some(id), Some(needs)) = (str_of(&s, "sessionId"), needs) {
-                out.entry(id.into()).or_default().needs = Some((needs.into(), str_of(&s, "updatedAt").unwrap_or_default().into()));
+                out.entry(id.into()).or_insert_with(closed).needs = Some((needs.into(), str_of(&s, "updatedAt").unwrap_or_default().into()));
             }
         }
     }
-    out
+    (out, kept)
 }
 
 fn agent_said(agent: Agent, line: &Value) -> Option<String> {
@@ -445,14 +502,15 @@ fn catch_up(p: &mut Progress, agent: Agent, path: &str, from: u64, size: u64) ->
 }
 
 /// One session's new progress and its row's changes, if any. `says` is what its agent says
-/// of it (agent_says), `loaded` says whether
+/// of it (agent_says), and `now` when that was read; `loaded` says whether
 /// your shell's variables are here, asked for only when there is text to redact.
-fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, loaded: &mut dyn FnMut() -> bool) -> Result<(Value, Option<Value>), String> {
+fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, now: &str, loaded: &mut dyn FnMut() -> bool) -> Result<(Value, Option<Value>), String> {
     let st = std::fs::metadata(&e.path).map_err(|x| x.to_string())?;
     let read = was.and_then(|w| w.get("bytes")).and_then(Value::as_u64).filter(|b| *b <= st.len());
     let mut p = was.filter(|_| read.is_some()).map(Progress::from_json).unwrap_or_default();
     let from = read.unwrap_or(st.len().saturating_sub(FIRST_READ));
     let bytes = catch_up(&mut p, e.agent.unwrap_or(Agent::Claude), &e.path, from, st.len()).map_err(|x| x.to_string())?;
+    p.settle(says, now);
     let sent = |k: &str| was.and_then(|w| str_of(w, k));
     // When it last moved; or, once that is long ago and its agent still has it at work, when that was last confirmed.
     let long_ago = |ms: f64| now_ms() - ms >= CONFIRM_MS;
@@ -460,7 +518,7 @@ fn changes(e: &SessionInfo, was: Option<&Value>, says: &Says, loaded: &mut dyn F
     let quiet = open && long_ago(mtime_ms(&st));
     let confirmed = quiet.then(|| was.and_then(|w| w.get("confirmedMs")).and_then(Value::as_f64).filter(|c| !long_ago(*c)).unwrap_or_else(now_ms));
     let at = match confirmed {
-        Some(ms) => Some(crate::agents::iso(ms)),
+        Some(ms) => Some(iso(ms)),
         None => p.moved.clone().filter(|_| p.active || open),
     };
     let shown = p.shown(says, quiet);
@@ -544,8 +602,9 @@ pub fn look() -> Option<Look> {
     let mut env: Option<bool> = None;
     let mut look = Look { changes: vec![], seen: vec![], state, machine, since, started, new: false, failure: None, _lock };
     let accounts = list_accounts();
-    let says = agent_says(&accounts);
-    let nothing = Says::default();
+    let (says, kept) = agent_says(&accounts);
+    let (nothing, closed) = (Says::default(), Says { quiet: true, ..Says::default() });
+    let now = iso(started);
     for e in list_sessions(&accounts) {
         // What an add-on read is never at work.
         if matches!(e.agent, Some(Agent::Addon(_))) {
@@ -554,7 +613,10 @@ pub fn look() -> Option<Look> {
         let Ok(st) = std::fs::metadata(&e.path) else { continue };
         let was = look.state.get("sessions").and_then(|s| s.get(&e.path));
         let mtime = mtime_ms(&st);
-        let says = says.get(&e.native_id).filter(|_| e.agent == Some(Agent::Claude)).unwrap_or(&nothing);
+        let says = match e.agent {
+            Some(Agent::Claude) => says.get(&e.native_id).unwrap_or(if kept.contains(e.account.as_str()) { &closed } else { &nothing }),
+            _ => &nothing,
+        };
         let told = was.and_then(|w| str_of(w, "said")) != says.needs.as_ref().map(|(n, _)| n.as_str()) || was.is_some_and(|w| truthy(w.get("prompt"))) != says.prompt;
         // Seen as it is, or from before the first look. One at work is looked at again although it wrote nothing,
         // and so is one its agent says something new of.
@@ -565,10 +627,10 @@ pub fn look() -> Option<Look> {
         crate::work::moving();
         if !uploaded.contains_key(&e.path) {
             // Only one that just began: another can't be uploaded, which asking every minute won't change.
-            look.new |= e.created_at.as_deref().is_some_and(|c| c >= crate::agents::iso(started - RECENT_MS).as_str());
+            look.new |= e.created_at.as_deref().is_some_and(|c| c >= iso(started - RECENT_MS).as_str());
             continue;
         }
-        match changes(&e, was, says, &mut || *env.get_or_insert_with(crate::shellenv::load)) {
+        match changes(&e, was, says, &now, &mut || *env.get_or_insert_with(crate::shellenv::load)) {
             Ok((next, patch)) => {
                 look.seen.push((e.path.clone(), next, patch.is_some()));
                 if let Some(mut patch) = patch {

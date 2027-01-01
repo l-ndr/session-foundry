@@ -46,8 +46,9 @@ pub fn run(args: &[String]) -> ExitCode {
             let mut p = crate::progress::Progress::default();
             let says = |open| crate::progress::Says { open, ..Default::default() };
             for line in lines() {
-                if let Ok(j) = serde_json::from_str(&line) {
+                if let Ok(j) = serde_json::from_str::<Value>(&line) {
                     p.read(agent, &j);
+                    p.settle(&says(false), j["timestamp"].as_str().unwrap_or_default());
                 }
                 let _ = writeln!(out, "{}", json!({ "shown": p.shown(&says(false), false), "moved": p.moved(), "open": p.shown(&says(true), false) }));
             }

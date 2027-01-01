@@ -4648,7 +4648,9 @@ grant execute on function public.app_asked(text) to authenticated;
 -- Only visible dashboard rows need titles, progress or replies. A team
 -- also needs the last day of work to find overlaps on a branch.
 -- A session that needs something of its person says so in its progress (progress.rs); one left
--- alone for a week has been answered some other way, or never will be.
+-- alone for a week has been answered some other way, or never will be. A state that says it runs may never
+-- have been taken back, if its session was killed: it counts for two hours, or ten minutes when its machine,
+-- which looks every minute, sees no turn (movedAt in cli/src/sync/progress.ts).
 drop function if exists public.app_state(text, timestamptz, timestamptz);
 create or replace function public.app_state(state text, state_at timestamptz, progress_at timestamptz, progress text) returns text
 language sql stable security invoker set search_path = '' as $$
@@ -4656,6 +4658,8 @@ language sql stable security invoker set search_path = '' as $$
     when progress like '%"needs":%' and public.app_asked(progress) > now() - interval '7 days' then 'waiting'
     when state not in ('waiting','running') and state_at >= progress_at then state
     when state is distinct from 'waiting' and progress_at > now() - interval '2 hours' then 'running'
+    when state = 'running' and state_at > now() - case when progress_at is null then interval '10 minutes' else interval '2 hours' end then 'running'
+    when state = 'running' or (state = 'waiting' and state_at < now() - interval '7 days') then 'idle'
     else state end
 $$;
 revoke execute on function public.app_state(text,timestamptz,timestamptz,text) from public, anon;
@@ -4782,7 +4786,7 @@ language sql stable security invoker set search_path = '' as $$
     'files', coalesce((select jsonb_agg(to_jsonb(f) order by f.updated_at desc, f.path) from (
       select x.path, x.size_bytes, x.updated_at from public.sf_files x where x.session_id = session order by x.updated_at desc, x.path limit 30) f), '[]'),
     'online', m.last_seen > now() - interval '10 minutes',
-    'synced_at', s.synced_at)
+    'seen_at', m.last_seen)
   from s left join public.sf_machines m on m.id = s.machine_id
     cross join lateral (select case when s.meta like 'p1.%' then public.sf_json(s.meta) end as v) meta
 $$;
