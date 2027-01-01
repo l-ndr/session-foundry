@@ -1,6 +1,6 @@
 {
   "name": "session-foundry-provider-local",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Session Foundry on this computer alone, without an account: sf setup --provider local.",
   "license": "MIT",
   "author": "Session Foundry <support@sessionfoundry.ai>",

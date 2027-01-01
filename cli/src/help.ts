@@ -7,7 +7,7 @@
  */
 import { TRASH_DAYS } from './trash.js';
 
-export const VERSION = '0.7.1';
+export const VERSION = '0.7.2';
 
 /** What sf --help prints: every command in one line, on one screen. */
 export const OVERVIEW = `sf: every session on every machine, in one place: Claude Code, Codex and what add-ons bring
