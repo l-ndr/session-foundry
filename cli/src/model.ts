@@ -62,6 +62,8 @@ export interface SessionInfo extends SessionMetadata {
   /** Last message text, shortened. */
   lastMessage?: string;
   sizeBytes: number;
+  /** The transcript is a subagent's: the native id of the session it worked for, which is the one that is listed. */
+  partOf?: string;
   /** Set for sessions that live on another machine and are known from the cloud. */
   machine?: string;
   remoteId?: string;
@@ -90,7 +92,7 @@ export const asText = (v: unknown): string | undefined => (typeof v === 'string'
 /** A time only if it reads as one: the lists sort by it and say how long ago it was. */
 export const asTime = (v: unknown): string | undefined => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : undefined);
 
-const INFO_TEXT = ['cwd', 'gitBranch', 'title', 'lastMessage', 'machine', 'remoteId', 'machineId', 'state', 'owner', 'team'] as const;
+const INFO_TEXT = ['partOf', 'cwd', 'gitBranch', 'title', 'lastMessage', 'machine', 'remoteId', 'machineId', 'state', 'owner', 'team'] as const;
 const INFO_TIMES = ['createdAt', 'syncedAt', 'stateAt'] as const;
 
 /**

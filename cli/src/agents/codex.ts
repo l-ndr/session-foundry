@@ -15,7 +15,7 @@ import { asPrompt, homeDir, oneLine, parseLines, RAW_TEXT, readHeadTail, readJso
 export const CODEX_DEFAULT_DIR = () => path.join(homeDir(), '.codex');
 
 const CONTEXT_TEXT =
-  /^\s*(<(environment_context|user_instructions|permissions instructions|skills_instructions|apps_instructions|turn_aborted|user_shell_command|collaboration_mode)\b|# AGENTS\.md instructions)/;
+  /^\s*(<(environment_context|user_instructions|permissions instructions|skills_instructions|apps_instructions|turn_aborted|user_shell_command|collaboration_mode|subagent_notification)\b|# AGENTS\.md instructions)/;
 
 function shellCommand(name: string, args: any): string | undefined {
   if (name === 'exec_command') return typeof args?.cmd === 'string' ? args.cmd : joinArgv(args?.command);
@@ -53,9 +53,34 @@ function outputText(output: unknown): string {
   return output == null ? '' : JSON.stringify(output);
 }
 
+/** What a subagent told this session; heard_from in cli/native/src/agents.rs. */
+function heardFrom(p: any): { from: string; said: string } | undefined {
+  const text = textOf(p.content);
+  if (p.type === 'agent_message') {
+    const at = text.indexOf('\nPayload:\n');
+    const said = at < 0 ? text : text.slice(at + '\nPayload:\n'.length);
+    return said.trim() ? { from: asText(p.author) ?? '', said } : undefined;
+  }
+  const body = p.type === 'message' && p.role === 'user' && /^<subagent_notification>([\s\S]*)<\/subagent_notification>$/.exec(text.trim())?.[1];
+  if (!body) return undefined;
+  try {
+    const { agent_path: from, status } = JSON.parse(body);
+    const said = status && typeof status === 'object' ? Object.values(status)[0] : status;
+    return said == null ? undefined : { from: asText(from) ?? '', said: String(said) };
+  } catch {
+    return undefined;
+  }
+}
+
 function itemsToEvents(items: any[], ts: string | undefined, events: SfEvent[]) {
   for (const p of items) {
     if (!p || typeof p !== 'object') continue;
+    const heard = heardFrom(p);
+    if (heard) {
+      const id = `subagent_${events.length}`;
+      events.push({ kind: 'tool_call', id, name: 'subagent', input: { description: heard.from }, ts }, { kind: 'tool_result', callId: id, output: heard.said, ts });
+      continue;
+    }
     switch (p.type) {
       case 'message': {
         if (p.role !== 'user' && p.role !== 'assistant') break;
@@ -321,6 +346,19 @@ const TITLE_SCAN_BYTES = 16 * 1024 * 1024;
 
 const HEAD_BYTES = 256 * 1024;
 
+/**
+ * The session a subagent's rollout belongs to. Codex keeps one file for each of its subagents and for each
+ * helper of its own (guardian reviews of approvals, /review, memory), beside the person's sessions. Empty
+ * when it doesn't say whose it is.
+ */
+function partOf(meta: any): string | undefined {
+  const spawned = meta?.source?.subagent;
+  if (!spawned && !meta?.source?.internal && !['subagent', 'guardian_review', 'memory_consolidation'].includes(meta?.thread_source)) return undefined;
+  // session_id is the first session's, however deep this one is; older versions name only the parent.
+  const root = asText(meta.session_id);
+  return (root !== meta.id ? root : undefined) ?? asText(meta.parent_thread_id) ?? asText(spawned?.thread_spawn?.parent_thread_id) ?? '';
+}
+
 export function codexInfo(file: string, account: string): SessionInfo | undefined {
   const st = statSync(file);
   // session_meta can carry ~20 KB of instructions, so read a larger head.
@@ -352,6 +390,7 @@ export function codexInfo(file: string, account: string): SessionInfo | undefine
     updatedAt: updated ?? st.mtime.toISOString(),
     lastMessage: lastMsg ? oneLine(lastMsg.text, RAW_TEXT) : undefined,
     sizeBytes: size,
+    partOf: partOf(meta),
   };
 }
 

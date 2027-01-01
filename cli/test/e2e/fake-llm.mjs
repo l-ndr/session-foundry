@@ -6,7 +6,7 @@
 // while the agent works, for the terminal checks. One that says SLOW_MODEL
 // is answered only after 60 s, so a turn can be interrupted while it thinks.
 // RUN_TOOL asks for one shell call; RUN_TWO_TOOLS for two in parallel, each
-// needing its own approval; RUN_BACKGROUND for one left running; ASK_ME has Claude ask a question. RUN_PLAN has the agent write a plan of
+// needing its own approval; RUN_BACKGROUND for one left running; START_SUBAGENT has Codex start a subagent; ASK_ME has Claude ask a question. RUN_PLAN has the agent write a plan of
 // three steps, finish the first and start the second (what sf reports as progress).
 import fs from 'node:fs';
 import http from 'node:http';
@@ -87,7 +87,12 @@ function answer(req, res, body) {
       const tool = /RUN_(TWO_)?TOOLS?/.test(asked) && last?.type !== 'function_call_output';
       const call = (k, file) => ({ type: 'function_call', id: `fc_${n}_${k}`, call_id: `call_${n}_${k}`, name: 'exec_command', arguments: JSON.stringify({ cmd: `touch ${file}`, sandbox_permissions: 'require_escalated', justification: 'make a file' }), status: 'completed' });
       const plan = CODEX_PLAN[planStep(j?.input ?? [], (i) => i.type === 'function_call_output')];
-      const items = last?.role === 'user' && asked.includes('MAKE_DOCUMENT')
+      // The tool that starts a subagent is in a group of its own, whose name depends on the version.
+      const group = (j?.tools ?? []).find((t) => t.type === 'namespace' && t.tools?.some((x) => x.name === 'spawn_agent'));
+      const items = last?.role === 'user' && asked.includes('START_SUBAGENT') && group
+        ? [{ type: 'function_call', id: `fc_${n}`, call_id: `call_${n}`, namespace: group.name, name: 'spawn_agent',
+          arguments: JSON.stringify({ message: 'LOOK_AROUND', ...(JSON.stringify(group).includes('task_name') ? { task_name: 'look' } : {}) }), status: 'completed' }]
+        : last?.role === 'user' && asked.includes('MAKE_DOCUMENT')
         ? [{ type: 'custom_tool_call', id: `ct_${n}`, call_id: `call_${n}`, name: 'apply_patch',
           input: '*** Begin Patch\n*** Add File: codex-note.md\n+Synced note\n*** End Patch', status: 'completed' }]
         : last?.role === 'user' && asked.includes('SHELL_DOCUMENT')

@@ -404,6 +404,8 @@ export function claudeInfo(file: string, account: string): SessionInfo | undefin
     updatedAt: updatedAt ?? st.mtime.toISOString(),
     lastMessage,
     sizeBytes: size,
+    // Claude Code keeps a subagent's transcript in its session's folder; older versions put it beside the session's.
+    partOf: path.basename(file).startsWith('agent-') && msgs[0]?.isSidechain ? asText(msgs[0].sessionId) ?? '' : undefined,
   };
 }
 

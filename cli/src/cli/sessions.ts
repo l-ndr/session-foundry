@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { readerOf, type Launch } from '../agents/index.js';
-import { assignShortIds, listSessions, resolveSession, searchSessions, type Entry } from '../catalog.js';
+import { assignShortIds, listSessions, partsOf, resolveSession, searchSessions, type Entry } from '../catalog.js';
 import { hasConsent, looksRunning, planFork, recordConsent, run, startFolder, type ForkOptions } from '../fork.js';
 import { AGENTS, isAgent, isSource, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
 import { dim, sessionRows, table } from '../render.js';
@@ -469,7 +469,7 @@ export async function remove(e: Entry, json?: boolean) {
     say(`Trashed ${e.id} from ${e.machine}. Run sf restore ${e.remoteId} to unhide it. Any local file stays on its machine.\n`);
     return;
   }
-  trashSession(e);
+  trashSession(e, partsOf(e));
   if (conn) await markDeleted(conn.api, inCloud(conn, e), true).catch(() =>
     process.stderr.write('Moved the local file, but could not hide the cloud copy. Check whether sf restore lists it, and run sf rm again if not.\n'));
   say(`Trashed ${e.id}. It is purged after ${TRASH_DAYS} days; sf restore ${e.id} brings it back.\n`);

@@ -156,6 +156,9 @@ pub struct SessionInfo {
     pub updated_at: String,
     pub last_message: Option<String>,
     pub size_bytes: u64,
+    /// The transcript is a subagent's (or of another helper the agent started by itself): the id of the session
+    /// it worked for, which is the one that is listed.
+    pub part_of: Option<String>,
 }
 
 impl SessionInfo {
@@ -187,6 +190,7 @@ impl SessionInfo {
         m.insert("updatedAt".into(), self.updated_at.clone().into());
         opt(&mut m, "lastMessage", &self.last_message);
         m.insert("sizeBytes".into(), self.size_bytes.into());
+        opt(&mut m, "partOf", &self.part_of);
         Value::Object(m)
     }
     pub fn from_json(v: &Value) -> Option<SessionInfo> {
@@ -203,6 +207,7 @@ impl SessionInfo {
             updated_at: s("updatedAt").unwrap_or_default(),
             last_message: s("lastMessage"),
             size_bytes: v.get("sizeBytes").and_then(Value::as_u64).unwrap_or(0),
+            part_of: s("partOf"),
         })
     }
 }
@@ -489,6 +494,8 @@ fn claude_info(file: &Path, account: &str) -> Option<SessionInfo> {
         }
     }
     let native_id = file.file_name()?.to_str()?.strip_suffix(".jsonl").unwrap_or_default().to_string();
+    // Claude Code keeps a subagent's transcript in its session's folder; older versions put it beside the session's.
+    let part_of = msgs.first().filter(|e| native_id.starts_with("agent-") && truthy(e.get("isSidechain"))).map(|e| str_of(e, "sessionId").unwrap_or_default().to_string());
     Some(SessionInfo {
         agent: Some(Agent::Claude),
         native_id,
@@ -501,6 +508,7 @@ fn claude_info(file: &Path, account: &str) -> Option<SessionInfo> {
         updated_at: updated_at.unwrap_or_else(|| iso(mtime_ms(&meta))),
         last_message,
         size_bytes: size,
+        part_of,
     })
 }
 
@@ -570,7 +578,7 @@ fn codex_files(dir: &Path) -> Vec<PathBuf> {
 
 fn context_text(text: &str) -> bool {
     static CTX: OnceLock<Regex> = OnceLock::new();
-    re(&CTX, r"^\s*(<(environment_context|user_instructions|permissions instructions|skills_instructions|apps_instructions|turn_aborted|user_shell_command|collaboration_mode)(?-u:\b)|# AGENTS\.md instructions)").is_match(text)
+    re(&CTX, r"^\s*(<(environment_context|user_instructions|permissions instructions|skills_instructions|apps_instructions|turn_aborted|user_shell_command|collaboration_mode|subagent_notification)(?-u:\b)|# AGENTS\.md instructions)").is_match(text)
 }
 
 fn word(c: u8) -> bool {
@@ -666,6 +674,22 @@ fn first_title(lines: &[Value]) -> Option<String> {
     codex_messages(payloads(lines)).iter().find_map(|(r, t)| title_text(r, t))
 }
 
+/// codex.ts partOf: the session a subagent's rollout belongs to. Codex keeps one file for each of its subagents
+/// and for each helper of its own (guardian reviews of approvals, /review, memory), beside the person's sessions.
+fn codex_part_of(meta: &Value) -> Option<String> {
+    let source = meta.get("source");
+    let spawned = source.and_then(|s| s.get("subagent"));
+    let helper = spawned.is_some() || source.is_some_and(|s| s.get("internal").is_some())
+        || matches!(str_of(meta, "thread_source"), Some("subagent" | "guardian_review" | "memory_consolidation"));
+    if !helper {
+        return None;
+    }
+    // session_id is the first session's, however deep this one is; older versions name only the parent.
+    let parent = spawned.and_then(|s| s.get("thread_spawn")).and_then(|s| str_of(s, "parent_thread_id"));
+    let root = str_of(meta, "session_id").filter(|s| Some(*s) != str_of(meta, "id"));
+    Some(root.or(str_of(meta, "parent_thread_id")).or(parent).unwrap_or_default().to_string())
+}
+
 fn codex_info(file: &Path, account: &str) -> Option<SessionInfo> {
     let meta_fs = fs::metadata(file).ok()?;
     let (head, tail, size) = head_tail(file, CODEX_HEAD)?;
@@ -706,6 +730,7 @@ fn codex_info(file: &Path, account: &str) -> Option<SessionInfo> {
         updated_at: updated.unwrap_or_else(|| iso(mtime_ms(&meta_fs))),
         last_message: last_msg.map(|(_, t)| one_line(&t, RAW_TEXT)),
         size_bytes: size,
+        part_of: meta.and_then(codex_part_of),
     })
 }
 
@@ -723,6 +748,37 @@ fn codex_titles(dir: &Path) -> HashMap<String, String> {
         false
     });
     titles
+}
+
+/// What a subagent told the session that started it: who it was, and what it said. Codex writes it among the
+/// messages (codex.ts heardFrom), Claude Code in a notice when one in the background is done.
+pub fn heard_from(agent: Agent, line: &Value) -> Option<(String, String)> {
+    static NOTICE: OnceLock<Regex> = OnceLock::new();
+    static WHO: OnceLock<Regex> = OnceLock::new();
+    if agent == Agent::Claude {
+        let text = line.get("message").and_then(|m| str_of(m, "content")).filter(|t| str_of(line, "type") == Some("user") && t.starts_with("<task-notification>"))?;
+        let said = re(&NOTICE, r"<result>([\s\S]*)</result>").captures(text)?;
+        let who = re(&WHO, r#"<summary>Agent "([^\n]*)" [^\n"]*</summary>"#).captures(text).map_or(String::new(), |c| c[1].to_string());
+        return Some((who, said[1].to_string()));
+    }
+    let p = line.get("payload").filter(|_| agent == Agent::Codex && str_of(line, "type") == Some("response_item"))?;
+    let text = text_of(p.get("content").unwrap_or(&Value::Null));
+    match str_of(p, "type")? {
+        "agent_message" => {
+            let said = text.split_once("\nPayload:\n").map_or(text.as_str(), |(_, s)| s);
+            (!trim(said).is_empty()).then(|| (str_of(p, "author").unwrap_or_default().to_string(), said.to_string()))
+        }
+        "message" if str_of(p, "role") == Some("user") => {
+            let body = trim(&text).strip_prefix("<subagent_notification>")?.strip_suffix("</subagent_notification>")?;
+            let j: Value = serde_json::from_str(body).ok()?;
+            let said = match &j["status"] {
+                Value::Object(o) => o.values().next().map(crate::js::string_of)?,
+                other => crate::js::string_of(other),
+            };
+            Some((str_of(&j, "agent_path").unwrap_or_default().to_string(), said))
+        }
+        _ => None,
+    }
 }
 
 fn codex_said(line: &Value) -> Option<Said> {

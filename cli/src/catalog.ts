@@ -22,7 +22,7 @@ interface Shelf {
 const fromAddons = (): Shelf[] => addonsWithSessions().map((agent) => ({ agent, name: 'default', dir: path.join(addonHome(agent), 'sessions') }));
 
 /** Raised with what is read of a session, so that each is read again; FORMAT in cli/native/src/catalog.rs. */
-const CACHE_FORMAT = 2;
+const CACHE_FORMAT = 3;
 
 interface CacheEntry {
   format: number;
@@ -41,7 +41,17 @@ function cacheFile() {
  * path, size and mtime, so repeated runs only re-read files that changed. The
  * native upload shares it, and needs titles longer than they are shown (RAW_TEXT).
  */
-export function listSessions(accounts: Shelf[] = [...listAccounts(), ...fromAddons()]): Entry[] {
+export function listSessions(accounts?: Shelf[]): Entry[] {
+  return assignShortIds(transcripts(accounts).filter((i) => i.partOf === undefined));
+}
+
+/** The transcripts of the subagents that worked for this session, where its agent keeps them among the sessions. */
+export function partsOf(e: SessionInfo): string[] {
+  return transcripts().filter((i) => i.partOf === e.nativeId && i.agent === e.agent && i.account === e.account).map((i) => i.path);
+}
+
+/** Every transcript, a subagent's too. */
+function transcripts(accounts: Shelf[] = [...listAccounts(), ...fromAddons()]): SessionInfo[] {
   let saved = '';
   let cache: Record<string, CacheEntry> = {};
   try {
@@ -61,8 +71,7 @@ export function listSessions(accounts: Shelf[] = [...listAccounts(), ...fromAddo
       /* read-only state dir: run without a cache */
     }
   }
-  infos.sort((x, y) => (y.updatedAt ?? '').localeCompare(x.updatedAt ?? ''));
-  return assignShortIds(infos);
+  return infos.sort((x, y) => (y.updatedAt ?? '').localeCompare(x.updatedAt ?? ''));
 }
 
 function listWithCache(acct: Shelf, cache: Record<string, CacheEntry>, next: Record<string, CacheEntry>): SessionInfo[] {
