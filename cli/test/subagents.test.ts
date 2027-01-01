@@ -72,6 +72,9 @@ test('what is a part of a session, and of which', () => {
   assert.equal(part(spawned(ROOT)), ROOT, 'an older version, which names only the parent');
   assert.equal(part({ session_id: ROOT, source: { subagent: { other: 'guardian' } } }), ROOT);
   assert.equal(part({ session_id: ROOT, source: { internal: 'guardian' }, thread_source: 'guardian_review' }), ROOT);
+  const guardian = { source: { subagent: { other: 'guardian' } }, thread_source: 'guardian_review', originator: 'codex_vscode' };
+  assert.equal(part({ session_id: uuid(9), parent_thread_id: ROOT, ...guardian }), ROOT, "Codex 0.177's review of an approval");
+  assert.equal(part({ parent_thread_id: ROOT, ...guardian }), ROOT, 'without a session_id too');
   assert.equal(part({ source: { subagent: 'review' } }), '', 'it does not say whose');
   // The person's own: each start, and a fork they made.
   for (const source of ['cli', 'vscode', 'exec', 'mcp', { custom: 'x' }]) assert.equal(part({ session_id: uuid(9), source }), undefined);
