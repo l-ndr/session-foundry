@@ -17,7 +17,7 @@ a { color: var(--green); text-underline-offset: 3px; }
 
 header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 24px;
   background: var(--paper); border-bottom: 1px solid var(--line); }
-header a { text-decoration: none; }
+header a { text-decoration: none; } header nav { display: flex; gap: 4px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; letter-spacing: -.03em; color: var(--ink); }
 .brand span { color: var(--faint); font-weight: 400; }
 
@@ -54,7 +54,7 @@ blockquote p { margin: 10px 0; }
 .table { overflow-x: auto; margin: 0 0 20px; }
 table { border-collapse: collapse; width: 100%; font-size: 15px; }
 th, td { padding: 9px 14px 9px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
-footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; }
+footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; display: flex; justify-content: space-between; gap: 20px; }
 
 @media (max-width: 860px) {
   .page { display: block; }
@@ -65,6 +65,7 @@ footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line);
   header, main { padding-left: 20px; padding-right: 20px; }
   main { padding-top: 28px; }
   h1 { font-size: 34px; }
-  td { min-width: 130px; }
+  td { min-width: 110px; } td code { overflow-wrap: anywhere; }
+  header nav a:first-child { display: none; }
 }
 @media print { header, aside, .menu, footer { display: none; } .page { display: block; } }
