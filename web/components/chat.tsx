@@ -122,13 +122,13 @@ export function Talk({ items, sent, machine, offline, more, working }: { items: 
   ].toSorted((a, b) => a.at - b.at);
   return <ol className="talk">{more}{all.map((i) => i.node)}{working || (
     <Soon sent={sent} heard={items.findLast((i) => i.mine === undefined)?.at}>
-      <li className="theirs now" role="status"><span /><div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>What it does next shows here within a minute</span></div></li>
+      <li className="theirs now" role="status"><span /><div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{sent.far ? 'Its reply shows here within 5 minutes. Attach shows it now.' : 'Its reply shows here in a moment.'}</span></div></li>
     </Soon>
   )}</ol>;
 }
 
-/** A machine reports within this long; after that the page has what the session did, or it did nothing. */
-const SOON_MS = 90_000;
+/** Every reply is uploaded within this long (sf's WORK_EVERY_MS, and a minute to get there); after that the page has it, or there is none. */
+const SOON_MS = 6 * 60_000;
 
 /** After a message was taken, until its machine reports what came of it: the page would look as if nothing happened. `heard`: when the agent last said something. */
 export function Soon({ sent, heard = 0, children }: { sent: SentBox; heard?: number; children: ReactNode }) {
@@ -173,9 +173,21 @@ export function Fate({ n, sent, machine, offline }: { n: Note; sent: SentBox; ma
   );
 }
 
-/** The box to write in. Enter sends; on a touch keyboard it is a new line, as in any chat. */
-export function Composer({ sent, placeholder, children, small }: { sent: SentBox; placeholder: string; children?: ReactNode; small?: boolean }) {
+/** What is typed but not sent, kept in this tab: going to look something up, or the session moving on, must not lose it. */
+function useDraft(session: string) {
+  const key = `draft:${session}`;
   const [words, setWords] = useState('');
+  useEffect(() => setWords(sessionStorage.getItem(key) ?? ''), [key]);
+  return [words, useCallback((now: string) => {
+    setWords(now);
+    if (now) sessionStorage.setItem(key, now);
+    else sessionStorage.removeItem(key);
+  }, [key])] as const;
+}
+
+/** The box to write in. Enter sends; on a touch keyboard it is a new line, as in any chat. */
+export function Composer({ session, sent, placeholder, children, small }: { session: string; sent: SentBox; placeholder: string; children?: ReactNode; small?: boolean }) {
+  const [words, setWords] = useDraft(session);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = field.current!;

@@ -177,7 +177,7 @@ export function Chat({ session, machine, offline, agent, waits, needs, sample, i
         <Scroll><Talk items={items} sent={box} machine={machine} offline={offline} more={more} working={working} /></Scroll>
         <footer>
           {waits && <Prompt key={needs} session={session} agent={agent} sample={sample === undefined ? undefined : needs ?? ''} />}
-          <Composer sent={box} placeholder={waits ? `Answer ${agent}` : `Message ${agent}`}>
+          <Composer session={session} sent={box} placeholder={waits ? `Answer ${agent}` : `Message ${agent}`}>
             <button type="button" className="tool" title="Its own screen, live, to type in" onClick={() => void start()}><Icon name="agent" />Attach</button>
           </Composer>
         </footer>

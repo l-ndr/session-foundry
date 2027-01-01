@@ -11,7 +11,7 @@ import { Icon } from '@/components/icons';
 import { Prose } from '@/components/prose';
 import { Scroll } from '@/components/scroll';
 import { plainLine } from '@/lib/markdown';
-import { agentName, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
+import { agentName, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf, titleOf, upper } from '@/lib/format';
 import { conversation, didLine, toolLine } from '@/lib/talk';
 import { DEMO, demoScreen } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
@@ -39,7 +39,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const [{ id }, { before, doc }] = await Promise.all([params, searchParams]);
   if (doc) return { title: fileName(doc) };
   // The page says what went wrong.
-  return { title: (await shownBy(id, before).catch(() => null))?.session.title || 'Session' };
+  const shown = await shownBy(id, before).catch(() => null);
+  return { title: shown ? titleOf(shown.session) : 'Session' };
 }
 
 export default kept(async function SessionPage({ params, searchParams }: Props) {
@@ -74,7 +75,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   const last = talk.findLast((e) => e.kind === 'said');
   // A prompt, and what Claude Code says it needs, are not in the reply itself.
   const needs = waits && s.progress?.needs && !(last?.kind === 'said' && plainLine(last.text).includes(plainLine(s.progress.needs))) ? s.progress.needs : undefined;
-  if (needs) talk.push({ kind: 'said', key: 'needs', role: 'assistant', text: needs, ts: null });
+  if (needs) talk.push({ kind: 'said', key: 'needs', role: 'assistant', text: upper(needs), ts: null });
 
   const items: Item[] = talk.map((e, i) => {
     const at = e.ts ? Date.parse(e.ts) : Math.max(Date.parse(s.updated_at), Date.parse(last?.ts ?? s.updated_at));
@@ -115,8 +116,8 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
     <li className="theirs now">
       <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
       <div>
-        {works ? <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div> : <p>{step}. Its turn is over, and it goes on by itself once that is done.</p>}
-        {!LOCAL && shown.seen_at && <div className="said-by">{s.machine} reported this <Ago at={shown.seen_at} />. Anything new shows within a minute.</div>}
+        {works ? <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div> : <p>Its turn is over, and it goes on by itself once this is done: {step}</p>}
+        {!LOCAL && shown.seen_at && <div className="said-by">{online ? `${s.machine} reports every minute.` : <>{s.machine} is offline. It last reported <Ago at={shown.seen_at} />.</>}</div>}
       </div>
     </li>
   );
@@ -127,11 +128,11 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
           <header>
             <Link href={back[0]} className="chat-back" aria-label={`Back to ${back[1]}`}><Icon name="back" /></Link>
             <div className="grow">
-              <h1 dir="auto">{s.title || 'Untitled session'}</h1>
+              <h1 dir="auto">{titleOf(s)}</h1>
               <p className="where">
                 <span className={`agent ${s.agent}`}><AgentMark agent={s.agent} />{agent}</span>
                 <span>{s.machine}{online === false && ', offline'}</span>
-                {s.folder && <span title={s.folder}>{repoOf(s.folder)}{s.branch && s.branch !== 'main' && `, ${s.branch}`}</span>}
+                {s.folder && <span title={s.folder}>{repoOf(s.folder)}{s.branch && !['main', 'HEAD'].includes(s.branch) && `, ${s.branch}`}</span>}
                 {s.owner && <span>{person}</span>}
               </p>
             </div>
