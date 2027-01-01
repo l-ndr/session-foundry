@@ -192,11 +192,12 @@ This machine:
   sf sync [--dry-run]         upload this machine's sessions now, with secrets taken out (--dry-run: say
                               what would upload). A session waits if sf can't read its folder's .env
                               files, or sees a secret in the folder's path
-  sf sync <link or id> [--account <name>] [--json]
+  sf sync <link or id> [--account <name>] [--name <title>] [--json]
                               copy a Claude cloud session in, such as a project's thread, by its
                               claude.ai/code link; again adds what is new. It uses Claude Code here,
                               signed in to the account that has it, and none of your plan. Of a
-                              long one that Claude Code summarized, it gets only what came after
+                              long one that Claude Code summarized, it gets only what came after,
+                              and not its title: --name gives it one
   sf sync on|off              keep syncing in the background, or stop. Remote control needs it. On a
                               machine with no scheduler, on keeps running in the terminal
   sf sync set [transcripts|files on|off] [--json]
@@ -340,7 +341,7 @@ const TEAM_LS = ['team', 'who', 'on', 'unused', 'json'];
  */
 const SUBCOMMAND_FLAGS: Record<string, Record<string, string[]>> = {
   accounts: { '': ['json', 'all'], add: ['dir', 'on', ...REMOTE_WAIT], login: ['on', 'code', ...REMOTE_WAIT], rename: ['on', ...REMOTE_WAIT], rm: ['on', ...REMOTE_WAIT] },
-  sync: { '': ['dry-run', 'account', 'json'], on: [], off: [], set: ['json'], allow: ['remove'], prune: ['dry-run', 'yes', 'json'] },
+  sync: { '': ['dry-run', 'account', 'name', 'json'], on: [], off: [], set: ['json'], allow: ['remove'], prune: ['dry-run', 'yes', 'json'] },
   skills: { '': ['json'], show: ['json'], save: ['json', 'base'], rm: ['json'], restore: ['json'] },
   trust: { '': ['json'], machine: [], browser: [], app: [], token: ['project', 'action'], recovery: [], rm: [] },
   addons: { '': ['json'], add: [], rm: [] },

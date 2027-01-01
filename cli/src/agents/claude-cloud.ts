@@ -7,7 +7,7 @@ import { SHELL_TOOL, type SfEvent } from '../model.js';
 import { program } from '../program.js';
 import { redact } from '../sync/redact.js';
 import type { Api } from '../sync/api.js';
-import { cloudId, envWith, parseLines, truncateMiddle } from '../util.js';
+import { cloudId, envWith, parseLines, textOf, truncateMiddle } from '../util.js';
 import { claudeCopy, claudeFiles, claudeTell, parseClaude, unwrapPrompt } from './claude.js';
 
 /**
@@ -66,7 +66,7 @@ export function tellCloud(a: Account, thread: string, text: string): string {
  * Of a session that got so long that Claude Code summarized it, only what came after is given: `from` is when that starts.
  * The copy it leaves among this machine's sessions is removed, as it would be one more each time.
  */
-export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string; from?: string } {
+export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string; from?: string; title?: string } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-cloud-'));
   try {
     const launch = claudeCopy(a.dir, asSession(thread));
@@ -84,7 +84,7 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
       const lines = parseLines(readFileSync(file, 'utf8'));
       const events = cloudConversation(lines);
       const from = lines.some((e) => e?.subtype === 'compact_boundary') ? events.find((e) => e.ts)?.ts : undefined;
-      return { events, left: cloudId(machineId, 'claude', a.name, id), from };
+      return { events, left: cloudId(machineId, 'claude', a.name, id), from, title: cloudTitle(lines) };
     } finally {
       rmSync(file, { force: true });
       rmSync(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
@@ -100,23 +100,57 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
   }
 }
 
-/** The tool a project's thread speaks to its person with; what it says as plain text, nobody is shown. */
+/** The tool a project's thread speaks to its person with. */
 const POSTS = 'mcp__hearthbot__post_message';
 
 /** Said there by the person or the agent: a synthetic line and the summary of a long session are Claude Code's own, though marked like the rest. */
 const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' || e.type === 'assistant') && e.message?.model !== '<synthetic>' && !e.isCompactSummary;
 
+/**
+ * The person's own words in a line that another thread of the project, or its chat, passed on: Claude Code marks
+ * the line as context, or keeps it beside the turn it came into. Older ones say only whose message it was.
+ * Each is told once, however often it is passed on.
+ */
+function passedOn(e: any, told: Set<string>): any {
+  const rows = (e?.hearthRelayRows ?? e?.attachment?.hearthRelayRows ?? []).filter((r: any) => (r?.own_words ?? r?.author_kind === 'owner') && typeof r.text === 'string' && !told.has(r.id));
+  if (!rows.length) return e;
+  for (const r of rows) told.add(r.id);
+  return { ...e, type: 'user', isMeta: undefined, message: { role: 'user', content: rows.map((r: any) => r.text).join('\n\n') } };
+}
+
 /** What was said and done in the cloud, without the lines Claude Code adds when it copies a session here. */
 export function cloudConversation(lines: any[]): SfEvent[] {
-  let end = lines.length;
-  while (end && !fromCloud(lines[end - 1])) end--;
-  // The others keep their place, as what follows them names them.
-  const said = lines.slice(0, end).map((e) => (fromCloud(e) ? e : { ...e, isMeta: true }));
-  return parseClaude(said).events.flatMap((e): SfEvent[] => {
-    if (e.kind === 'message' && e.role === 'user') return [{ ...e, text: unwrapPrompt(e.text) }];
+  const told = new Set<string>();
+  const all = lines.map((e) => passedOn(e, told));
+  let end = all.length;
+  while (end && !fromCloud(all[end - 1])) end--;
+  const out: SfEvent[] = [];
+  let posted = false;
+  // In the order of the file: the cloud writes some lines before the ones they follow, and has no other branches.
+  for (const e of parseClaude(all.slice(0, end).filter(fromCloud), '', true).events) {
+    if (e.kind === 'message' && e.role === 'user') {
+      if (e.text.startsWith('<task-notification>')) continue; // a notice, which nobody wrote
+      posted = false;
+      out.push({ ...e, text: unwrapPrompt(e.text) });
+      continue;
+    }
     const text = e.kind === 'tool_call' && e.name === POSTS ? (e.input as any)?.text : undefined;
-    return typeof text === 'string' && text ? [{ kind: 'message', role: 'assistant', text, ts: e.ts }] : [e];
-  });
+    if (typeof text === 'string' && text) {
+      posted = true;
+      out.push({ kind: 'message', role: 'assistant', text, ts: e.ts });
+    } else if (!posted || e.kind !== 'message') out.push(e); // after a post, plain text is a note to itself, and would stand as the answer
+  }
+  return out;
+}
+
+/** The name of a project's thread, which it is told as it starts, so a copy from after a summary may lack it. */
+export function cloudTitle(lines: any[]): string | undefined {
+  for (const e of lines) {
+    const text = e?.type === 'user' && e.isMeta ? textOf(e.message?.content) : '';
+    const title = text.trimStart().startsWith('<session-context') && /^\W*Thread title: "(.+?)"/m.exec(text)?.[1];
+    if (title) return title;
+  }
+  return undefined;
 }
 
 /** Events as Claude Code's telemetry has them, which is what the provider saves a cloud session from. */
@@ -138,10 +172,11 @@ export function asTelemetry(thread: string, events: SfEvent[]): Record<string, s
   });
 }
 
-/** Saves a copy's events. Secrets are taken out here first, and before anything is shortened: half of one matches no rule. */
-export async function saveCloud(api: Api, thread: string, events: SfEvent[]): Promise<void> {
+/** Saves a copy's events, and its name if that is known. Secrets are taken out here first, and before anything is shortened: half of one matches no rule. */
+export async function saveCloud(api: Api, thread: string, events: SfEvent[], title?: string): Promise<void> {
   // In the order of their times, as the provider takes nothing older than what it has.
   const records = asTelemetry(thread, redact(events)).sort((x, y) => Date.parse(x['event.timestamp']) - Date.parse(y['event.timestamp']));
+  if (title && records.length) records[0]['sf.title'] = redact([title])[0];
   for (let from = 0; from < records.length; ) {
     let to = from;
     // Never cut between two of one time: the second would look like one the provider has.

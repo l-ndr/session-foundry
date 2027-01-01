@@ -15,7 +15,7 @@ mkdirSync(path.join(dir, 'projects'), { recursive: true });
 mkdirSync(bin);
 Object.assign(process.env, { SF_HOME_OVERRIDE: tmp, SF_STATE_DIR: path.join(tmp, 'state'), SF_CREDSTORE: 'file', FAKE: tmp, PATH: `${bin}${path.delimiter}${process.env.PATH}` });
 delete process.env.CLAUDE_CONFIG_DIR;
-const { asTelemetry, cloudConversation, cloudThread, copyCloud, saveCloud, tellCloud } = await import('../src/agents/claude-cloud.js');
+const { asTelemetry, cloudConversation, cloudThread, cloudTitle, copyCloud, saveCloud, tellCloud } = await import('../src/agents/claude-cloud.js');
 const { cloudEvents } = await import('../../providers/supabase/functions/sf-api/index.js');
 
 const THREAD = 'cse_01AbCdEfGh23456789';
@@ -65,10 +65,31 @@ test('a long copy goes in parts, never cut between two events of one time', { sk
   const secret = ['ghp', 'a1B2c3D4'.repeat(4) + 'e5F6'].join('_');
   const events = [0, 1, 2, 2, 3].map((s, i) => ({ kind: 'message' as const, role: 'user' as const, text: `${i} ${i ? 'word '.repeat(110_000) : secret}`, ts: at(s) }));
   const sent: any[] = [];
-  await saveCloud({ call: async (op: string, body: any) => (assert.equal(op, 'telemetry'), sent.push(body), {}) } as any, THREAD, events);
+  await saveCloud({ call: async (op: string, body: any) => (assert.equal(op, 'telemetry'), sent.push(body), {}) } as any, THREAD, events, `Keys ${secret}`);
   const parts = sent.map((b) => b.resourceLogs[0].scopeLogs[0].logRecords.map((r: any) => r.attributes.find((a: any) => a.key === 'prompt').value.stringValue));
   assert.deepEqual(parts.map((p) => p.map((t: string) => t[0]).join('')), ['0123', '4']);
+  assert.match(sent[0].resourceLogs[0].scopeLogs[0].logRecords[0].attributes.find((a: any) => a.key === 'sf.title').value.stringValue, /^Keys /);
   assert.ok(!JSON.stringify(sent).includes(secret), 'secrets are taken out before it leaves');
+});
+
+test("a copy tells what the person wrote elsewhere for it, and neither notices nor what the thread said to itself", () => {
+  const row = (id: string, text: string, own_words = true) => ({ id, text, own_words });
+  const said = (text: string, s: number) => line('assistant', [{ type: 'text', text }], s);
+  const post = (text: string, s: number) => line('assistant', [{ type: 'tool_use', id: `p${s}`, name: 'mcp__hearthbot__post_message', input: { text } }], s);
+  const lines = [
+    line('user', '<session-context nonce="x">\nThread title: "Fix the login"\n</session-context>', 0, { isMeta: true }),
+    line('user', '<relay from="coordinator"><cited>fix it</cited><note>Start here.</note></relay>', 1, { isMeta: true, hearthRelayRows: [row('m1', 'fix it'), row('m2', 'a note', false)] }),
+    said('Looking.', 2),
+    { ...line('attachment', '', 3), message: undefined, attachment: { type: 'queued_command', prompt: '<relay/>', hearthRelayRows: [row('m1', 'fix it'), { id: 'm3', text: 'and the tests', author_kind: 'owner' }, { id: 'm4', text: 'noted', author_kind: 'agent' }] } },
+    post('Both are done.', 4),
+    said('Resolved the thread.', 5),
+    line('user', '<task-notification>\n<status>pending</status>\n</task-notification>', 6),
+    said('Nothing new.', 7),
+    line('user', '<relay from="thread"><note>Hello.</note></relay>', 8, { isMeta: true }),
+  ];
+  assert.deepEqual(cloudConversation(lines).map((e: any) => `${e.role}: ${e.text}`), ['user: fix it', 'assistant: Looking.', 'user: and the tests', 'assistant: Both are done.']);
+  assert.equal(cloudTitle(lines), 'Fix the login');
+  assert.equal(cloudTitle(LINES), undefined);
 });
 
 const posix = { skip: process.platform === 'win32' && 'the stand-in is a shell script' };

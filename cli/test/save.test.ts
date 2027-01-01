@@ -98,6 +98,9 @@ test('telemetry: what was said and which tools ran, of the main conversation onl
   assert.deepEqual([sent.source, sent.native, sent.events.length], ['cloud', 'cse_1', 5]);
   assert.ok(!JSON.stringify(sent).includes(secret));
   assert.equal(sent.events[1].step.input.command, 'make\ufffd', 'only what Postgres can keep');
+  assert.equal(sent.title, null, 'the database names it');
+  assert.equal((await post('/telemetry', logs({ 'event.name': 'user_prompt', prompt: 'hi', 'sf.title': `Fix ${secret}`, ...ts(6) }), token)).status, 200);
+  assert.match(saves().at(-1).title, /^Fix \[REDACTED/);
 });
 
 test('telemetry: answers the exporter understands', async () => {
