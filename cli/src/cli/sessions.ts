@@ -6,10 +6,12 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { readerOf, type Launch } from '../agents/index.js';
+import { findAccount } from '../accounts.js';
+import { cloudThread, copyCloud, saveCloud } from '../agents/claude-cloud.js';
 import { assignShortIds, listSessions, resolveSession, searchSessions, type Entry } from '../catalog.js';
 import { hasConsent, looksRunning, planFork, recordConsent, run, startFolder, type ForkOptions } from '../fork.js';
 import { AGENTS, isAgent, isSource, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
-import { dim, sessionRows, table } from '../render.js';
+import { dim, sessionRows, table, yellow } from '../render.js';
 import { trashSession, TRASH_DAYS } from '../trash.js';
 import { cloudId, isCloudId, makeStateDir, oneLine as oneLineCut, relativeTime, sfStateDir, shellQuote, stripControl as safe, writePrivate } from '../util.js';
 import { connect, type Connection } from '../sync/connect.js';
@@ -295,6 +297,8 @@ export async function everySession(withRemote: boolean, only?: Pick<LsIn, 'ids' 
 /** The session an id means, on any machine. An agent that watches a few asks again and again, so the whole list is the last resort. */
 export async function sessionById(id: string): Promise<Entry> {
   const conn = connect();
+  const thread = cloudThread(id);
+  if (thread) return (await savedThread(thread)) ?? die(`That cloud session is not in sf yet. Copy it in: sf sync ${shellQuote(id.trim())}`);
   const q = id.trim().toLowerCase();
   if (conn) {
     const cloud = isCloudId(q) ? q : shownCloudId(q);
@@ -309,6 +313,29 @@ export async function sessionById(id: string): Promise<Entry> {
     }
   }
   return findSession(await everySession(true), id);
+}
+
+/** A Claude cloud session as sf has it saved, if it has. */
+const savedThread = async (thread: string) => (await everySession(true, { native_id: thread })).find((e) => e.nativeId === thread);
+
+/** sf sync <link>: copies a Claude cloud session in, or what is new of one that is in already. */
+export async function syncCloud(id: string, v: Flags) {
+  const conn = requireConnection();
+  const thread = cloudThread(id) ?? cloudThread((await sessionById(id)).nativeId)
+    ?? die(`${safe(id)} is no cloud session. sf sync alone uploads this machine's sessions; sf sync <claude.ai/code link> copies a cloud one in.`);
+  if (!v.json) process.stderr.write(dim('Copying it with Claude Code; this takes a few seconds.\n'));
+  const { events, left, from } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
+  if (!events.length) die('Nothing was said in that session yet.');
+  const before = from && (await savedThread(thread))?.updatedAt;
+  const missingBefore = from && !(before && Date.parse(before) >= Date.parse(from)) ? from : undefined;
+  await saveCloud(conn.api, thread, events);
+  // The background upload may have met the copy before it was removed here.
+  await markDeleted(conn.api, left, true).catch(() => undefined);
+  const e = (await savedThread(thread)) ?? die('It was sent, but sf does not show it. If you removed it before, sf restore lists it.');
+  if (v.json) return printJson({ ...e, missingBefore });
+  process.stdout.write(`Saved as ${e.id}: ${safe(e.title ?? '(untitled)')}\n`);
+  process.stdout.write(dim(`sf show ${e.id} reads it, sf send ${e.id} "text" messages it, and sf sync ${e.id} brings in what is new.\n`));
+  if (missingBefore) process.stdout.write(yellow(`Claude Code had summarized this session, and gives only what was said since ${new Date(missingBefore).toLocaleString()}. ${before ? 'Some of what was said between the last copy and then may be missing.' : 'What came before is not here.'}\n`));
 }
 
 /** Looks up these sessions, by their ids in the cloud. */
@@ -355,7 +382,7 @@ export async function materialize(e: Entry): Promise<{ entry: Entry; saved?: SfS
 }
 
 export interface Status extends Pick<Entry, 'id' | 'machine' | 'agent' | 'account' | 'title' | 'cwd' | 'updatedAt'> {
-  /** Whether that machine checked in within the last 10 minutes; unset for this machine. */
+  /** Whether that machine checked in within the last 10 minutes; unset for this machine and for a cloud session. */
   online?: boolean;
   state: string;
   lastInput?: { text: string; ts?: string };
@@ -369,7 +396,7 @@ export interface Status extends Pick<Entry, 'id' | 'machine' | 'agent' | 'accoun
   /** The last successful upload; missing until the first one ends. */
   asOf?: string;
   ageSeconds?: number;
-  /** The command that opens it live in a terminal, for an agent to hand to the person. None for what an add-on brought, which is only read. */
+  /** The command that opens it live in a terminal, for an agent to hand to the person. None for what an add-on brought, which is only read, nor for a cloud session. */
   attach?: string;
   /** What a message sent now would meet: how soon it arrives, and whether a turn is in the way. Missing when not signed in, as sf send needs that. */
   expect?: Expect;
@@ -387,7 +414,7 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const out: Status = {
     id: e.id, machine: e.machine, agent: e.agent, account: e.account, title: e.title, cwd: e.cwd, state: e.state ?? 'idle', updatedAt: e.updatedAt,
     source: e.remoteId ? 'cloud' : 'local', ...(!e.remoteId && { asOf: nowIso, ageSeconds: 0 }),
-    ...(isAgent(e.agent) && { attach: `sf attach ${isCloudId(session) ? session : e.id}` }),
+    ...(isAgent(e.agent) && !cloudThread(e.nativeId) && { attach: `sf attach ${isCloudId(session) ? session : e.id}` }),
   };
   // Walk back only as far as the last prompt. Any earlier reply was to a different prompt.
   const last = (events: (Message | SfEvent)[]) => {
@@ -438,12 +465,15 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const [latest, { machines }] = await Promise.all([remoteLatest(conn.api, e), conn.api.call('machines', { ids: [e.machineId!], whose: 'all', fields: ['last_seen'] }), turn(conn, e.remoteId)]);
   last(latest);
   const machine = machines[0];
-  out.online = isOnline(machine?.last_seen);
+  const thread = cloudThread(e.nativeId);
+  if (!thread) out.online = isOnline(machine?.last_seen);
   if (e.syncedAt) {
     out.asOf = e.syncedAt;
     out.ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(e.syncedAt)) / 1000));
   }
   if (!isAgent(e.agent)) return out;
+  // On none of the user's machines: Claude Code takes the message there, and the answer comes with the next copy.
+  if (thread) return { ...out, expect: { pickupSeconds: 10, busy: false, text: `It should have the message within seconds. Its answer comes in with sf sync ${e.id}.` } };
   out.expect = expectReply({ machineName: e.machine, online: out.online, lastSeen: machine?.last_seen, state: e.state, stateAt: e.stateAt, updatedAt: e.updatedAt });
   if (out.state === 'waiting') await waits(conn, e.remoteId);
   return out;

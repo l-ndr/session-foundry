@@ -333,7 +333,7 @@ const WAKE = /^\s*<wake\b/;
 const WAKE_MESSAGE = /<message\b([^>]*)>([\s\S]*?)<\/message>/g;
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", amp: '&' })[n as string]!);
+  return text.replace(/&(lt|gt|quot|#34|apos|#39|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', '#34': '"', apos: "'", '#39': "'", amp: '&' })[n as string]!);
 }
 
 /** The person's words inside a wake envelope, or the text unchanged. */
@@ -441,6 +441,16 @@ export function claudeResume(configDir: string, sessionId: string, prompt?: stri
 
 export function claudeNew(configDir: string, prompt?: string, name?: string) {
   return { command: 'claude', args: [...(name ? ['--name', name] : []), ...asPrompt(prompt)], env: envFor(configDir) };
+}
+
+/** Gives a cloud session a message (stdin, as others can read a command line) and ends. */
+export function claudeTell(configDir: string, session: string) {
+  return { command: 'claude', args: ['-p', '--cloud', session, '--output-format', 'json'], env: envFor(configDir) };
+}
+
+/** Copies a cloud session here as a new one. /cost is answered without the model, so a copy uses none of the plan. */
+export function claudeCopy(configDir: string, session: string) {
+  return { command: 'claude', args: ['--teleport', session, '-p', '/cost', '--output-format', 'json'], env: envFor(configDir) };
 }
 
 export function claudeLogin(configDir: string) {
