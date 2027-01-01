@@ -4668,8 +4668,10 @@ grant execute on function public.app_asked(text) to authenticated;
 -- have been taken back, if its session was killed: it counts for two hours, or ten minutes when its machine,
 -- which looks every minute, sees no turn (movedAt in cli/src/sync/progress.ts).
 drop function if exists public.app_state(text, timestamptz, timestamptz);
+-- Without a search_path of its own, so that Postgres puts it into the query: called for each of a
+-- person's sessions, it took most of the time of every read of the app. It names every function it calls in full.
 create or replace function public.app_state(state text, state_at timestamptz, progress_at timestamptz, progress text) returns text
-language sql stable security invoker set search_path = '' as $$
+language sql stable security invoker as $$
   select case
     when progress like '%"needs":%' and public.app_asked(progress) > now() - interval '7 days' then 'waiting'
     when state not in ('waiting','running') and state_at >= progress_at then state
