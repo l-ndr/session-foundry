@@ -26,7 +26,7 @@
 //! readers then take the session as waiting (app_state in schema.sql).
 
 use crate::agents::{iso, mtime_ms, Agent, SessionInfo, whole_words, RAW_TEXT};
-use crate::catalog::list_sessions;
+use crate::catalog::{follow, list_sessions};
 use crate::crypto::{plain_text, sha256_hex};
 use crate::engine::{cloud_id, lines_between};
 use crate::js::{one_line, str_of, text_of, truthy};
@@ -598,14 +598,19 @@ pub fn look() -> Option<Look> {
         state.clear(); // what was sent, was sent as another machine: its rows aren't this one's
     }
     let since = state.get("at").and_then(Value::as_f64).unwrap_or(started - RECENT_MS);
-    let uploaded = crate::engine::load_state();
+    let mut uploaded = crate::engine::load_state();
     let mut env: Option<bool> = None;
     let mut look = Look { changes: vec![], seen: vec![], state, machine, since, started, new: false, failure: None, _lock };
     let accounts = list_accounts();
     let (says, kept) = agent_says(&accounts);
     let (nothing, closed) = (Says::default(), Says { quiet: true, ..Says::default() });
     let now = iso(started);
-    for e in list_sessions(&accounts) {
+    let sessions = list_sessions(&accounts);
+    follow(&mut uploaded, &sessions);
+    if let Some(seen) = look.state.get_mut("sessions").and_then(Value::as_object_mut) {
+        follow(seen, &sessions);
+    }
+    for e in sessions {
         // What an add-on read is never at work.
         if matches!(e.agent, Some(Agent::Addon(_))) {
             continue;

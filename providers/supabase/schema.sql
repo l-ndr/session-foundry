@@ -3739,17 +3739,21 @@ end $$;
 
 -- A batch of sessions with what was said in them. One statement a table for all of them: session by session is
 -- several times slower. It is one transaction, so nobody reads a record before its content.
+-- `kept` has the rows that come, to look each up at once: joined with them instead, Postgres may compare every row
+-- there with every one that comes, which for a large session takes longer than a request may.
 create or replace function public.sf_call_store(items jsonb) returns void
 language plpgsql security invoker set search_path = '' as $$
-declare me uuid := (select auth.uid()); ids text[] := array(select x -> 'record' ->> 'id' from jsonb_array_elements(items) x);
+declare
+  me uuid := (select auth.uid()); ids text[] := array(select x -> 'record' ->> 'id' from jsonb_array_elements(items) x);
+  kept jsonb := (select coalesce(jsonb_object_agg(concat_ws(' ', kind, x -> 'record' ->> 'id', (i ->> 'seq')::integer), true), '{}')
+    from jsonb_array_elements(items) x, unnest(array['messages', 'steps']) kind, jsonb_array_elements(x -> kind) i);
 begin
   perform public.sf_call_records(items, true);
   delete from public.sf_messages m
     using (select x -> 'record' ->> 'id' as id, coalesce((x #>> '{replace,messages,from}')::integer, 0) as a, (x #>> '{replace,messages,to}')::integer as b
       from jsonb_array_elements(items) x where jsonb_typeof(x #> '{replace,messages}') = 'object') r
     where m.session_id = r.id and m.session_id = any (ids) and m.owner_id = me and m.seq >= r.a and (r.b is null or m.seq < r.b)
-      and not exists (select 1 from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'messages') i
-        where x -> 'record' ->> 'id' = m.session_id and (i ->> 'seq')::integer = m.seq);
+      and not kept ? ('messages ' || m.session_id || ' ' || m.seq);
   insert into public.sf_messages as m (session_id, seq, body)
     select x -> 'record' ->> 'id', (i ->> 'seq')::integer, i ->> 'body' from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'messages') i order by 1, 2
     on conflict (session_id, seq) do update set body = excluded.body where m.body is distinct from excluded.body;
@@ -3757,8 +3761,7 @@ begin
     using (select x -> 'record' ->> 'id' as id, coalesce((x #>> '{replace,steps,from}')::integer, 0) as a, (x #>> '{replace,steps,to}')::integer as b
       from jsonb_array_elements(items) x where jsonb_typeof(x #> '{replace,steps}') = 'object') r
     where t.session_id = r.id and t.session_id = any (ids) and t.owner_id = me and t.seq >= r.a and (r.b is null or t.seq < r.b)
-      and not exists (select 1 from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'steps') i
-        where x -> 'record' ->> 'id' = t.session_id and (i ->> 'seq')::integer = t.seq);
+      and not kept ? ('steps ' || t.session_id || ' ' || t.seq);
   insert into public.sf_steps as t (session_id, seq, turn, body)
     select x -> 'record' ->> 'id', (i ->> 'seq')::integer, (i ->> 'turn')::integer, i ->> 'body' from jsonb_array_elements(items) x, jsonb_array_elements(x -> 'steps') i order by 1, 2
     on conflict (session_id, seq) do update set turn = excluded.turn, body = excluded.body where (t.turn, t.body) is distinct from (excluded.turn, excluded.body);

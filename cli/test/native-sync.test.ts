@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -659,6 +659,34 @@ test('a lock whose run is gone is taken over though its number belongs to anothe
     for (const f of locks) assert.equal(existsSync(f), false);
   } finally {
     srv.close();
+  }
+});
+
+test('a transcript its agent moved goes on where it was, and is not uploaded again from its start', { skip }, async () => {
+  const fake = fakeSupabase();
+  const server = await serve(fake);
+  const { file } = sessions();
+  const moved = path.join(home, '.claude', 'projects', '-home-dev-acme-app--claude-worktrees-next', path.basename(file));
+  const dir = path.join(tmp, 'state-moved');
+  const go = (env = {}) => runBin([dir], { SF_SERVICE: '1', SHELL: '/bin/sh', HOME: home, ...env });
+  try {
+    state(dir, server.url, 'm-1', 'off');
+    await go();
+    const row = () => fake.tables.sf_sessions.find((r: any) => r.agent === 'claude');
+    const before = { lines: row().line_count, sent: fake.requests.length };
+    mkdirSync(path.dirname(moved), { recursive: true });
+    renameSync(file, moved);
+    appendFileSync(moved, JSON.stringify({ type: 'user', uuid: 'moved', parentUuid: 'zz', message: { role: 'user', content: 'on from the worktree' }, timestamp: new Date().toISOString() }) + '\n');
+    await go({ SF_PROGRESS: '1' });
+    assert.ok(row().progress_at, 'how far it is, is told from the new path too');
+    await go();
+    assert.equal(row().line_count, before.lines + 1);
+    const sent = fake.requests.slice(before.sent).filter((r) => r.url.endsWith('/store_write')).flatMap((r) => r.body.sessions);
+    assert.deepEqual(sent.map((s: any) => [s.replace, s.messages.length]), [[undefined, 1]], 'only the new line');
+    for (const f of ['sync-state.json', 'progress-state.json']) assert.ok(!readFileSync(path.join(dir, f), 'utf8').includes(JSON.stringify(file)), `${f} has it once`);
+  } finally {
+    rmSync(path.dirname(moved), { recursive: true, force: true });
+    server.close();
   }
 });
 
