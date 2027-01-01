@@ -320,8 +320,8 @@ pub fn run(handoff: Handoff) {
             next_at("beat", now_ms() + BEAT_EVERY_MS);
         }
         drop(lock);
-        // A session that just began goes up now, so it shows as active within a minute or two.
-        if !look && !peeking && !(progressing && outcome == progress::Outcome::NewSession) {
+        // A session that just began goes up now, so it shows as active within a minute or two, and so does a reply.
+        if !look && !peeking && outcome != progress::Outcome::TurnEnded && !(progressing && outcome == progress::Outcome::NewSession) {
             if waiting == Some(true) && !listening {
                 peek(handoff, waiting);
             }

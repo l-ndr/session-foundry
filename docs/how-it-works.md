@@ -28,8 +28,8 @@ Secrets are removed on your machine before anything is uploaded. The agent's
 thinking and the contents of files it reads are only in whole transcripts.
 
 The first row is enough to list, read, search and fork a session from any
-machine. A session at work is uploaded as it goes, at most every 5 minutes, and
-only what is new.
+machine. A session at work is uploaded as it goes, at most every 5 minutes, and its
+reply within about a minute of the end of its turn; only what is new.
 
 **Whole transcripts** are compressed, without the parts nobody needs to read or
 resume them. One over 100 MB stays on its machine, so that a runaway session
@@ -74,8 +74,8 @@ come in through sf's API instead: see
 
 Your system's scheduler (launchd, systemd or Task Scheduler) starts `sf-check`,
 a small native program, every minute. It looks at file dates and ends within a
-few milliseconds. When something changed, it uploads it, at most every 5
-minutes. It also reports every 5 minutes that the machine is on and how busy it
+few milliseconds. When something changed, it uploads it: at the end of a
+turn, else at most every 5 minutes. It also reports every 5 minutes that the machine is on and how busy it
 is. After 10 minutes without a report, `sf machines` shows the machine offline.
 `sf status` dates the conversation by its last successful upload.
 
