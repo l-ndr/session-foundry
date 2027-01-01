@@ -1109,6 +1109,23 @@
         }
       }
     },
+    "/app_projects": {
+      "post": {
+        "operationId": "app_projects",
+        "x-group": "pages for the web app",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppProjectsIn" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AppProjectsOut" } } }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/mcp": {
       "post": {
         "operationId": "mcp",
@@ -2309,6 +2326,30 @@
           "id": { "$ref": "#/components/schemas/Id" },
           "limit": { "type": "integer" },
           "before": { "type": "integer" }
+        }
+      },
+      "AppProjectsIn": { "type": "object", "properties": { "key": { "type": "string" } } },
+      "AppProject": {
+        "type": "object",
+        "required": [ "key", "claude", "sessions", "waiting", "running", "updated_at" ],
+        "description": "The Claude project that copied threads are of (`claude`), or a folder by its name.",
+        "properties": {
+          "key": { "type": "string" },
+          "name": { "type": [ "string", "null" ] },
+          "claude": { "type": "boolean" },
+          "sessions": { "type": "integer" },
+          "waiting": { "type": "integer" },
+          "running": { "type": "integer" },
+          "updated_at": { "$ref": "#/components/schemas/Time" }
+        }
+      },
+      "AppProjectsOut": {
+        "type": "object",
+        "required": [ "projects" ],
+        "description": "Without `key`, all of them, the latest first; with it, that one and its newest sessions.",
+        "properties": {
+          "projects": { "type": "array", "items": { "$ref": "#/components/schemas/AppProject" } },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/Doc" } }
         }
       },
       "AppActivityIn": { "type": "object", "properties": {} },

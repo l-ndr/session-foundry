@@ -18,6 +18,12 @@ sf has a dashed outline and says who sent it. A session has the name that
 | **In the background** | Its turn is over, but a command or a subagent it started still runs. It goes on by itself. |
 | No word | Nothing of it runs. |
 
+**Projects**, in the sidebar, groups your sessions by the folder they work in, by its name, on all your
+machines; Claude Code's worktrees count as their repository. The threads of a
+[Claude project](agents.md#chats-and-cloud-sessions) that you copied in are together under that project's
+name. Open a project to read its sessions one after the other, with the list beside them. On a phone, it
+is **By project** under Sessions.
+
 ## On one computer, without an account
 
 ```sh

@@ -27,6 +27,8 @@ export interface Session {
   updated_at: string;
   /** What to type to work with it live (sf attach <id>); null for a teammate's session. */
   attach: string | null;
+  /** A copy of a Claude cloud session: where the session itself is. */
+  link?: string | null;
   /** What to call it in a terminal, where that is not its id here (the local provider). */
   ref?: string;
   /** A teammate's session, seen through a team grant: whose it is, and the team and project. */
@@ -74,6 +76,9 @@ export interface Shown {
   /** When its machine last reported: what is shown is as of then. */
   seen_at?: string | null;
 }
+
+/** A Claude project that copied threads are of, or a folder by its name, with how many of its sessions wait or run. */
+export interface Project { key: string; name?: string | null; claude: boolean; sessions: number; waiting: number; running: number; updated_at: string }
 
 type Filters = { on?: string };
 export interface Ops {

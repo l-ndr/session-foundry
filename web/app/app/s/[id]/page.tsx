@@ -23,6 +23,7 @@ import { shareSession } from '../../team/actions';
 
 // One session: the conversation as a chat, ending in what it asks or is doing; beside it the
 // documents it wrote and what a terminal can do with it. All of it is one read (app_session).
+// Beside its project's other sessions it is the same page (app/projects/[project]/[id]).
 // A session of your own can be written to and attached to (components/attach.tsx), or in the local provider written to, stopped
 // and deleted (components/here.tsx); the rest that acts is a command to copy.
 
@@ -30,7 +31,10 @@ const FEW = 5; // documents shown before the rest is asked for
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 const download = (id: string, path: string) => `/app/s/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`;
 
-type Props = { params: Promise<{ id: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string; error?: string }> };
+/** This page's address. Next gives the project as it stands in it, encoded. */
+const at = (id: string, project?: string) => `/app/${project ? `projects/${project}` : 's'}/${encodeURIComponent(id)}`;
+
+type Props = { params: Promise<{ id: string; project?: string }>; searchParams: Promise<{ before?: string; doc?: string; from?: string; error?: string }> };
 
 /** The same read as the page's own, once for both. */
 const shownBy = (id: string, before?: string) => shownSession(id, Number(before) || undefined);
@@ -44,13 +48,13 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 }
 
 export default kept(async function SessionPage({ params, searchParams }: Props) {
-  const { id } = await params;
+  const { id, project } = await params;
   const { before, doc, from, error } = await searchParams;
   // Called here, not placed as an element, so that its read is this page's own (kept).
-  if (doc) return Document({ id, path: doc, from: Number(from) || 0 });
+  if (doc) return Document({ id, here: at(id, project), path: doc, from: Number(from) || 0 });
 
   const shown = await shownBy(id, before);
-  const back = !shown || stateOf(shown.session).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
+  const back = project ? [`/app/projects/${project}`, 'the project'] : !shown || stateOf(shown.session).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
   if (!shown) {
     return (
       <>
@@ -100,7 +104,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
       ),
     };
   });
-  const latest = `/app/s/${encodeURIComponent(id)}`;
+  const latest = at(id, project);
   const more = (
     <>
       {(shown.more || before) && (
@@ -136,7 +140,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
                 {s.owner && <span>{person}</span>}
               </p>
             </div>
-            {!added && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
+            {!added && !s.link && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
             <a href="#details" className="button sm to-details">Details</a>
           </header>
           {/* Only your own sessions, on a machine of yours: a teammate's or a cloud session is for reading. */}
@@ -148,7 +152,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
           ) : (
             <>
               <Scroll><ol className="talk">{more}{items.map((i) => i.node)}{working}</ol></Scroll>
-              <footer><p className="faint">{added ? `From ${agent}, for you to read. Answer it there.` : attach || LOCAL ? <>These are earlier messages. <Link href={latest} className="link sm">Go to the latest</Link> to write to it.</> : s.owner ? `${person}'s session, for you to read` : 'This page shows the session; answer it where it runs'}</p></footer>
+              <footer><p className="faint">{added ? `From ${agent}, for you to read. Answer it there.` : attach || LOCAL ? <>These are earlier messages. <Link href={latest} className="link sm">Go to the latest</Link> to write to it.</> : s.owner ? `${person}'s session, for you to read` : s.link ? <>This is a copy. Answer where the thread runs. <a href={s.link} target="_blank" rel="noreferrer" className="link sm">Open in Claude <Icon name="external" /></a></> : 'This page shows the session; answer it where it runs'}</p></footer>
             </>
           )}
         </section>
@@ -240,9 +244,8 @@ async function Share({ id, team, error }: { id: string; team?: string | null; er
 }
 
 /** A document the session wrote, to read here. */
-async function Document({ id, path, from }: { id: string; path: string; from: number }) {
+async function Document({ id, here, path, from }: { id: string; here: string; path: string; from: number }) {
   const file = await sfOr('read', { id, path, offset: from });
-  const here = `/app/s/${encodeURIComponent(id)}`;
   return (
     <>
       <Link href={here} className="link back"><Icon name="back" />Back to the session</Link>

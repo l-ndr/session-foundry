@@ -65,6 +65,9 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 /** The last part of a folder, which is what people call the repo. */
 export const repoOf = (folder: string | null | undefined) => (folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : '');
 
+export const projectName = (p: { key: string; name?: string | null; claude: boolean }) => (p.claude ? titleOf({ title: p.name ?? 'Claude project' }) : p.key);
+export const projectAt = (key: string) => `/app/projects/${encodeURIComponent(key)}`;
+
 /** "3.1 KB", "12 MB". */
 export function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

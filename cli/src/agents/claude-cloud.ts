@@ -8,7 +8,7 @@ import { program } from '../program.js';
 import { redact } from '../sync/redact.js';
 import type { Api } from '../sync/api.js';
 import { cloudId, envWith, parseLines, textOf, truncateMiddle } from '../util.js';
-import { claudeCopy, claudeFiles, claudeTell, parseClaude, unwrapPrompt } from './claude.js';
+import { claudeCopy, claudeFiles, claudeTell, decodeEntities, parseClaude, PROMPT_CONTEXT_BLOCK, unwrapPrompt } from './claude.js';
 
 /**
  * Claude Code's cloud sessions, the threads of a Claude project among them. They run on none of the
@@ -66,7 +66,7 @@ export function tellCloud(a: Account, thread: string, text: string): string {
  * Of a session that got so long that Claude Code summarized it, only what came after is given: `from` is when that starts.
  * The copy it leaves among this machine's sessions is removed, as it would be one more each time.
  */
-export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string; from?: string; title?: string } {
+export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string; from?: string; title?: string; project?: CloudProject } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-cloud-'));
   try {
     const launch = claudeCopy(a.dir, asSession(thread));
@@ -84,7 +84,7 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
       const lines = parseLines(readFileSync(file, 'utf8'));
       const events = cloudConversation(lines);
       const from = lines.some((e) => e?.subtype === 'compact_boundary') ? events.find((e) => e.ts)?.ts : undefined;
-      return { events, left: cloudId(machineId, 'claude', a.name, id), from, title: cloudTitle(lines) };
+      return { events, left: cloudId(machineId, 'claude', a.name, id), from, title: cloudTitle(lines), project: cloudProject(lines) };
     } finally {
       rmSync(file, { force: true });
       rmSync(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
@@ -153,6 +153,22 @@ export function cloudTitle(lines: any[]): string | undefined {
   return undefined;
 }
 
+export interface CloudProject { id: string; name?: string }
+
+/** The Claude project a thread is of, which what it is sent comes with. Only some say the name too. */
+export function cloudProject(lines: any[]): CloudProject | undefined {
+  let found: CloudProject | undefined;
+  for (const e of lines) {
+    const text = e?.type === 'user' && e.remoteSourced === true ? textOf(e.message?.content).replace(PROMPT_CONTEXT_BLOCK, '').trimStart() : '';
+    const tag = /^<wake\b[^>]*>\s*<project\b([^>]*)>/.exec(text)?.[1];
+    const id = tag && /\bid="(\w+)"/.exec(tag)?.[1];
+    const name = tag && /\bname="([^"]+)"/.exec(tag)?.[1];
+    if (id && name) return { id, name: decodeEntities(name) };
+    if (id) found ??= { id };
+  }
+  return found;
+}
+
 /** Events as Claude Code's telemetry has them, which is what the provider saves a cloud session from. */
 export function asTelemetry(thread: string, events: SfEvent[]): Record<string, string>[] {
   const failed = new Map(events.flatMap((e) => (e.kind === 'tool_result' && e.isError ? [[e.callId, e.output] as const] : [])));
@@ -172,11 +188,12 @@ export function asTelemetry(thread: string, events: SfEvent[]): Record<string, s
   });
 }
 
-/** Saves a copy's events, and its name if that is known. Secrets are taken out here first, and before anything is shortened: half of one matches no rule. */
-export async function saveCloud(api: Api, thread: string, events: SfEvent[], title?: string): Promise<void> {
+/** Saves a copy's events, and its name and project if they are known. Secrets are taken out here first, and before anything is shortened: half of one matches no rule. */
+export async function saveCloud(api: Api, thread: string, events: SfEvent[], title?: string, project?: CloudProject): Promise<void> {
   // In the order of their times, as the provider takes nothing older than what it has.
   const records = asTelemetry(thread, redact(events)).sort((x, y) => Date.parse(x['event.timestamp']) - Date.parse(y['event.timestamp']));
   if (title && records.length) records[0]['sf.title'] = redact([title])[0];
+  if (project && records.length) Object.assign(records[0], { 'sf.project.id': project.id, ...(project.name && { 'sf.project.name': redact([project.name])[0] }) });
   for (let from = 0; from < records.length; ) {
     let to = from;
     // Never cut between two of one time: the second would look like one the provider has.

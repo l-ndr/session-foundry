@@ -101,6 +101,10 @@ test('telemetry: what was said and which tools ran, of the main conversation onl
   assert.equal(sent.title, null, 'the database names it');
   assert.equal((await post('/telemetry', logs({ 'event.name': 'user_prompt', prompt: 'hi', 'sf.title': `Fix ${secret}`, ...ts(6) }), token)).status, 200);
   assert.match(saves().at(-1).title, /^Fix \[REDACTED/);
+  assert.equal(saves().at(-1).cloud, undefined);
+  await post('/telemetry', logs({ 'event.name': 'user_prompt', prompt: 'hi', 'sf.project.id': 'chan_1', 'sf.project.name': `Plan ${secret}`, ...ts(7) }), token);
+  assert.equal(saves().at(-1).cloud.project, 'chan_1');
+  assert.match(saves().at(-1).cloud.projectName, /^Plan \[REDACTED/);
 });
 
 test('telemetry: answers the exporter understands', async () => {

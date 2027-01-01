@@ -1541,6 +1541,31 @@ test('machine activity keeps namesakes separate and excludes the web and revoked
   assert.equal(activity.win32, null);
 });
 
+test('sessions are grouped by Claude project or folder, each person\'s own alone', { skip }, () => {
+  const sessions = [
+    ['repo', '/home/me/code/api', 'p1.{}', 'idle', 9], ['tree', '/home/me/code/api/.claude/worktrees/fix-1', 'p1.{}', 'idle', 8], ['windows', 'C:\\\\code\\\\api\\\\', 'p1.{}', 'running', 1],
+    ['other', '/home/me/code/web', 'p1.{}', 'error', 2], ['nowhere', null, 'p1.{}', 'idle', 3],
+  ] as const;
+  const save = (native: string, cloud: object) => `select public.sf_save('cloud', '[{"role": "user", "text": "hi", "ts": "2026-12-22T10:00:0${native.at(-1)}Z"}]', native => '${native}', cloud => '${JSON.stringify(cloud)}');`;
+  const [all, one, none, page] = pg.as(id('solo'), `
+    savepoint grouped;
+    delete from public.sf_sessions where owner_id = '${id('solo')}';
+    insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at, state, state_at) values
+      ${sessions.map(([n, cwd, , state, min]) => `('in-${n}', '${machine('solo')}', 'codex', 'default', '${n}', 'p1.{${cwd ? `"cwd": "${cwd}"` : ''}}', now() - interval '${min} minutes', '${state}', now())`).join(',')};
+    insert into public.sf_sessions (id, machine_id, agent, account, native_id, meta, updated_at) values ('in-chat', '${machine('solo')}', 'whatsapp', 'default', 'chat', 'p1.{"cwd": "/home/me/code/api"}', now());
+    ${save('cse_1', { project: 'chan_1', projectName: 'Launch' })} ${save('cse_2', { project: 'chan_1' })} ${save('cse_1', { project: 'chan_1' })}
+    select 'got ' || public.app_projects()::text; select 'got ' || public.app_projects('chan_1')::text; select 'got ' || public.app_projects('gone')::text;
+    select 'got ' || (public.app_session(id) ->> 'session') from public.sf_sessions where native_id = 'cse_1';
+    rollback to grouped;`).split('\n').filter((l) => l.startsWith('got ')).map((l) => JSON.parse(l.slice(4)));
+  assert.deepEqual(all.projects.map((p: any) => [p.key, p.name, p.claude, p.sessions, p.waiting, p.running]), [['api', null, false, 3, 0, 1], ['web', null, false, 1, 1, 0], ['chan_1', 'Launch', true, 2, 0, 0]]);
+  assert.equal(all.sessions, undefined);
+  assert.deepEqual([one.projects.length, one.sessions.map((s: any) => s.machine)], [1, ['web', 'web']]);
+  assert.deepEqual(none, { projects: [], sessions: [] });
+  assert.equal(page.link, 'https://claude.ai/code/session_1');
+  // A teammate may read some of alice's sessions, and still has only their own here.
+  assert.deepEqual(JSON.parse(pg.as(id('fay'), `select public.app_projects('api')`)), { projects: [], sessions: [] });
+});
+
 test('filters and deletion apply before search limits, and dashboard reads stay owner scoped', { skip }, () => {
   const as = (q: string) => pg.as(id('solo'), q);
   as(`insert into public.sf_sessions (id,machine_id,agent,account,native_id,meta,updated_at,state,deleted_at)

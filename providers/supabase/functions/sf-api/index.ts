@@ -290,6 +290,7 @@ function summary(s: Json, names: Names, c?: Caller): Json {
     agent: s.agent,
     account: s.account,
     folder: m.cwd ?? null,
+    ...(m.cloud?.projectName && { claude_project: m.cloud.projectName }),
     branch: m.gitBranch ?? null,
     state: stateNow(s),
     updated_at: s.updated_at,
@@ -880,7 +881,7 @@ async function save(c: Caller, given: Json): Promise<Json> {
   const events = storable(clean.events.map((e: Json) => (typeof e.text === 'string' ? { ...e, text: cut(e.text, MAX_MESSAGE) } : e)));
   const title = clean.title?.slice(0, 200).replace(/[\uD800-\uDBFF]$/, '') ?? null;
   // Keep the original session identifiers. Redacting those could merge unrelated sessions.
-  const out = await c.rpc('sf_save', { source: given.source, native: given.native ?? null, session: given.session ?? null, agent: given.agent ?? 'claude', title, events });
+  const out = await c.rpc('sf_save', { source: given.source, native: given.native ?? null, session: given.session ?? null, agent: given.agent ?? 'claude', title, events, ...(given.cloud && { cloud: { ...given.cloud, projectName: clean.cloud.projectName?.slice(0, 200) } }) });
   if (out?.error) throw new Refused(out.error);
   return out;
 }
@@ -1009,17 +1010,20 @@ async function telemetry(c: Caller, req: Request): Promise<Response> {
 /** Refuses JSON of another shape, which would fail the same way again. Any other failure may pass. */
 async function saveBatch(c: Caller, body: Json): Promise<void> {
   let sessions: Map<string, Json[]>;
-  let titles: Map<string, string>;
+  let named: Map<string, Json>;
   try {
     sessions = cloudEvents(body);
-    // sf sync gives a copied session's name with its events; Claude Code's own telemetry has none.
-    titles = new Map(records(body).flatMap((a) => (str(a['sf.title']) ? [[a['ccr.session.id'], a['sf.title']]] : [])));
+    // sf sync gives a copied session's name and Claude project with its events; Claude Code's own telemetry has neither.
+    named = new Map(records(body).flatMap((a) => {
+      const [title, project] = [str(a['sf.title']), str(a['sf.project.id'])];
+      return title || project ? [[a['ccr.session.id'], { title, ...(project && { cloud: { project, projectName: str(a['sf.project.name']) } }) }]] : [];
+    }));
   } catch {
     throw new Refused(NO_BATCH);
   }
   for (const [native, events] of sessions) {
     try {
-      for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part, title: titles.get(native) });
+      for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part, ...named.get(native) });
     } catch (err) {
       // One session the user removed must not hold up the others in the batch.
       if (!(err instanceof Refused)) throw err;
