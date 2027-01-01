@@ -84,7 +84,7 @@ function nativeBin(name: string): string | undefined {
  * over from before an update counts as missing until npm run native, so it
  * never uploads with older rules. cli/test/native-sync.test.ts keeps the two equal.
  */
-export const NATIVE_VERSION = '2.28.2';
+export const NATIVE_VERSION = '2.29.1';
 
 let found: string | undefined;
 

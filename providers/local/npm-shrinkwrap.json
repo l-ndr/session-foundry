@@ -1,12 +1,12 @@
 {
   "name": "session-foundry-provider-local",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "session-foundry-provider-local",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "license": "MIT",
       "dependencies": {
         "@electric-sql/pglite": "0.6.4",

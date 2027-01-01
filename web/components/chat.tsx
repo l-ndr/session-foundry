@@ -122,13 +122,13 @@ export function Talk({ items, sent, machine, offline, more, working }: { items: 
   ].toSorted((a, b) => a.at - b.at);
   return <ol className="talk">{more}{all.map((i) => i.node)}{working || (
     <Soon sent={sent} heard={items.findLast((i) => i.mine === undefined)?.at}>
-      <li className="theirs now" role="status"><span /><div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{sent.far ? 'Its reply shows here within 5 minutes. Attach shows it now.' : 'Its reply shows here in a moment.'}</span></div></li>
+      <li className="theirs now" role="status"><span /><div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{sent.far ? 'Its reply shows here about a minute after it ends. Attach shows it now.' : 'Its reply shows here in a moment.'}</span></div></li>
     </Soon>
   )}</ol>;
 }
 
-/** Every reply is uploaded within this long (sf's WORK_EVERY_MS, and a minute to get there); after that the page has it, or there is none. */
-const SOON_MS = 6 * 60_000;
+/** A machine looks once a minute, and a reply goes up then; after this long the page has it, or there is none. */
+const SOON_MS = 3 * 60_000;
 
 /** After a message was taken, until its machine reports what came of it: the page would look as if nothing happened. `heard`: when the agent last said something. */
 export function Soon({ sent, heard = 0, children }: { sent: SentBox; heard?: number; children: ReactNode }) {
