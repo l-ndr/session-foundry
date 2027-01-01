@@ -679,7 +679,7 @@ fn claude_chain(path: &str, from: u64, to: u64, mut cursor: ClaudeCursor) -> Res
         // Only advance through a system entry if it continues the current branch.
         // Otherwise its next message must retrace the chain, even after a checkpoint.
         let advance = message || (!truthy(j.get("isSidechain")) && parent.is_some() && parent == cursor.last.as_deref());
-        links.insert(id.to_owned(), (parent.map(String::from), end, message));
+        links.insert(id.to_owned(), Some((parent.map(String::from), end, message)));
         if advance { cursor.last = Some(id.to_owned()) }
         Ok(())
     })?;
@@ -690,9 +690,12 @@ fn claude_chain(path: &str, from: u64, to: u64, mut cursor: ClaudeCursor) -> Res
     }
     let mut active = HashSet::new();
     while let Some(id) = leaf {
-        let Some((parent, end, message)) = links.remove(&id) else {
-            if active.len() * 2 < count { return Ok((cursor, None)) }
-            break;
+        let (parent, end, message) = match links.get_mut(&id).map(Option::take) {
+            Some(Some(link)) => link,
+            // A loop: lines written out of order, as in a copied cloud session. What is before it would be lost.
+            Some(None) => return Ok((cursor, None)),
+            None if active.len() * 2 < count => return Ok((cursor, None)),
+            None => break,
         };
         if message { active.insert(end); }
         leaf = parent;

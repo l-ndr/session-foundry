@@ -345,7 +345,7 @@ async function main(argv: string[]) {
         if (v['dry-run']) die("--dry-run doesn't go with a cloud session.");
         return syncCloud(rest[0], v);
       }
-      if (v.account || v.json) die(`--${v.account ? 'account' : 'json'} goes with a cloud session: sf sync <claude.ai/code link or id>.`);
+      if (v.account || v.name || v.json) die(`--${v.account ? 'account' : v.name ? 'name' : 'json'} goes with a cloud session: sf sync <claude.ai/code link or id>.`);
       const conn = requireConnection();
       // A sign-in that has ended is said here, once: the uploader would say it of every session, in the provider's words.
       if (!v['dry-run']) await conn.api.accessToken().catch((err) => signInEnded(err) && die((err as Error).message));

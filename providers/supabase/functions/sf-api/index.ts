@@ -899,6 +899,12 @@ const listed = (v: unknown): Json[] => {
 const attributes = (r: Json): Json =>
   Object.fromEntries(listed(r?.attributes).map((a: Json) => [a?.key, a?.value?.stringValue ?? a?.value?.intValue ?? a?.value?.boolValue ?? a?.value?.doubleValue]));
 
+/** The attributes of each log record in a batch. */
+const records = (body: Json): Json[] => {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new Refused(NO_BATCH);
+  return listed(body.resourceLogs).flatMap((r: Json) => listed(r?.scopeLogs).flatMap((s: Json) => listed(s?.logRecords))).map(attributes);
+};
+
 /** How far ahead of this clock an event's time may be, for a machine whose clock runs fast. */
 const MAX_AHEAD_MS = 5 * 60_000;
 
@@ -924,9 +930,7 @@ const HIDDEN = '<REDACTED>';
  */
 export function cloudEvents(body: Json): Map<string, Json[]> {
   const out = new Map<string, Json[]>();
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new Refused(NO_BATCH);
-  const records = listed(body.resourceLogs).flatMap((r: Json) => listed(r?.scopeLogs).flatMap((s: Json) => listed(s?.logRecords)));
-  for (const a of records.map(attributes)) {
+  for (const a of records(body)) {
     const id = str(a['ccr.session.id']);
     const ts = eventTime(a['event.timestamp']);
     if (!id || !ts || a.agent_id) continue;
@@ -1005,14 +1009,17 @@ async function telemetry(c: Caller, req: Request): Promise<Response> {
 /** Refuses JSON of another shape, which would fail the same way again. Any other failure may pass. */
 async function saveBatch(c: Caller, body: Json): Promise<void> {
   let sessions: Map<string, Json[]>;
+  let titles: Map<string, string>;
   try {
     sessions = cloudEvents(body);
+    // sf sync gives a copied session's name with its events; Claude Code's own telemetry has none.
+    titles = new Map(records(body).flatMap((a) => (str(a['sf.title']) ? [[a['ccr.session.id'], a['sf.title']]] : [])));
   } catch {
     throw new Refused(NO_BATCH);
   }
   for (const [native, events] of sessions) {
     try {
-      for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part });
+      for (const part of parts(events)) await save(c, { source: 'cloud', native, events: part, title: titles.get(native) });
     } catch (err) {
       // One session the user removed must not hold up the others in the batch.
       if (!(err instanceof Refused)) throw err;

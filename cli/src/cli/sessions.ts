@@ -324,11 +324,11 @@ export async function syncCloud(id: string, v: Flags) {
   const thread = cloudThread(id) ?? cloudThread((await sessionById(id)).nativeId)
     ?? die(`${safe(id)} is no cloud session. sf sync alone uploads this machine's sessions; sf sync <claude.ai/code link> copies a cloud one in.`);
   if (!v.json) process.stderr.write(dim('Copying it with Claude Code; this takes a few seconds.\n'));
-  const { events, left, from } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
+  const { events, left, from, title } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
   if (!events.length) die('Nothing was said in that session yet.');
   const before = from && (await savedThread(thread))?.updatedAt;
   const missingBefore = from && !(before && Date.parse(before) >= Date.parse(from)) ? from : undefined;
-  await saveCloud(conn.api, thread, events);
+  await saveCloud(conn.api, thread, events, v.name?.trim() || title);
   // The background upload may have met the copy before it was removed here.
   await markDeleted(conn.api, left, true).catch(() => undefined);
   const e = (await savedThread(thread)) ?? die('It was sent, but sf does not show it. If you removed it before, sf restore lists it.');

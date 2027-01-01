@@ -90,8 +90,10 @@ function activeChain(entries: any[]): any[] {
     cur = cur.parentUuid ? byId.get(cur.parentUuid) : undefined;
   }
   chain.reverse();
-  // A broken link (for example a trimmed file) would drop history; fall back to file order then.
+  // A broken link (for example a trimmed file) would drop history, and so would a loop (lines written out of
+  // order, as in a copied cloud session); fall back to file order then.
   const messages = conversation(entries);
+  if (cur) return messages;
   const chainMessages = chain.filter((e) => e.type === 'user' || e.type === 'assistant');
   if (chain[0]?.parentUuid && chainMessages.length < messages.length / 2) return messages;
   return chainMessages;

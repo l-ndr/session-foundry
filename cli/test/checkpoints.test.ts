@@ -188,6 +188,23 @@ test('compaction and parallel tools preserve history across checkpoints and rewi
   }
 });
 
+test('lines written before the ones they follow lose nothing of what came before', async () => {
+  const { fake, file, q, a, line, sync, messages } = fixture();
+  const call = (id: string, parent: string) => line('assistant', [{ type: 'tool_use', name: 'Bash', id, input: {} }], parent);
+  const result = (id: string, parent: string) => line('user', [{ type: 'tool_result', tool_use_id: id, content: id }], parent);
+  const ask = line('user', 'two tools', a.uuid);
+  const one = call('one', ask.uuid);
+  const first = result('one', one.uuid);
+  const two = call('two', first.uuid);
+  const second = result('two', two.uuid);
+  const answer = line('assistant', 'both done', second.uuid);
+  await sync([q, a, ask, one, two, first, second, answer]);
+  const said = ['first question', 'first answer', 'two tools', 'both done'];
+  assert.deepEqual(messages(), said);
+  assert.deepEqual(readClaudeSession(file).events.filter((e) => e.kind === 'message').map((e) => e.text), said);
+  assert.equal(fake.tables.sf_steps.flatMap((r) => JSON.parse(r.body.slice(3))).filter((s) => s.kind === 'tool_result').length, 2);
+});
+
 test('half an emoji in a line loses nothing of the conversation', async () => {
   const { fake, file, line, q, a, messages } = fixture();
   const more = line('user', 'cut CUT here', a.uuid);
