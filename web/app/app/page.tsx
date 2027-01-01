@@ -28,7 +28,7 @@ export default kept(async function Now() {
           <Empty title="No sessions yet"><p>Start Claude Code or Codex on {LOCAL ? 'this computer' : 'a connected machine'}, and it shows up here within a minute.</p></Empty>
         ) : (
           <Empty title="Connect your first machine" icon="laptop">
-            <p>Your Claude Code and Codex sessions show up here once a machine is connected.</p>
+            <p>Your sessions show up here once a machine is connected: Claude Code, Codex and what your add-ons bring.</p>
             <Link href="/app/machines/add" className="button primary" style={{ marginTop: 8 }}>Add a machine <Icon name="arrow" /></Link>
           </Empty>
         )}

@@ -1,5 +1,6 @@
 /**
- * The shared session format. Every agent adapter reads its native transcript
+ * The shared session format. A session is a conversation that an agent can use as
+ * context, from a coding agent or an add-on. Every agent adapter reads its native transcript
  * into this shape and can write this shape back out as a native transcript,
  * which is what lets a session continue in another agent.
  */

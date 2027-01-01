@@ -46,7 +46,7 @@ const said = (role: string, minute: number, text: string) => ({ role, at: `2026-
 
 test('its command is its own to read, runs in its folder of sf\'s state, and brings its sessions in', { skip }, () => {
   prints(one, said('user', 0, 'plant the zebrafish'), said('assistant', 1, 'done'));
-  assert.match(sf('notes').err + sf('notes').out, /sf: every coding agent session|[Uu]nknown command/, 'not before it is added');
+  assert.match(sf('notes').err + sf('notes').out, /sf: every session on every machine|[Uu]nknown command/, 'not before it is added');
   added({ notes: folder });
   const r = sf('notes', 'add', '--json', '-x', '--help');
   assert.deepEqual([r.status, r.err], [0, '']);

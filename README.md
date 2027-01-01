@@ -4,9 +4,12 @@
 [![CI](https://github.com/l-ndr/session-foundry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/l-ndr/session-foundry/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`sf` lists every coding agent session on every machine in one place, and
-continues any of them wherever you are: in the same agent, under another
-account, on another machine, or in a different agent.
+Sessions hold the context your agents need: what was said, decided and done.
+`sf` brings them together from every machine in one place, where you and your
+agents can search them. It continues any coding session wherever you are: in the
+same agent, under another account, on another machine, or in a different agent.
+[Add-ons](docs/addons.md) bring in other conversations for an agent to read, such
+as the WhatsApp chats you pick.
 
 It reads the transcripts Claude Code and Codex already write, so you keep
 running `claude`, `codex` or the VS Code extension as usual. Sync goes through
@@ -91,8 +94,8 @@ and synced, unless you take one off with `sf accounts rm`. If you start one with
 such as `alias claude-me='CLAUDE_CONFIG_DIR=~/.claude-me claude'`, sf finds that folder and calls the account `me`.
 For a folder elsewhere: `sf accounts add claude me --dir <folder>`.
 
-**Add-ons** bring sf more than coding agents' sessions, to search and give to an agent beside
-them. The first saves the WhatsApp chats you pick, on a Mac. [Use one, or make one](docs/addons.md).
+**Add-ons** bring in sessions from anywhere else, to search and give to an agent
+as context. The first saves the WhatsApp chats you pick, on a Mac. [Use one, or make one](docs/addons.md).
 
 ## Sync your machines
 
