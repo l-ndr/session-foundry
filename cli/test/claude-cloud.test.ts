@@ -31,6 +31,9 @@ const LINES = [
   line('user', wake, 0),
   line('assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }], 1),
   line('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'no such script', is_error: true }], 2),
+  // Claude Code's own words, in the middle of it.
+  line('assistant', [{ type: 'text', text: 'No response requested.' }], 2, { message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } }),
+  line('user', [{ type: 'text', text: 'This session is being continued from a previous conversation that ran out of context.' }], 2),
   line('assistant', [{ type: 'tool_use', id: 't2', name: 'Write', input: { file_path: 'a.ts', content: 'x'.repeat(5000) } }], 3),
   line('user', [{ type: 'tool_result', tool_use_id: 't2', content: 'ok' }], 4),
   line('assistant', [{ type: 'tool_use', id: 't3', name: 'mcp__hearthbot__post_message', input: { text: `The test is in. ${'y'.repeat(2000)} END` } }], 5),
@@ -84,7 +87,7 @@ let origin = '';
 try { origin = execSync('git remote get-url origin', { stdio: 'pipe' }).toString(); } catch {}
 if (!origin.includes('dev/app')) { console.error('Run claude --teleport x from a checkout of dev/app.'); process.exit(1); }
 const dir = path.join(home, '.claude', 'projects', 'copy');
-fs.mkdirSync(dir, { recursive: true });
+fs.mkdirSync(path.join(dir, 'memory'), { recursive: true });
 fs.copyFileSync(path.join(home, 'lines'), path.join(dir, 'copy-id.jsonl'));
 console.log(JSON.stringify({ is_error: false, session_id: 'copy-id' }));
 `);

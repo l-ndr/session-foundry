@@ -333,7 +333,7 @@ const WAKE = /^\s*<wake\b/;
 const WAKE_MESSAGE = /<message\b([^>]*)>([\s\S]*?)<\/message>/g;
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(lt|gt|quot|apos|#39|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", amp: '&' })[n as string]!);
+  return text.replace(/&(lt|gt|quot|#34|apos|#39|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', '#34': '"', apos: "'", '#39': "'", amp: '&' })[n as string]!);
 }
 
 /** The person's words inside a wake envelope, or the text unchanged. */

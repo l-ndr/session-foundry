@@ -41,15 +41,15 @@ test('claude: a session started from a project thread is titled with the message
   const wake =
     '<wake reason="mention" current-time="2026-01-01T00:00:00Z">\n  <project id="p" type="project">\n' +
     '    <message trigger="false" from="human">older</message>\n' +
-    '    <message trigger="true" from="human" id="m">fix the &lt;b&gt; tag &amp; ship</message>\n  </project>\n</wake>';
-  assert.equal(unwrapPrompt(wake), 'fix the <b> tag & ship');
+    '    <message trigger="true" from="human" id="m">fix the &lt;b&gt; tag &amp; &#34;ship&#34;</message>\n  </project>\n</wake>';
+  assert.equal(unwrapPrompt(wake), 'fix the <b> tag & "ship"');
   assert.equal(unwrapPrompt('plain <message>text</message>'), 'plain <message>text</message>');
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-wake-'));
   const file = path.join(dir, '11111111-2222-4333-8444-555555555555.jsonl');
   const entry = (type: string, content: string) =>
     JSON.stringify({ type, uuid: type, cwd: '/a', timestamp: '2026-01-01T00:00:00Z', message: { role: type, content } });
   writeFileSync(file, [entry('user', wake), entry('assistant', 'done')].join('\n') + '\n');
-  assert.equal(claudeInfo(file, 'me')!.title, 'fix the <b> tag & ship');
+  assert.equal(claudeInfo(file, 'me')!.title, 'fix the <b> tag & "ship"');
   const notice = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
   writeFileSync(file, [entry('user', notice), entry('assistant', 'done'), entry('user', 'Carry on'), entry('user', notice)].join('\n') + '\n');
   assert.deepEqual([claudeInfo(file, 'me')!.title, claudeInfo(file, 'me')!.lastMessage], ['Carry on', 'Carry on'], 'nor the notice that a background task ended');

@@ -379,7 +379,7 @@ export async function materialize(e: Entry): Promise<{ entry: Entry; saved?: SfS
 }
 
 export interface Status extends Pick<Entry, 'id' | 'machine' | 'agent' | 'account' | 'title' | 'cwd' | 'updatedAt'> {
-  /** Whether that machine checked in within the last 10 minutes; unset for this machine. */
+  /** Whether that machine checked in within the last 10 minutes; unset for this machine and for a cloud session. */
   online?: boolean;
   state: string;
   lastInput?: { text: string; ts?: string };
@@ -393,7 +393,7 @@ export interface Status extends Pick<Entry, 'id' | 'machine' | 'agent' | 'accoun
   /** The last successful upload; missing until the first one ends. */
   asOf?: string;
   ageSeconds?: number;
-  /** The command that opens it live in a terminal, for an agent to hand to the person. None for what an add-on brought, which is only read. */
+  /** The command that opens it live in a terminal, for an agent to hand to the person. None for what an add-on brought, which is only read, nor for a cloud session. */
   attach?: string;
   /** What a message sent now would meet: how soon it arrives, and whether a turn is in the way. Missing when not signed in, as sf send needs that. */
   expect?: Expect;
@@ -411,7 +411,7 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const out: Status = {
     id: e.id, machine: e.machine, agent: e.agent, account: e.account, title: e.title, cwd: e.cwd, state: e.state ?? 'idle', updatedAt: e.updatedAt,
     source: e.remoteId ? 'cloud' : 'local', ...(!e.remoteId && { asOf: nowIso, ageSeconds: 0 }),
-    ...(isAgent(e.agent) && { attach: `sf attach ${isCloudId(session) ? session : e.id}` }),
+    ...(isAgent(e.agent) && !cloudThread(e.nativeId) && { attach: `sf attach ${isCloudId(session) ? session : e.id}` }),
   };
   // Walk back only as far as the last prompt. Any earlier reply was to a different prompt.
   const last = (events: (Message | SfEvent)[]) => {
@@ -461,12 +461,15 @@ export async function sessionStatus(e: Entry): Promise<Status> {
   const [latest, { machines }] = await Promise.all([remoteLatest(conn.api, e), conn.api.call('machines', { ids: [e.machineId!], whose: 'all', fields: ['last_seen'] }), turn(conn, e.remoteId)]);
   last(latest);
   const machine = machines[0];
-  out.online = isOnline(machine?.last_seen);
+  const thread = cloudThread(e.nativeId);
+  if (!thread) out.online = isOnline(machine?.last_seen);
   if (e.syncedAt) {
     out.asOf = e.syncedAt;
     out.ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(e.syncedAt)) / 1000));
   }
   if (!isAgent(e.agent)) return out;
+  // On none of the user's machines: Claude Code takes the message there, and the answer comes with the next copy.
+  if (thread) return { ...out, expect: { pickupSeconds: 10, busy: false, text: `It should have the message within seconds. Its answer comes in with sf sync ${e.id}.` } };
   out.expect = expectReply({ machineName: e.machine, online: out.online, lastSeen: machine?.last_seen, state: e.state, stateAt: e.stateAt, updatedAt: e.updatedAt });
   if (out.state === 'waiting') await waits(conn, e.remoteId);
   return out;

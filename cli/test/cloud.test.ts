@@ -173,6 +173,19 @@ test('sf ls shows a session that ended its turn in a question as waiting, here a
   }
 });
 
+test('a cloud session is not said to wait for a machine, nor to open in a terminal', async () => {
+  const row = fake.tables.sf_sessions[0];
+  const was = row.native_id;
+  row.native_id = 'cse_01AbCdEfGh23456789';
+  try {
+    const st = JSON.parse((await sf('status', THERE, '--json')).out);
+    assert.deepEqual([st.attach, st.online, st.expect.pickupSeconds], [undefined, undefined, 10]);
+    assert.match(st.expect.text, new RegExp(`sf sync ${st.id}`));
+  } finally {
+    row.native_id = was;
+  }
+});
+
 test('a session that is named, found or waiting costs its own row, not the list of all of them', async () => {
   const [d, e] = ['d', 'e'].map((x) => x.repeat(32));
   for (const id of [d, e]) fake.tables.sf_sessions.push({ ...fake.tables.sf_sessions[0], id, native_id: `${id.slice(0, 8)}-2222-4333-8444-555555555555`, updated_at: ago(9) });

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Account } from '../accounts.js';
@@ -7,7 +7,7 @@ import { SHELL_TOOL, type SfEvent } from '../model.js';
 import { program } from '../program.js';
 import { redact } from '../sync/redact.js';
 import type { Api } from '../sync/api.js';
-import { cloudId, envWith, parseLines, truncateMiddle } from '../util.js';
+import { cloudId, envWith, parseLines, textOf, truncateMiddle } from '../util.js';
 import { claudeCopy, claudeFiles, claudeTell, parseClaude, unwrapPrompt } from './claude.js';
 
 /**
@@ -85,7 +85,8 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
       rmSync(file, { force: true });
       rmSync(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
       try {
-        rmdirSync(path.dirname(file)); // made for the temporary folder, so empty now
+        // Made for the temporary folder, so empty now but for a folder for notes that Claude Code puts there.
+        for (const d of [path.join(path.dirname(file), 'memory'), path.dirname(file)]) if (existsSync(d)) rmdirSync(d);
       } catch {
         /* something else is in it */
       }
@@ -98,14 +99,19 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
 /** The tool a project's thread speaks to its person with; what it says as plain text, nobody is shown. */
 const POSTS = 'mcp__hearthbot__post_message';
 
-/** The last word there: a synthetic one is the copying's own, though it is marked like the rest. */
-const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' || e.type === 'assistant') && e.message?.model !== '<synthetic>';
+/** How Claude Code starts the summary it goes on from once a session is too long: its own words, in the person's place. */
+const SUMMARY = /^\s*This session is being continued from a previous conversation/;
+
+/** Said there by the person or the agent: a synthetic line is Claude Code's own, though it is marked like the rest. */
+const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' || e.type === 'assistant') && e.message?.model !== '<synthetic>' && !SUMMARY.test(textOf(e.message?.content));
 
 /** What was said and done in the cloud, without the lines Claude Code adds when it copies a session here. */
 export function cloudConversation(lines: any[]): SfEvent[] {
   let end = lines.length;
   while (end && !fromCloud(lines[end - 1])) end--;
-  return parseClaude(lines.slice(0, end)).events.flatMap((e): SfEvent[] => {
+  // The others keep their place, as what follows them names them.
+  const said = lines.slice(0, end).map((e) => (fromCloud(e) ? e : { ...e, isMeta: true }));
+  return parseClaude(said).events.flatMap((e): SfEvent[] => {
     if (e.kind === 'message' && e.role === 'user') return [{ ...e, text: unwrapPrompt(e.text) }];
     const text = e.kind === 'tool_call' && e.name === POSTS ? (e.input as any)?.text : undefined;
     return typeof text === 'string' && text ? [{ kind: 'message', role: 'assistant', text, ts: e.ts }] : [e];
