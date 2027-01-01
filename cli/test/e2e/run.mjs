@@ -723,7 +723,8 @@ async function backgroundChecks() {
       const idle = async () => (await whereIs(dir, nativeId, CLAUDE)).bg?.status === 'idle' && T.readPresence(key)?.state === 'idle';
       fs.rmSync(path.join(process.env.SF_STATE_DIR, 'outbox'), { recursive: true, force: true });
       const own = (text) => assert.deepEqual([turn(text)?.origin?.kind, turn(text)?.promptSource], ['human', 'typed']);
-      await until('its first turn ends', idle);
+      // Idle before that turn as well: its reply tells the two apart.
+      await until('its first turn ends', async () => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('"type":"assistant"') && (await idle()));
       assert.match(await say('yes, merge it\nand say when it is done', { commands: ['cmd-1'] }), /^typed: the session has it/);
       own('yes, merge it\nand say when it is done');
       await until('idle again', idle);

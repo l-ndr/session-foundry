@@ -1004,13 +1004,12 @@ export class RemoteService {
       }
     }
     // Its hooks say what came of the turn to whoever sent the words, as of a message they pass on themselves.
-    const was = readPresence(key);
-    writePresence(key, { state: 'idle', replyTo: c.session, commands: c.commands, ...(was?.waits && { waits: was.waits }) });
-    const did = await typeIn({ native: this.opts.native, program: binary, id: id!, env: envWith(ADAPTERS.claude.resume(dir, '').env), cwd, words: c.text, transcript: entry.path });
-    if ('not' in did) {
-      if (was) writePresence(key, was);
-      return no(did.not);
-    }
+    const before = () => {
+      const now = readPresence(key);
+      writePresence(key, { state: now?.state ?? 'idle', replyTo: c.session, commands: [...(now?.commands ?? []), ...(c.commands ?? [])], ...(now?.waits && { waits: now.waits }) });
+    };
+    const did = await typeIn({ native: this.opts.native, program: binary, id: id!, env: envWith(ADAPTERS.claude.resume(dir, '').env), cwd, words: c.text, transcript: entry.path, before });
+    if ('not' in did) return no(did.not);
     this.opts.log?.(`remote: typed a message from ${from} into claude ${entry.nativeId}`);
     return did.taken ? 'typed: the session has it as the user\'s own words' : 'typed: it is on the session\'s screen, but Claude Code has not begun on it; attach to see why';
   }

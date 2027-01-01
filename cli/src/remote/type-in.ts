@@ -73,9 +73,9 @@ function endOf(file: string): number {
 }
 
 /**
- * `not`: why nothing was typed. `sent`: Enter was pressed; `taken` is whether the transcript has the turn.
+ * `before` runs just before Enter. `not`: why nothing was typed. `sent`: Enter was pressed; `taken` is whether the transcript has the turn.
  */
-export async function typeIn(o: { native: string; program: string; id: string; env: NodeJS.ProcessEnv; cwd: string; words: string; transcript: string }): Promise<{ not: string } | { sent: true; taken: boolean }> {
+export async function typeIn(o: { native: string; program: string; id: string; env: NodeJS.ProcessEnv; cwd: string; words: string; transcript: string; before?: () => void }): Promise<{ not: string } | { sent: true; taken: boolean }> {
   // Nothing in it may end the paste, or be taken as a key.
   const words = stripControl(o.words.replace(/\r\n?/g, '\n')).trim();
   const child = spawn(o.native, ['--pty', '200', '50', o.program, 'attach', o.id], { env: o.env, cwd: o.cwd, stdio: ['pipe', 'pipe', 'ignore'] });
@@ -102,6 +102,7 @@ export async function typeIn(o: { native: string; program: string; id: string; e
     child.stdin.write(ptyFrame(0, Buffer.from(`\x1b[200~${words}\x1b[201~ `)));
     if (!(await until(ECHO_MS, () => showsWords(drawn.toString('utf8'), words)))) return { not: 'its screen did not show what was typed' };
     const from = endOf(o.transcript);
+    o.before?.();
     child.stdin.write(ptyFrame(0, Buffer.from('\r')));
     return { sent: true, taken: await until(TAKEN_MS, () => hasTurn(o.transcript, from, words)) };
   } finally {
