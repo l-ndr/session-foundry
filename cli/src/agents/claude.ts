@@ -443,6 +443,16 @@ export function claudeNew(configDir: string, prompt?: string, name?: string) {
   return { command: 'claude', args: [...(name ? ['--name', name] : []), ...asPrompt(prompt)], env: envFor(configDir) };
 }
 
+/** Gives a cloud session a message (stdin, as others can read a command line) and ends. */
+export function claudeTell(configDir: string, session: string) {
+  return { command: 'claude', args: ['-p', '--cloud', session, '--output-format', 'json'], env: envFor(configDir) };
+}
+
+/** Copies a cloud session here as a new one. /cost is answered without the model, so a copy uses none of the plan. */
+export function claudeCopy(configDir: string, session: string) {
+  return { command: 'claude', args: ['--teleport', session, '-p', '/cost', '--output-format', 'json'], env: envFor(configDir) };
+}
+
 export function claudeLogin(configDir: string) {
   return { command: 'claude', args: ['auth', 'login'], env: envFor(configDir) };
 }

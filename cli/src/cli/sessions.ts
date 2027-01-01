@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { readerOf, type Launch } from '../agents/index.js';
+import { findAccount } from '../accounts.js';
+import { cloudThread, copyCloud, saveCloud } from '../agents/claude-cloud.js';
 import { assignShortIds, listSessions, resolveSession, searchSessions, type Entry } from '../catalog.js';
 import { hasConsent, looksRunning, planFork, recordConsent, run, startFolder, type ForkOptions } from '../fork.js';
 import { AGENTS, isAgent, isSource, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
@@ -295,6 +297,8 @@ export async function everySession(withRemote: boolean, only?: Pick<LsIn, 'ids' 
 /** The session an id means, on any machine. An agent that watches a few asks again and again, so the whole list is the last resort. */
 export async function sessionById(id: string): Promise<Entry> {
   const conn = connect();
+  const thread = cloudThread(id);
+  if (thread) return (await savedThread(thread)) ?? die(`That cloud session is not in sf yet. Copy it in: sf sync ${shellQuote(id.trim())}`);
   const q = id.trim().toLowerCase();
   if (conn) {
     const cloud = isCloudId(q) ? q : shownCloudId(q);
@@ -309,6 +313,26 @@ export async function sessionById(id: string): Promise<Entry> {
     }
   }
   return findSession(await everySession(true), id);
+}
+
+/** A Claude cloud session as sf has it saved, if it has. */
+const savedThread = async (thread: string) => (await everySession(true, { native_id: thread })).find((e) => e.nativeId === thread);
+
+/** sf sync <link>: copies a Claude cloud session in, or what is new of one that is in already. */
+export async function syncCloud(id: string, v: Flags) {
+  const conn = requireConnection();
+  const thread = cloudThread(id) ?? cloudThread((await sessionById(id)).nativeId)
+    ?? die(`${safe(id)} is no cloud session. sf sync alone uploads this machine's sessions; sf sync <claude.ai/code link> copies a cloud one in.`);
+  if (!v.json) process.stderr.write(dim('Copying it with Claude Code; this takes a few seconds.\n'));
+  const { events, left } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
+  if (!events.length) die('Nothing was said in that session yet.');
+  await saveCloud(conn.api, thread, events);
+  // The background upload may have met the copy before it was removed here.
+  await markDeleted(conn.api, left, true).catch(() => undefined);
+  const e = (await savedThread(thread)) ?? die('It was sent, but sf does not show it. If you removed it before, sf restore lists it.');
+  if (v.json) return printJson(e);
+  process.stdout.write(`Saved as ${e.id}: ${safe(e.title ?? '(untitled)')}\n`);
+  process.stdout.write(dim(`sf show ${e.id} reads it, sf send ${e.id} "text" messages it, and sf sync ${e.id} brings in what is new.\n`));
 }
 
 /** Looks up these sessions, by their ids in the cloud. */

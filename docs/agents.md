@@ -131,7 +131,20 @@ say "save this chat to sf". Later messages are added to the same one. The model
 writes the messages out itself, so a long chat takes a while and may not be kept
 word for word.
 
-**Claude Code's cloud sessions.** Do this once for each cloud environment:
+**A Claude cloud session, such as a project's thread.** On a machine with Claude Code signed in to
+the account that has it:
+
+```sh
+sf sync https://claude.ai/code/session_...   # copy it in; again adds what is new
+sf send k3f9 "also update the docs"          # message it, by its id in sf or its link
+```
+
+Copying uses Claude Code's own `--teleport`, needs no checkout and none of your plan. `sf fork k3f9`
+goes on with the copy on your machine. Claude takes a message from `sf send` as sent by a program, so
+it can't approve anything, and the answer stays in the cloud until you sync again. sf can't stop,
+approve or attach to a cloud session. With several Claude accounts, add `--account <name>`.
+
+**Every cloud session, by itself.** Do this once for each cloud environment:
 
 1. Run `sf trust token cloud --action sf:SaveSession`. It prints a token that
    can only save, and some variables.
@@ -141,7 +154,8 @@ word for word.
 New sessions there then appear in sf by themselves, seconds after each turn. For
 tools, sf hears only which ran and whether they failed. Claude Code sends the first
 60 KB of a reply, and sf keeps the beginning and the end of a message over 50,000
-characters.
+characters. A project's thread posts its answers with a tool, and of those Claude
+Code sends only the start: copy such a thread in instead, as above.
 
 Everyone who uses the environment can read its variables. With this token they
 could add sessions to your sf, but read nothing.

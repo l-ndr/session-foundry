@@ -265,6 +265,12 @@ already running (a test suite, a build) still finishes first.
   folders it knows.
 - `--account <name>` picks one of that machine's accounts.
 - Prefer `sf send` to an existing session when it already has the context.
+- A Claude cloud session (a project's thread) takes messages too: `sf send
+  <its claude.ai/code link> --json "text"`, on a machine whose Claude Code is
+  signed in to the account that has it (`--account <name>` for another). It
+  counts as no approval, and the answer never shows in `sf replies`: `sf sync
+  <link> --json` copies the session in, or what is new of it. sf can't stop,
+  approve or attach to one.
 - Every machine waits for commands on the provider's live updates, idle or not, so a
   command arrives in a second or two (about a minute only where those can't
   reach it). For work on several machines,

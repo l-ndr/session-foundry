@@ -89,7 +89,7 @@ export const TOOLS: Record<string, Tool> = {
   },
   send: {
     app: true,
-    description: `Sends a message to a session on any machine; an idle one is resumed, a busy one reads it after its current step. ${REPLY}`,
+    description: `Sends a message to a session on any machine; an idle one is resumed, a busy one reads it after its current step. A Claude cloud session (its claude.ai/code link, or machine web) takes it as no approval, and its answer is only at that link. ${REPLY}`,
     args: ['id', 'text'],
     input: {
       id,
