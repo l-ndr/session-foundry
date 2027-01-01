@@ -1,6 +1,6 @@
 {
   "name": "session-foundry",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "Every session on every machine, in one place: the context your agents need, from Claude Code, Codex and add-ons such as WhatsApp.",
   "license": "MIT",
   "author": "Session Foundry <support@sessionfoundry.ai>",
