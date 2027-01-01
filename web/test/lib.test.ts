@@ -6,7 +6,7 @@ import { test } from 'node:test';
 
 const { branch, curve, graph, GREY, hues, layout, lineage, tree } = await import('../lib/access.ts');
 const { ago, attachCommand, progressOf, repoOf, shellWord, size, stateOf, toldOf } = await import('../lib/format.ts');
-const { asked, blocks, ending, plainLine, spans } = await import('../lib/markdown.ts');
+const { asked, blocks, ending, found, plainLine, spans } = await import('../lib/markdown.ts');
 const { overlaps, personName } = await import('../lib/overlap.ts');
 
 test('copied commands use the full cloud id and keep document paths together', () => {
@@ -29,10 +29,15 @@ test('dashboard progress comes from the raw plan, including when no steps are do
 });
 
 test('states group into needs you, working and done', () => {
-  assert.equal(stateOf('waiting').group, 'you');
-  assert.equal(stateOf('error').group, 'you');
-  assert.equal(stateOf('running').group, 'work');
-  assert.equal(stateOf(null).group, 'done');
+  assert.equal(stateOf({ state: 'waiting' }).group, 'you');
+  assert.equal(stateOf({ state: 'error' }).group, 'you');
+  assert.equal(stateOf({ state: 'running' }).group, 'work');
+  assert.equal(stateOf({ state: null }).group, 'done');
+  // Its turn is over, and only what it started still runs.
+  assert.equal(stateOf({ state: 'running', progress: { last: 'waiting for the tests and 2 more' } }).group, 'background');
+  assert.equal(stateOf({ state: 'waiting', progress: { last: 'waiting for the tests' } }).group, 'you');
+  assert.equal(progressOf({ last: 'exec' }).step, 'Running a command');
+  assert.equal(progressOf({ last: 'editing a.ts' }).step, 'Editing a.ts');
   assert.equal(repoOf('/home/you/code/web-app/'), 'web-app');
   assert.equal(repoOf('C:\\code\\api'), 'api');
   assert.equal(size(3120), '3.0 KB');
@@ -53,9 +58,11 @@ test('what an agent wrote splits into paragraphs, lists, code and tables', () =>
   ]);
   assert.deepEqual(spans('a `b` **c**'), [{ kind: 'text', text: 'a ' }, { kind: 'code', text: 'b' }, { kind: 'text', text: ' ' }, { kind: 'b', text: 'c' }]);
   assert.equal(plainLine('## Hi\n\n- **one**\n- [two](https://example.com)'), 'Hi · one · two');
+  assert.equal(plainLine('**What I do:**\n- one\n- two'), 'What I do: one · two');
   assert.equal(ending('Short. Keep it?'), 'Short. Keep it?');
   assert.equal(ending('All 412 tests pass. The fix changes a limit. Keep that?', 40), 'The fix changes a limit. Keep that?');
   assert.equal(ending(''), '');
+  assert.deepEqual(blocks('---\nname: a\n---\none\n\n---\n* * *\n- two'), [{ kind: 'code', text: 'name: a' }, { kind: 'p', text: 'one' }, { kind: 'hr' }, { kind: 'hr' }, { kind: 'ul', items: ['two'] }]);
   assert.deepEqual(blocks('```\nnever closed'), [{ kind: 'code', text: 'never closed' }]);
 });
 
@@ -63,17 +70,28 @@ test('a link shows its words and its address, and code stays as it was typed', (
   const shown = (s: string) => spans(s).map((x) => (x.kind === 'code' ? `\`${x.text}\`` : x.kind === 'b' ? `**${x.text}**` : x.text)).join('');
   assert.equal(shown('Call `handlers[name](event)` for each one.'), 'Call `handlers[name](event)` for each one.');
   assert.equal(shown('matrix[i](j) and a[0](1)'), 'matrix[i](j) and a[0](1)', 'code without its backticks is no link');
-  assert.equal(shown('I opened [PR 12](https://github.com/acme/app/pull/12) for it.'), 'I opened PR 12 (https://github.com/acme/app/pull/12) for it.');
-  assert.equal(shown('See [the docs](https://en.wikipedia.org/wiki/Foo_(bar)) here.'), 'See the docs (https://en.wikipedia.org/wiki/Foo_(bar)) here.');
+  assert.equal(shown('I opened [PR 12](https://github.com/acme/app/pull/12) for it.'), 'I opened PR 12 for it.');
+  assert.equal(shown('See [the docs](https://en.wikipedia.org/wiki/Foo_(bar)) here.'), 'See the docs here.');
   assert.equal(shown('In [`web/lib/wire.ts`](web/lib/wire.ts) and [the page](web/app/s/[id]/page.tsx).'), 'In `web/lib/wire.ts` and the page (web/app/s/[id]/page.tsx).');
   assert.equal(shown('[app/[id]/page.tsx](app/[id]/page.tsx), ![shot](a.png)'), 'app/[id]/page.tsx, shot (a.png)');
-  assert.equal(shown('**[PR 12](https://example.com/12)** is **ready `now`**'), '**PR 12 (https://example.com/12)** is **ready now**');
+  assert.equal(shown('**[PR 12](https://example.com/12)** is **ready `now`**'), '**PR 12** is **ready now**');
   assert.equal(shown('[ ] todo, [a] (b), [x](y z)'), '[ ] todo, [a] (b), [x](y z)', 'not a link: shown as typed');
   assert.deepEqual(spans('[two](https://example.com)', false), [{ kind: 'text', text: 'two' }]);
+  const links = (s: string) => spans(s).flatMap((x) => (x.href ? [[x.text, x.href]] : []));
+  assert.deepEqual(links('**[PR 12](https://example.com/12)**, [`a.ts`](https://example.com/a) and [it](web/a.ts)'), [['PR 12', 'https://example.com/12'], ['a.ts', 'https://example.com/a']]);
+  assert.deepEqual(links('It is out (https://example.com/a_(b)). See https://example.com/x?y=1, or `https://example.com/z`.').map(([, to]) => to), ['https://example.com/a_(b)', 'https://example.com/x?y=1']);
+  assert.deepEqual(links('[a](javascript:alert(1)) [b](http://example.com) [c](data:text/html,x)'), [], 'only https goes anywhere');
+  assert.equal(shown('[bank.example](https://other.example/in)'), 'bank.example (https://other.example/in)', 'words that name another site');
   // However long a line of brackets is, reading it takes no longer than its length.
   const from = Date.now();
-  for (const s of ['['.repeat(200_000), '[ '.repeat(1000) + '[x] '.repeat(50_000), '[a](('.repeat(40_000), '[`a'.repeat(50_000)]) spans(s);
+  for (const s of ['['.repeat(200_000), '[ '.repeat(1000) + '[x] '.repeat(50_000), '[a](('.repeat(40_000), '[`a'.repeat(50_000), `https://a${')'.repeat(50_000)}`, `https://a${').'.repeat(30_000)}`]) spans(s);
   assert.ok(Date.now() - from < 2000);
+});
+
+test('a search marks each word looked for, and leaves no half of a mark', () => {
+  assert.deepEqual(found('worktree** and the `Branch` of it', 'branch worktree'), { from: 0, parts: ['', 'worktree', ' and the ', 'Branch', ' of it'] });
+  assert.deepEqual(found('nothing like it', 'c++'), { from: 0, parts: ['nothing like it'] });
+  assert.ok(found(`${'word '.repeat(60)}here`, 'here').from > 0);
 });
 
 test('overlaps: two people on one branch, or both working in one folder', () => {

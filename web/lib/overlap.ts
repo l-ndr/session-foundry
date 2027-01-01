@@ -23,7 +23,7 @@ export function overlaps(sessions: Session[], me: string, now = Date.now()): Ove
     }
     return [...m.values()].filter((l) => people(l) > 1);
   };
-  const active = (s: Session) => stateOf(s.state).group !== 'done';
+  const active = (s: Session) => stateOf(s).group !== 'done';
   const recent = sessions.filter((s) => active(s) || now - Date.parse(s.updated_at) < DAY);
   return by(recent, (s) => repoOf(s.folder).toLowerCase()).flatMap((repo) => {
     const branches = by(repo.filter((s) => !SHARED.has(s.branch ?? '')), (s) => s.branch!);

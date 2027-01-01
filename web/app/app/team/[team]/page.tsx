@@ -22,7 +22,7 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
   const [{ team: name }, q] = await Promise.all([params, searchParams]);
   const [team, { teams }, list, { email }] = await Promise.all([teamOf(name), myTeams(), teamSessions(name, q.project), me()]);
   const who = (s: Session) => s.owner ?? email;
-  const active = (s: Session) => stateOf(s.state).group !== 'done';
+  const active = (s: Session) => stateOf(s).group !== 'done';
   const joined = team.members?.filter((m) => m.joined).map((m) => m.email) ?? [];
   // The busiest first; people with nothing going on come last, and are still there.
   const people = [...new Set([...list.map(who), ...joined])]
@@ -68,13 +68,14 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
           <div>
             {live.map((s) => {
               const progress = progressOf(s.progress);
-              const waits = stateOf(s.state).group === 'you';
+              const { group } = stateOf(s);
+              const waits = group === 'you';
               return (
                 <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className={`lane-row ${s.agent}${waits ? ' waits' : ''}`}>
                   <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
                   <span className="t">{s.title || 'Untitled session'}</span>
                   <span className="when">{waits ? 'Waiting' : progress.count ?? <Ago at={s.updated_at} />}</span>
-                  {!waits && <Chain {...progress} />}
+                  {group === 'work' && <Chain {...progress} />}
                   <span className="m">{!waits && <b>{progress.step}</b>}{[repoOf(s.folder), s.branch].filter(Boolean).join(' · ')}</span>
                 </Link>
               );

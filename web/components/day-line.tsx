@@ -12,7 +12,7 @@ export function DayLine({ sessions, now = Date.now() }: { sessions: Pick<Session
   return (
     <div className="day">
       {recent.map((s) => {
-        const st = stateOf(s.state);
+        const st = stateOf(s);
         const left = Math.max(1, Math.min(99, 100 - ((now - Date.parse(s.updated_at)) / DAY) * 100));
         return (
           <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className={`${st.group === 'you' ? 'needs' : st.group} ${s.agent}`} style={{ left: `${left}%` }} title={`${s.title || 'Untitled session'} · ${st.label}`}>

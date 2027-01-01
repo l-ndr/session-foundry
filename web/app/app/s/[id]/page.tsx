@@ -9,6 +9,7 @@ import { Empty, kept, shownSession } from '@/components/dash';
 import { AgentMark } from '@/components/agent-mark';
 import { Icon } from '@/components/icons';
 import { Prose } from '@/components/prose';
+import { Scroll } from '@/components/scroll';
 import { plainLine } from '@/lib/markdown';
 import { agentName, attachCommand, fromAddon, progressOf, repoOf, shellWord, size, stateOf } from '@/lib/format';
 import { conversation, didLine, toolLine } from '@/lib/talk';
@@ -48,7 +49,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   if (doc) return Document({ id, path: doc, from: Number(from) || 0 });
 
   const shown = await shownBy(id, before);
-  const back = !shown || stateOf(shown.session.state).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
+  const back = !shown || stateOf(shown.session).group === 'done' ? ['/app/all', 'Sessions'] : ['/app', 'Now'];
   if (!shown) {
     return (
       <>
@@ -58,7 +59,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
     );
   }
   const { session: s, files, online } = shown;
-  const st = stateOf(s.state);
+  const st = stateOf(s);
   const attach = attachCommand(s);
   const ref = shellWord(s.ref ?? s.id);
   const agent = agentName(s.agent);
@@ -67,6 +68,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
   const person = s.owner ? personName(s.owner) : 'You';
   const waits = st.group === 'you' && !before;
   const works = st.group === 'work' && !before;
+  const background = st.group === 'background' && !before;
   const { plan, count, step } = progressOf(s.progress);
   const talk = conversation(shown.messages, shown.steps);
   const last = talk.findLast((e) => e.kind === 'said');
@@ -80,6 +82,9 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
       key: e.key, at,
       node: <li key={e.key} className="did"><details><summary>{didLine(e.tools)}<Icon name="chevron" /></summary><ol>{e.tools.map((t, k) => <li key={k}>{toolLine(t)}</li>)}</ol></details></li>,
     };
+    // Once for a turn: what it said on the way there is moments apart.
+    const next = talk.slice(i + 1).find((x) => x.kind === 'said' && x.key !== 'needs');
+    const ends = next?.kind !== 'said' || next.role === 'user';
     const asks = waits && i === talk.findLastIndex((x) => x.kind === 'said') && e.role !== 'user';
     return e.role === 'user' ? {
       key: e.key, at, mine: e.text,
@@ -89,7 +94,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
       node: (
         <li key={e.key} className={`theirs${asks ? ' waits' : ''}${e.key === 'needs' ? ' needs' : ''}`}>
           <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
-          <div>{added ? <div className="text" dir="auto">{e.text}</div> : <Prose text={e.text} />}<div className="said-by"><Ago at={e.ts} />{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div></div>
+          <div>{added ? <div className="text" dir="auto">{e.text}</div> : <Prose text={e.text} />}{ends && <div className="said-by">{e.ts && <Ago at={e.ts} />}{asks && <b>{st.label === 'Needs you' ? (s.owner ? `Waiting for ${person}` : 'Waiting for you') : st.label}</b>}</div>}</div>
         </li>
       ),
     };
@@ -106,11 +111,11 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
       {!shown.messages.length && <li className="more"><p className="faint">No messages synced yet.</p></li>}
     </>
   );
-  const working = works && (
+  const working = (works || background) && (
     <li className="theirs now">
       <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
       <div>
-        <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div>
+        {works ? <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div> : <p>{step}. Its turn is over, and it goes on by itself once that is done.</p>}
         {!LOCAL && shown.seen_at && <div className="said-by">{s.machine} reported this <Ago at={shown.seen_at} />. Anything new shows within a minute.</div>}
       </div>
     </li>
@@ -141,7 +146,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
               items={items} more={more} working={working} />
           ) : (
             <>
-              <div className="chat-scroll" tabIndex={0}><ol className="talk">{more}{items.map((i) => i.node)}{working}</ol></div>
+              <Scroll><ol className="talk">{more}{items.map((i) => i.node)}{working}</ol></Scroll>
               <footer><p className="faint">{added ? `From ${agent}, for you to read. Answer it there.` : attach || LOCAL ? <>These are earlier messages. <Link href={latest} className="link sm">Go to the latest</Link> to write to it.</> : s.owner ? `${person}'s session, for you to read` : 'This page shows the session; answer it where it runs'}</p></footer>
             </>
           )}

@@ -44,7 +44,7 @@ export function SideNav({ local, skills, ...read }: { waiting?: number; team?: n
       <div className="side-live">
         {live.slice(0, LIVE).map((s) => (
           <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} title={s.title} aria-current={path === `/app/s/${encodeURIComponent(s.id)}` ? 'page' : undefined}>
-            <i className={`dot s-${s.group}`} /><span dir="auto">{s.title}</span><span className="sr">{s.group === 'you' ? ', needs you' : ', working'}</span>
+            <i className={`dot s-${s.group}`} /><span dir="auto">{s.title}</span><span className="sr">{s.group === 'you' ? ', needs you' : s.group === 'work' ? ', working' : ', in the background'}</span>
           </Link>
         ))}
       </div>
