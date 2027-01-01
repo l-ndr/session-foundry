@@ -33,7 +33,7 @@ const LINES = [
   line('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'no such script', is_error: true }], 2),
   // Claude Code's own words, in the middle of it.
   line('assistant', [{ type: 'text', text: 'No response requested.' }], 2, { message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'No response requested.' }] } }),
-  line('user', [{ type: 'text', text: 'This session is being continued from a previous conversation that ran out of context.' }], 2),
+  line('user', [{ type: 'text', text: 'This session is being continued from a previous conversation that ran out of context.' }], 2, { isCompactSummary: true }),
   line('assistant', [{ type: 'tool_use', id: 't2', name: 'Write', input: { file_path: 'a.ts', content: 'x'.repeat(5000) } }], 3),
   line('user', [{ type: 'tool_result', tool_use_id: 't2', content: 'ok' }], 4),
   line('assistant', [{ type: 'tool_use', id: 't3', name: 'mcp__hearthbot__post_message', input: { text: `The test is in. ${'y'.repeat(2000)} END` } }], 5),
@@ -105,11 +105,16 @@ test('a message goes by stdin, and a refusal names the account', posix, () => {
 
 test('copying needs no checkout, and leaves nothing behind', posix, () => {
   writeFileSync(path.join(tmp, 'lines'), LINES.map((l) => JSON.stringify(l)).join('\n') + '\n');
-  const { events, left } = copyCloud(account, THREAD, 'machine');
+  const { events, left, from } = copyCloud(account, THREAD, 'machine');
+  assert.equal(from, undefined);
   assert.deepEqual(events, EVENTS);
   assert.match(left, /^[0-9a-f]{32}$/);
   assert.ok(!existsSync(path.join(dir, 'projects', 'copy')));
   assert.ok(!existsSync(calls().at(-1).cwd));
+  // Of one that Claude Code summarized, there is only what came after.
+  writeFileSync(path.join(tmp, 'lines'), [{ type: 'system', subtype: 'compact_boundary', uuid: 'b', parentUuid: null, timestamp: at(3) }, { ...LINES[5], parentUuid: 'b' }, ...LINES.slice(6)].map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const later = copyCloud(account, THREAD, 'machine');
+  assert.deepEqual([later.from, later.events], [at(3), EVENTS.slice(3)]);
 });
 
 test('sf send reaches a cloud session with no sign-in to sf, and only with a message', posix, () => {

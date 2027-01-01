@@ -7,7 +7,7 @@ import { SHELL_TOOL, type SfEvent } from '../model.js';
 import { program } from '../program.js';
 import { redact } from '../sync/redact.js';
 import type { Api } from '../sync/api.js';
-import { cloudId, envWith, parseLines, textOf, truncateMiddle } from '../util.js';
+import { cloudId, envWith, parseLines, truncateMiddle } from '../util.js';
 import { claudeCopy, claudeFiles, claudeTell, parseClaude, unwrapPrompt } from './claude.js';
 
 /**
@@ -63,9 +63,10 @@ export function tellCloud(a: Account, thread: string, text: string): string {
 /**
  * A cloud session's conversation. Claude Code copies one only into a checkout of its repository, and
  * takes an empty one that names it: nothing is fetched, and no folder of the user's changes its branch.
+ * Of a session that got so long that Claude Code summarized it, only what came after is given: `from` is when that starts.
  * The copy it leaves among this machine's sessions is removed, as it would be one more each time.
  */
-export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string } {
+export function copyCloud(a: Account, thread: string, machineId: string): { events: SfEvent[]; left: string; from?: string } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sf-cloud-'));
   try {
     const launch = claudeCopy(a.dir, asSession(thread));
@@ -80,7 +81,10 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
     const file = id && claudeFiles(a.dir).find((f) => path.basename(f) === `${id}.jsonl`);
     if (!r.ok || !file) throw new Error(withAccount(r.ok ? 'Claude Code left no copy of that session.' : r.why, a));
     try {
-      return { events: cloudConversation(parseLines(readFileSync(file, 'utf8'))), left: cloudId(machineId, 'claude', a.name, id) };
+      const lines = parseLines(readFileSync(file, 'utf8'));
+      const events = cloudConversation(lines);
+      const from = lines.some((e) => e?.subtype === 'compact_boundary') ? events.find((e) => e.ts)?.ts : undefined;
+      return { events, left: cloudId(machineId, 'claude', a.name, id), from };
     } finally {
       rmSync(file, { force: true });
       rmSync(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
@@ -99,11 +103,8 @@ export function copyCloud(a: Account, thread: string, machineId: string): { even
 /** The tool a project's thread speaks to its person with; what it says as plain text, nobody is shown. */
 const POSTS = 'mcp__hearthbot__post_message';
 
-/** How Claude Code starts the summary it goes on from once a session is too long: its own words, in the person's place. */
-const SUMMARY = /^\s*This session is being continued from a previous conversation/;
-
-/** Said there by the person or the agent: a synthetic line is Claude Code's own, though it is marked like the rest. */
-const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' || e.type === 'assistant') && e.message?.model !== '<synthetic>' && !SUMMARY.test(textOf(e.message?.content));
+/** Said there by the person or the agent: a synthetic line and the summary of a long session are Claude Code's own, though marked like the rest. */
+const fromCloud = (e: any) => e?.remoteSourced === true && (e.type === 'user' || e.type === 'assistant') && e.message?.model !== '<synthetic>' && !e.isCompactSummary;
 
 /** What was said and done in the cloud, without the lines Claude Code adds when it copies a session here. */
 export function cloudConversation(lines: any[]): SfEvent[] {

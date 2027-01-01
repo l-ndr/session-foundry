@@ -11,7 +11,7 @@ import { cloudThread, copyCloud, saveCloud } from '../agents/claude-cloud.js';
 import { assignShortIds, listSessions, resolveSession, searchSessions, type Entry } from '../catalog.js';
 import { hasConsent, looksRunning, planFork, recordConsent, run, startFolder, type ForkOptions } from '../fork.js';
 import { AGENTS, isAgent, isSource, type Message, type SessionInfo, type SfEvent, type SfSession } from '../model.js';
-import { dim, sessionRows, table } from '../render.js';
+import { dim, sessionRows, table, yellow } from '../render.js';
 import { trashSession, TRASH_DAYS } from '../trash.js';
 import { cloudId, isCloudId, makeStateDir, oneLine as oneLineCut, relativeTime, sfStateDir, shellQuote, stripControl as safe, writePrivate } from '../util.js';
 import { connect, type Connection } from '../sync/connect.js';
@@ -324,15 +324,18 @@ export async function syncCloud(id: string, v: Flags) {
   const thread = cloudThread(id) ?? cloudThread((await sessionById(id)).nativeId)
     ?? die(`${safe(id)} is no cloud session. sf sync alone uploads this machine's sessions; sf sync <claude.ai/code link> copies a cloud one in.`);
   if (!v.json) process.stderr.write(dim('Copying it with Claude Code; this takes a few seconds.\n'));
-  const { events, left } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
+  const { events, left, from } = copyCloud(findAccount('claude', v.account), thread, conn.cfg.machineId);
   if (!events.length) die('Nothing was said in that session yet.');
+  const before = from && (await savedThread(thread))?.updatedAt;
+  const missingBefore = from && !(before && Date.parse(before) >= Date.parse(from)) ? from : undefined;
   await saveCloud(conn.api, thread, events);
   // The background upload may have met the copy before it was removed here.
   await markDeleted(conn.api, left, true).catch(() => undefined);
   const e = (await savedThread(thread)) ?? die('It was sent, but sf does not show it. If you removed it before, sf restore lists it.');
-  if (v.json) return printJson(e);
+  if (v.json) return printJson({ ...e, missingBefore });
   process.stdout.write(`Saved as ${e.id}: ${safe(e.title ?? '(untitled)')}\n`);
   process.stdout.write(dim(`sf show ${e.id} reads it, sf send ${e.id} "text" messages it, and sf sync ${e.id} brings in what is new.\n`));
+  if (missingBefore) process.stdout.write(yellow(`Claude Code had summarized this session, and gives only what was said since ${new Date(missingBefore).toLocaleString()}. ${before ? 'Some of what was said between the last copy and then may be missing.' : 'What came before is not here.'}\n`));
 }
 
 /** Looks up these sessions, by their ids in the cloud. */

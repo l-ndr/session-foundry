@@ -139,7 +139,9 @@ sf sync https://claude.ai/code/session_...   # copy it in; again adds what is ne
 sf send k3f9 "also update the docs"          # message it, by its id in sf or its link
 ```
 
-Copying uses Claude Code's own `--teleport`, needs no checkout and none of your plan. `sf fork k3f9`
+Copying uses Claude Code's own `--teleport`, needs no checkout and none of your plan. Once Claude Code
+has summarized a long session, it gives only what came after, so copy a long one in now and then; sf says
+when something may be missing. `sf fork k3f9`
 goes on with the copy on your machine. Claude takes a message from `sf send` as sent by a program, so
 it can't approve anything, and the answer stays in the cloud until you sync again. sf can't stop,
 approve or attach to a cloud session. With several Claude accounts, add `--account <name>`.

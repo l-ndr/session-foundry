@@ -192,7 +192,8 @@ This machine:
   sf sync <link or id> [--account <name>] [--json]
                               copy a Claude cloud session in, such as a project's thread, by its
                               claude.ai/code link; again adds what is new. It uses Claude Code here,
-                              signed in to the account that has it, and none of your plan
+                              signed in to the account that has it, and none of your plan. Of a
+                              long one that Claude Code summarized, it gets only what came after
   sf sync on|off              keep syncing in the background, or stop. Remote control needs it. On a
                               machine with no scheduler, on keeps running in the terminal
   sf sync set [transcripts|files on|off] [--json]
