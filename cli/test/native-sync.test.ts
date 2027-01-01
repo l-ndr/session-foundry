@@ -197,8 +197,8 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     const uploads = () => fake.requests.filter((r) => r.url.endsWith('/store_write')).length;
     const before = uploads();
     line('assistant', { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'All done.' }] });
-    await go({ SF_PROGRESS: '1' });
-    assert.ok(replied() && uploads() > before, 'the reply goes up with the end of its turn');
+    await go({ SF_PROGRESS: '1', SF_PEEK: '1' });
+    assert.ok(replied() && uploads() > before, 'the reply goes up with the end of its turn, before it listens for commands');
     assert.deepEqual([row().progress_at, shown().since, shown().plan.length], [null, undefined, 3], 'the turn is over; the plan stays as far as it got');
 
     // The turn is over, but Claude Code says that what it left running goes on: at work, however long it writes nothing.
