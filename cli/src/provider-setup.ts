@@ -119,7 +119,7 @@ async function install(dir: string, it: Offer, own: boolean, out: Outside): Prom
 }
 
 /** The setup program of the one in `dir`, which finds this sf as session-foundry. */
-export function programOf(dir: string, pkg: string): string {
+function programOf(dir: string, pkg: string): string {
   const root = path.join(dir, 'node_modules', pkg);
   const about = json(root, 'package.json');
   const setup = about['session-foundry']?.setup;

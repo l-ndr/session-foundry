@@ -15,7 +15,7 @@ process.env.SF_CREDSTORE = 'file';
 const home = (process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home'));
 delete process.env.SUPABASE_ACCESS_TOKEN;
 
-const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, wholeSql, provision, redactor, SETUP_VERSION, supabaseFile } = await import('../src/provision.js');
+const { accessToken, checkRedactor, databaseSql, forgetToken, FUNCTIONS, functionSource, wholeSql, provision, redactor, SETUP_VERSION } = await import('../src/provision.js');
 const { projectUrl, setUp } = await import('../src/setup.js');
 const { getSecret, setSecret } = await import('../../../cli/src/sync/credstore.js');
 const { saveProvider } = await import('../../../cli/src/sync/provider.js');

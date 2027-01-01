@@ -18,7 +18,6 @@ process.env.SF_HOME_OVERRIDE = path.join(tmp, 'home');
 const { browserKey, letInBy, createBrowserPairing } = await import('../src/remote/browser.js');
 const { ensureDeviceKey, loadDeviceKey, newDeviceKey, signWith, trustedMachines } = await import('../src/remote/device.js');
 const { savePolicy } = await import('../src/remote/policy.js');
-const { sealCommand } = await import('../src/remote/protocol.js');
 const { runHook } = await import('../src/remote/hook.js');
 const T = await import('../src/remote/terminal.js');
 const { Pipe: MachinePipe, receiver } = await import('../src/remote/screen.js');

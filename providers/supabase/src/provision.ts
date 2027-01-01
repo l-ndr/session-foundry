@@ -131,6 +131,9 @@ export async function listProjects(token: string, fetchImpl: Fetch = fetch): Pro
   return rows.map((p) => ({ ref: p.ref ?? p.id, name: p.name, region: p.region }));
 }
 
+/** Any 4xx but a refused token, which call() says for itself. */
+const REFUSED = /config\/auth: 4\d\d /;
+
 /** A change to the project's sign-in settings, or false where Supabase refuses it in the words of `refusal`. */
 async function authConfig(ref: string, token: string, json: Record<string, unknown>, refusal: RegExp, fetchImpl: Fetch): Promise<boolean> {
   try {
@@ -157,7 +160,12 @@ const CODE_SECONDS = 600;
  * works with the code as it is, and one that could not be set up at all would be no safer.
  */
 export async function signInCode(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
-  return authConfig(ref, token, { mailer_otp_length: CODE_DIGITS, mailer_otp_exp: CODE_SECONDS }, /config\/auth: 4\d\d /, fetchImpl);
+  return authConfig(ref, token, { mailer_otp_length: CODE_DIGITS, mailer_otp_exp: CODE_SECONDS }, REFUSED, fetchImpl);
+}
+
+/** So that Supabase counts tries at signing in by who tries, not all of them as sf-api's (signingIn in sf-api/v1.ts). */
+export async function forwardAddresses(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
+  return authConfig(ref, token, { security_sb_forwarded_for_enabled: true }, REFUSED, fetchImpl);
 }
 
 /**
@@ -165,10 +173,6 @@ export async function signInCode(ref: string, token: string, fetchImpl: Fetch = 
  * to use on a machine without a browser. False where the plan can't change the
  * templates (free projects on Supabase's own email service): the link works too.
  */
-/** So that Supabase counts tries at signing in by who tries, not all of them as sf-api's (signingIn in sf-api/v1.ts). */
-export async function forwardAddresses(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
-  return authConfig(ref, token, { security_sb_forwarded_for_enabled: true }, /config\/auth: 4\d\d /, fetchImpl);
-}
 export async function emailCodes(ref: string, token: string, fetchImpl: Fetch = fetch): Promise<boolean> {
   const subject = 'Your Session Foundry sign-in code';
   const content = '<p>Your sign-in code is <strong>{{ .Token }}</strong></p>';
@@ -181,7 +185,7 @@ export async function emailCodes(ref: string, token: string, fetchImpl: Fetch = 
 }
 
 /** The files of a function as they are deployed. */
-export function functionFiles(slug: string): Record<string, string> {
+function functionFiles(slug: string): Record<string, string> {
   const files: Record<string, string> = { 'index.ts': functionSource(slug) };
   if (slug !== 'sf-api') return files;
   const version = String(JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version);

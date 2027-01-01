@@ -166,10 +166,8 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &Pu
     follow(&mut state, entries);
     follow(&mut state, parts);
     let started = Instant::now();
-    // Only Claude needs to rebuild conversations for edits of the first prompt.
-    let steps = |n| format!("{SLIM_VERSION}@{}+{REDACT_VERSION}+s{n}:{}", o.machine_id, sb.project_id());
-    let (codex, claude) = (steps(4), steps(4));
-    let version = |e: &SessionInfo| if e.agent == Some(Agent::Codex) { codex.as_str() } else { claude.as_str() };
+    // What a session was last uploaded with. Raise the number after `s` when steps.rs makes something else of it.
+    let version = format!("{SLIM_VERSION}@{}+{REDACT_VERSION}+s4:{}", o.machine_id, sb.project_id());
     // A provider can be without files: then it has the conversations, and the transcripts stay here.
     // A dry run asks nothing of it.
     let files = (o.files || o.transcripts || !o.allow.is_empty()) && (o.dry_run || sb.has("files_put"));
@@ -183,7 +181,7 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &Pu
                 held.push(e.path.clone());
             }
             let local = large || !files || !(o.transcripts || o.allow.contains(&e.path));
-            changed(e, checkpoint(&state, e, o.machine_id), version(e), local).then_some((e, local))
+            changed(e, checkpoint(&state, e, o.machine_id), &version, local).then_some((e, local))
         })
         .collect();
     let mut result = PushResult { sessions: 0, lines: 0, skipped: entries.len() - todo.len(), pending: 0, pending_bytes: 0, failed: vec![], failed_paths: vec![], held, files: 0 };
@@ -234,7 +232,7 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &Pu
         if let Some(p) = o.progress {
             p(i, todo.len(), e);
         }
-        match read_session(sb, e, o, version(e), &state, red, local) {
+        match read_session(sb, e, o, &version, &state, red, local) {
             Ok(None) => result.sessions += 1,
             Ok(Some(r)) => {
                 // Two files of one session (Codex keeps a copy of an archived one): a request can't write a row twice.
@@ -258,7 +256,7 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &Pu
     save(sb, &mut batch, &mut state, &mut result)?;
     if files_pending > 0 && result.pending == 0 {
         // After the sessions: a file goes up only once its session's row is there.
-        let up = |e: &SessionInfo| checkpoint(&state, e, o.machine_id).is_some_and(|s| s["version"] == version(e));
+        let up = |e: &SessionInfo| checkpoint(&state, e, o.machine_id).is_some_and(|s| s["version"] == version);
         let ready = |e: &SessionInfo| up(e) || (e.part_of.is_some() && owners.get(&(e.agent.map(Agent::name), &e.account, &e.native_id)).is_some_and(|o| up(o)));
         let r = crate::files::sync(sb, &file_entries, o.machine_id, &ready)?;
         result.files = r.uploaded;
@@ -469,16 +467,21 @@ fn clear_interrupted(sb: &mut Api, state: &mut Map<String, Value>) -> Result<(),
     Ok(())
 }
 
+/// Which of these sessions the cloud shows, of this machine only: one that signed in again as a new machine leaves
+/// the old one's as they are.
+fn shown_on(sb: &mut Api, machine: &str, ids: &[&str]) -> Result<Vec<String>, Error> {
+    let r = sb.call("ls", &json!({ "ids": ids, "machines": [machine], "fields": ["id"] }))?;
+    Ok(r["sessions"].as_array().into_iter().flatten().filter_map(|x| Some(x["id"].as_str()?.to_string())).collect())
+}
+
 /// A session's id in the cloud has its account's name in it, so after sf accounts rename its sessions go up as
 /// new ones. Each takes the place of the one it was, which is hidden as sf rm does.
 fn retire_renamed(sb: &mut Api, saved: &[&Ready], state: &Map<String, Value>) -> Result<(), Error> {
     let was: Vec<(&str, &Ready)> = saved.iter().filter_map(|r| Some((state.get(&r.path)?["id"].as_str().filter(|id| *id != r.id)?, *r))).collect();
     let Some((_, one)) = was.first() else { return Ok(()) };
     let olds: Vec<&str> = was.iter().map(|(id, _)| *id).collect();
-    // Of this machine only: one that signed in again as a new machine leaves the old one's sessions as they are.
-    let r = sb.call("ls", &json!({ "ids": olds, "machines": [one.row["machine_id"]], "fields": ["id"] }))?;
-    let shown: Vec<&str> = r["sessions"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str()).collect();
-    let back: Vec<&str> = was.iter().filter(|(id, _)| shown.contains(id)).map(|(_, r)| r.id.as_str()).collect();
+    let shown = shown_on(sb, one.row["machine_id"].as_str().unwrap_or_default(), &olds)?;
+    let back: Vec<&str> = was.iter().filter(|(id, _)| shown.iter().any(|s| s == id)).map(|(_, r)| r.id.as_str()).collect();
     if back.is_empty() {
         return Ok(());
     }
@@ -491,9 +494,7 @@ fn retire_renamed(sb: &mut Api, saved: &[&Ready], state: &Map<String, Value>) ->
 fn hide_strays(sb: &mut Api, strays: &[&SessionInfo], machine: &str, state: &mut Map<String, Value>) -> Result<(), Error> {
     for some in strays.chunks(500) {
         let ids: Vec<&str> = some.iter().filter_map(|p| state[&p.path]["id"].as_str()).collect();
-        // Of this machine only, as in retire_renamed.
-        let r = sb.call("ls", &json!({ "ids": ids, "machines": [machine], "fields": ["id"] }))?;
-        let shown: Vec<&str> = r["sessions"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str()).collect();
+        let shown = shown_on(sb, machine, &ids)?;
         if !shown.is_empty() {
             sb.call("rm", &json!({ "ids": shown }))?;
         }

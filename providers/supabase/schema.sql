@@ -4477,8 +4477,7 @@ end $$;
 
 -- ---- The web app (web/) ----
 
--- What only the web app calls starts with app_. The rest it reads through
--- sf-api and the sf_permission_ functions, as sf does.
+-- What only the web app calls starts with app_. The rest it asks the operations above, as sf does.
 
 -- The dashboard follows sessions live: when one moves, a nudge goes to its
 -- owner's channel, and to its team's. As with sf's own nudges, only the fact goes through
@@ -4540,8 +4539,8 @@ begin
   end if;
 end $$;
 
--- Lets the browser asking in (or the app being connected in it), with a code from one of the person's machines (sf trust machine
--- --browser): its id, and its key, wrapped so that only the code opens it. The machine's signature
+-- Lets the browser asking in (or the app being connected in it), with a code from one of the person's machines
+-- (sf trust browser, sf trust app): its id, and its key, wrapped so that only the code opens it. The machine's signature
 -- for it goes on its row. No row for a wrong, used or old code, or for a browser that was let in before.
 create or replace function public.app_browser_claim(p_id text, p_auth text, p_name text)
 returns table (id uuid, wrapped_key text) language plpgsql security definer set search_path = '' as $$

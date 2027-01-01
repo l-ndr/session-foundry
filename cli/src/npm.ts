@@ -4,7 +4,7 @@ import { fetchWithin } from './sync/http.js';
 
 /** What sf asks of npm: the program, and the registry about one package. */
 
-export const REGISTRY = 'https://registry.npmjs.org';
+const REGISTRY = 'https://registry.npmjs.org';
 
 /** The name of a package on npm, and nothing else that could be said in its place. */
 export const PACKAGE_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]{0,100}$/;

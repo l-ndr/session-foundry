@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { contract } from '../../../api/test/contract.js';
-import { PACKAGE_ROOT } from '../../../cli/src/util.js';
 import { openDb, USER } from '../src/db.js';
 import { serve } from '../src/server.js';
 

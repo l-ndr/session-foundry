@@ -71,7 +71,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { brotliDecompressSync } from 'node:zlib';
 import { APP_TOOLS, checkSkill, RUNNING, SKILL_NAME, toolFailure, toolResult, TOOLS } from '../../../../api/tools.ts';
-import { No, tooMany, v1, type Lasting } from './v1.ts';
+import { asKey, MAX_DOOR, No, tooMany, v1, type Env as V1Env, type Lasting } from './v1.ts';
 
 type Json = Record<string, any>;
 /** `max`: the longest a text may be, where MAX_INPUT is too short. */
@@ -95,27 +95,12 @@ interface Op {
 /** What SF_URL says, without a path; nothing for what is no https address, which sf would refuse. */
 export const ownSite = (said?: string): string | undefined => (said && URL.canParse(said) && new URL(said).protocol === 'https:' ? new URL(said).origin : undefined);
 
-interface Env {
-  url: string;
-  /** The project's own domain, for every address that is given out. */
-  site?: string;
-  /** People who use it don't set it up themselves, so nobody is told to. */
-  hosted?: boolean;
-  anonKey: string;
-  /** Only for long-lived tokens: making them, and reading the session each one keeps. */
-  serviceKey?: string;
-  /** A query's vector for search (Supabase's built-in gte-small); without it, search is by keywords. */
-  embed?: (text: string) => Promise<number[]>;
-  /** sf's redactor, over every string in a JSON value. Without it nothing can be saved. */
-  redact?: (value: unknown) => Promise<any>;
+interface Env extends V1Env {
   /** The most calls one person may make in a minute, tokens included; no limit without it. */
   perMinute?: number;
   /** For tests: how long an app's machine has to answer. */
   waitMs?: number;
 }
-
-/** The headers that act as a key. Only a legacy key is a JWT; Supabase refuses a new one as a Bearer token. */
-const asKey = (key: string): Record<string, string> => (key.startsWith('eyJ') ? { apikey: key, authorization: `Bearer ${key}` } : { apikey: key });
 
 /** Thrown for what the caller asked wrong: a 400, or a tool error the agent can fix. */
 class Refused extends Error {}
@@ -727,7 +712,7 @@ export const OPS: Record<string, Op> = {
         throw new Refused(`That is more than ${MAX_EVENTS} messages at once: save the first ${MAX_EVENTS}, then the rest in further calls with the id that returns.`);
       }
       if (!a.messages.length || !a.messages.every(ok)) throw new Refused('messages is a list of { role: "user" or "assistant", text }, none of them empty.');
-      if (JSON.stringify(a).length > MAX_BODY) throw new Refused('That is too much at once: save it in several calls.');
+      if (JSON.stringify(a).length > MAX_DOOR) throw new Refused('That is too much at once: save it in several calls.');
       const events = a.messages.map((m: Json) => ({ role: m.role, text: m.text }));
       return save(c, { source: 'chat', session: a.id && safeId(a.id), agent: a.agent, title: a.title, events });
     },
@@ -873,9 +858,8 @@ const schema = (op: Op) => ({
 
 // ---- Saving what ran on none of the user's machines ----
 
-/** As the native upload cuts a message (steps.rs), and the most one request may bring. */
+/** As the native upload cuts a message (steps.rs). */
 const MAX_MESSAGE = 50_000;
-const MAX_BODY = 5_000_000;
 /** The most messages and steps sf_save takes in a call: the database adds them one by one, and many more would run it to its time limit. */
 const MAX_EVENTS = 2000;
 const cut = (s: string, max: number) => {
@@ -1001,7 +985,7 @@ async function telemetry(c: Caller, req: Request): Promise<Response> {
   if (req.method !== 'POST') return answer({ error: 'Telemetry here is POST only.' }, 405);
   if (!(req.headers.get('content-type') ?? '').includes('json')) return answer({ error: 'Set OTEL_EXPORTER_OTLP_PROTOCOL=http/json.' }, 415);
   const text = await req.text();
-  if (text.length > MAX_BODY) return answer({ error: 'Too much at once.' }, 413);
+  if (text.length > MAX_DOOR) return answer({ error: 'Too much at once.' }, 413);
   let body: Json;
   try {
     body = JSON.parse(text);
@@ -1132,7 +1116,7 @@ const INDEX_CHARS = 8000;
  */
 async function skillIndex(c: Caller): Promise<string> {
   const head =
-    'You are the manager session: you look after the other sessions, and the user keeps the procedures they want again as saved skills in Supabase. ' +
+    'You are the manager session: you look after the other sessions, and the user keeps the procedures they want again as saved skills in the cloud. ' +
     'When a task matches one, read it with skills_show and follow it. When the user asks for a new skill or a change to one, write the SKILL.md ' +
     '(frontmatter name: lowercase-with-hyphens, description: when to use it; then the steps) and save it with skills_save, never in a local skill folder. ' +
     'To change one, read it with skills_show first and give its version as base. ' +

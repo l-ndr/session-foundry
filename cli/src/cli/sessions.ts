@@ -490,7 +490,7 @@ export function refuseRunning(e: Entry) {
 
 export async function remove(e: Entry, json?: boolean) {
   refuseRunning(e);
-  const say = (text: string) => void process.stdout.write(json ? JSON.stringify({ id: e.id, machine: e.machine, trashed: true, restoreId: e.remoteId ?? e.id }, null, 2) + '\n' : text);
+  const say = (text: string) => void (json ? printJson({ id: e.id, machine: e.machine, trashed: true, restoreId: e.remoteId ?? e.id }) : process.stdout.write(text));
   const conn = connect();
   if (e.owner) die((await import('../remote/client.js')).TEAM_READ_ONLY(e));
   if (e.remoteId) {

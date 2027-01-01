@@ -104,6 +104,16 @@ export async function nativePush(o: { dryRun?: boolean; only?: string[]; onProgr
   return r;
 }
 
+/** The process that a lock file names, 0 while it names none yet; undefined once the file is gone. */
+function holder(file: string): number | undefined {
+  try {
+    return Number(readFileSync(file, 'utf8')) || 0;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+}
+
 /**
  * One push at a time on a machine: the daemon and a manual sf sync would
  * otherwise replace the same files under each other. A holder that dates its
@@ -119,7 +129,8 @@ export function lock(name = 'sync.lock', stallMs = Infinity): () => void {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
-    const pid = Number(readFileSync(file, 'utf8')) || 0;
+    const pid = holder(file);
+    if (pid === undefined) continue; // given back just now
     // As in work.rs, a newly created lock can still be waiting for its PID.
     const age = Date.now() - (safeStat(file)?.mtimeMs ?? Date.now());
     const busy = pid ? age < Math.min(os.uptime() * 1000, stallMs) && alive(pid) : age < 60_000;
@@ -131,7 +142,7 @@ export function lock(name = 'sync.lock', stallMs = Infinity): () => void {
     } catch {
       continue; // another was quicker
     }
-    if ((Number(readFileSync(aside, 'utf8')) || 0) === pid) rmSync(aside, { force: true });
+    if (holder(aside) === pid) rmSync(aside, { force: true });
     else renameSync(aside, file);
   }
 }

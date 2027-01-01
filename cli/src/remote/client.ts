@@ -38,10 +38,10 @@ import { chatId, forCommand, turnEvents } from './replies.js';
  * list of trusted machines before it is shown.
  */
 
-/** Who writes what is sent from here: an agent, when sf runs in its chat; else the person at this terminal. */
 /** How long a machine that is on may take to say what a session waits on. */
 const ASKS_MS = 10_000;
 
+/** Who writes what is sent from here: an agent, when sf runs in its chat; else the person at this terminal. */
 const author = (): Author => (chatId() ? 'agent' : 'user');
 
 /** What nobody does to a teammate's session: it stays theirs to delete or change. */

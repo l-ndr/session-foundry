@@ -215,10 +215,10 @@ it is open there (one program per session); with the hooks it reads messages
 with the next prompt typed there.
 
 The system's scheduler now runs a check every minute, and one small
-`sf-check` (about 6 MB) stays to wait for commands on Supabase Realtime. The
+`sf-check` (about 6 MB) stays to wait for commands on the provider's live updates. The
 first run uploads existing sessions newest first (what their
 consoles showed, not whole transcripts), which can take a while. If the user wants every whole transcript in the cloud too,
-`sf sync set transcripts on` does that (it costs Supabase storage; their call, not
+`sf sync set transcripts on` does that (it costs storage at their provider; their call, not
 yours). On Linux servers, `sf sync on` may say to run
 `loginctl enable-linger $USER` so it survives logout; pass that on. If
 `systemctl --user` isn't available (containers, WSL without systemd), `sf sync on`
@@ -226,8 +226,8 @@ syncs from the terminal it runs in, for as long as it runs: start it in the back
 and tell the user to keep it running some other way.
 
 With transcripts on, one over 100 MB stays on its machine; `sf sync` names
-them. Uploading one in full (`sf sync allow <id>`) spends the user's Supabase
-storage, so run it only for the ones they choose.
+them. Uploading one in full (`sf sync allow <id>`) spends the user's storage
+at the provider, so run it only for the ones they choose.
 
 If `sf doctor` says it is waiting because it could not read the shell's
 environment, the service uploads nothing until it can (so secrets set only in
@@ -310,7 +310,7 @@ the new registration succeeds.
 
 ## Done
 
-Tell the user: where the repo is, which accounts were found, whether sync,
+Tell the user: where the repo is (if you made a clone), which accounts were found, whether sync,
 remote control and background sync are on, and anything left
 for them. For the next machine, they run `sf trust machine`, which says what to do there.
 `sf trust` shows everything that has access. To control their machines, they ask any
