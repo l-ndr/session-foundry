@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { makeStateDir, sfStateDir, writePrivate } from '../util.js';
+import { makeStateDir, sfStateDir, whileBusy, writePrivate } from '../util.js';
 
 /**
  * Secrets (the token that renews the sign-in and the content key) live in the OS
@@ -81,7 +81,7 @@ function readStore(name: string): string | undefined {
 function readFile(name: string): string | undefined {
   let raw: string;
   try {
-    raw = readFileSync(fileFor(name), 'utf8');
+    raw = whileBusy(() => readFileSync(fileFor(name), 'utf8'));
   } catch {
     return undefined;
   }

@@ -421,19 +421,19 @@ export function writePrivate(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     writeFileSync(tmp, text, { mode: 0o600 });
-    replaceFile(tmp, file);
+    whileBusy(() => renameSync(tmp, file));
   } catch (err) {
     rmSync(tmp, { force: true });
     throw err;
   }
 }
 
-/** Windows refuses to replace a file in the instant another process replaces it too (two sf commands at once), so try again for a while. */
-function replaceFile(from: string, to: string): void {
+/** Windows refuses a file in the instant another process replaces it (two sf commands at once), so try again for a while. */
+export function whileBusy<T>(use: () => T): T {
   const until = Date.now() + 2000;
   for (;;) {
     try {
-      return renameSync(from, to);
+      return use();
     } catch (err) {
       const busy = process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '');
       if (!busy || Date.now() > until) throw err;

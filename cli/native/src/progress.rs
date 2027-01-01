@@ -559,6 +559,8 @@ pub enum Outcome {
     Done,
     /// An active session isn't with the provider yet: the whole work uploads it first.
     NewSession,
+    /// A turn ended: its reply goes up now, not with the next upload, up to 5 minutes later.
+    TurnEnded,
     Failed,
 }
 
@@ -584,6 +586,7 @@ pub struct Look {
     since: f64,
     started: f64,
     new: bool,
+    ended: bool,
     failure: Option<String>,
     _lock: Lock,
 }
@@ -600,7 +603,7 @@ pub fn look() -> Option<Look> {
     let since = state.get("at").and_then(Value::as_f64).unwrap_or(started - RECENT_MS);
     let mut uploaded = crate::engine::load_state();
     let mut env: Option<bool> = None;
-    let mut look = Look { changes: vec![], seen: vec![], state, machine, since, started, new: false, failure: None, _lock };
+    let mut look = Look { changes: vec![], seen: vec![], state, machine, since, started, new: false, ended: false, failure: None, _lock };
     let accounts = list_accounts();
     let (says, kept) = agent_says(&accounts);
     let (nothing, closed) = (Says::default(), Says { quiet: true, ..Says::default() });
@@ -637,6 +640,7 @@ pub fn look() -> Option<Look> {
         }
         match changes(&e, was, says, &now, &mut || *env.get_or_insert_with(crate::shellenv::load)) {
             Ok((next, patch)) => {
+                look.ended |= !at_work(&next) && (!same || was.is_some_and(at_work));
                 look.seen.push((e.path.clone(), next, patch.is_some()));
                 if let Some(mut patch) = patch {
                     patch["id"] = cloud_id(&look.machine, e.agent.unwrap_or(Agent::Claude), &e.account, &e.native_id).into();
@@ -652,7 +656,7 @@ pub fn look() -> Option<Look> {
 impl Look {
     /// Writes down what was told, so that the next look tells only what is new. What failed is looked at again.
     pub fn told(self, sent: Result<(), String>) -> Outcome {
-        let Look { seen, mut state, machine, since, started, new, .. } = self;
+        let Look { seen, mut state, machine, since, started, new, ended, .. } = self;
         let failure = self.failure.or(sent.as_ref().err().filter(|_| !self.changes.is_empty()).cloned());
         let mut sessions = state.get("sessions").and_then(Value::as_object).cloned().unwrap_or_default();
         sessions.extend(seen.into_iter().filter(|(_, _, changed)| !changed || sent.is_ok()).map(|(path, next, _)| (path, next)));
@@ -665,9 +669,9 @@ impl Look {
         if let Some(f) = failure.as_ref().filter(|f| state.get("error").and_then(Value::as_str) != Some(f)) {
             log(&format!("progress: {f}"));
         }
-        let out = if new { Outcome::NewSession } else if failure.is_some() { Outcome::Failed } else { Outcome::Done };
+        let out = if new { Outcome::NewSession } else if failure.is_some() { Outcome::Failed } else if ended { Outcome::TurnEnded } else { Outcome::Done };
         // What failed or waits for its upload is looked at again: the time to look from stays.
-        state.insert("at".into(), (if out == Outcome::Done { started } else { since }).into());
+        state.insert("at".into(), (if matches!(out, Outcome::Done | Outcome::TurnEnded) { started } else { since }).into());
         state.insert("machine".into(), machine.into());
         state.insert("error".into(), json!(failure));
         state.insert("sessions".into(), sessions.into());

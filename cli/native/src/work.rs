@@ -289,7 +289,7 @@ pub fn run(handoff: Handoff) {
     for k in ["SF_LOOK", "SF_PEEK", "SF_LISTENING", "SF_PROGRESS", "SF_BEAT"] {
         std::env::remove_var(k);
     }
-    let mut waiting = None;
+    let (mut waiting, mut ended) = (None, false);
     if beating || progressing {
         // A run that is on does the heartbeat itself.
         let lock = if beating { work_lock() } else { None };
@@ -320,15 +320,17 @@ pub fn run(handoff: Handoff) {
             next_at("beat", now_ms() + BEAT_EVERY_MS);
         }
         drop(lock);
-        // A session that just began goes up now, so it shows as active within a minute or two.
-        if !look && !peeking && !(progressing && outcome == progress::Outcome::NewSession) {
+        // A session that just began goes up now, so it shows as active within a minute or two, and so does a reply.
+        ended = outcome == progress::Outcome::TurnEnded;
+        if !look && !peeking && !ended && !(progressing && outcome == progress::Outcome::NewSession) {
             if waiting == Some(true) && !listening {
                 peek(handoff, waiting);
             }
             return;
         }
     }
-    if look || peeking {
+    // After a turn that ended, its reply goes up first (below); the next minute listens for commands.
+    if (look || peeking) && !ended {
         // Wait for commands through live updates from now on; where it can't, listen
         // falls back to what was asked for once: Node's look, or one request (peek).
         return crate::listen::run(handoff, peeking, waiting);
@@ -384,6 +386,11 @@ pub fn run(handoff: Handoff) {
     // No file here changes when an add-on has something new, so with one it looks more often.
     let idle = if crate::addons::any() { ADDONS_EVERY_MS } else { IDLE_EVERY_MS };
     write_schedule(since, soon, if ok { now_ms() + idle } else { soon }, now_ms() + BEAT_EVERY_MS, now_ms() + PEEK_EVERY_MS, since);
+    // A command that the look before a reply's upload was told of.
+    if waiting == Some(true) && !listening {
+        drop(lock);
+        return peek(handoff, waiting);
+    }
     // Node (~60 MB) only for what needs it: the hourly report of which accounts are
     // signed in. Commands come through peek, which starts Node itself when one waits.
     if lock.is_some() && report_due() {
