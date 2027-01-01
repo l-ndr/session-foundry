@@ -182,6 +182,18 @@ test('an upload writes only what it names, so the state that was saved meanwhile
   assert.equal(ask('ann', 'ls', { ids: ['ann-2'] }).sessions[0].chunks, 'p1.["b"]');
 });
 
+test('a large session uploaded again from its start is saved in time, whatever plan Postgres picks', { skip }, () => {
+  const rows = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ seq: from + i, turn: 1, body: 'p1.[]' }));
+  const part = (from: number, n: number, to: number) => ({ ...session('ann', 'ann-large'), messages: [], steps: rows(from, n), replace: { messages: { from: 0 }, steps: { from, to } } });
+  ask('ann', 'store_write', { sessions: [part(0, 6000, 6000)] });
+  // The plan it picked for a real one: each row there compared with each that comes, 36 million times.
+  const body = lit(JSON.stringify({ sessions: [part(0, 5999, 6000)] }));
+  const { error } = pg.tryAs(id('ann'), `set local enable_hashjoin = off; set local enable_mergejoin = off; set local statement_timeout = '8s'; select public.sf_api_store_write(${body}::jsonb)`);
+  assert.equal(error, undefined);
+  assert.equal(pg.sql(`select count(*) from public.sf_steps where session_id = 'ann-large'`), '5999', 'and what is no longer there is gone');
+  pg.sql(`delete from public.sf_sessions where id = 'ann-large'`);
+});
+
 test('a record that names files as sf never does leads to none of them', { skip }, () => {
   ask('ben', 'store_write', { sessions: [session('ben', 'ben-files', { chunks: 'p1.["0-a.gz","../../other/0-b.gz","a/b",".."]' })] });
   assert.deepEqual(ask('ben', 'files_get', { session_id: 'ben-files', what: 'transcript' }).names, ['0-a.gz']);

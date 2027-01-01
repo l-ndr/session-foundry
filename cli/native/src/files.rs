@@ -185,8 +185,10 @@ pub fn shown(path: &Path, cwd: Option<&str>) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn load_state() -> Map<String, Value> {
-    crate::paths::read_state("files-state.json")
+fn load_state(entries: &[SessionInfo]) -> Map<String, Value> {
+    let mut state = crate::paths::read_state("files-state.json");
+    crate::catalog::follow(&mut state, entries);
+    state
 }
 
 fn save_state(s: &Map<String, Value>) {
@@ -215,7 +217,7 @@ fn needs_look(e: &SessionInfo, state: &Map<String, Value>, machine: &str, versio
 
 /// How many sessions have files to look at (for a dry run).
 pub fn pending(sb: &Api, entries: &[SessionInfo], machine_id: &str) -> usize {
-    let (state, version) = (load_state(), version(sb, machine_id));
+    let (state, version) = (load_state(entries), version(sb, machine_id));
     entries.iter().filter(|e| needs_look(e, &state, machine_id, &version)).count()
 }
 
@@ -226,7 +228,7 @@ pub struct FilesResult {
 
 /// Upload new and changed documents once the session's row exists in the cloud.
 pub fn sync(sb: &mut Api, entries: &[SessionInfo], machine_id: &str, ready: &dyn Fn(&SessionInfo) -> bool) -> Result<FilesResult, Error> {
-    let mut state = load_state();
+    let mut state = load_state(entries);
     let version = version(sb, machine_id);
     let project = sb.project_id();
     let mut out = FilesResult { uploaded: 0, failed: vec![] };

@@ -111,7 +111,7 @@ export default kept(async function SessionPage({ params, searchParams }: Props) 
       <span className={`glyph ${s.agent}`}><AgentMark agent={s.agent} /></span>
       <div>
         <div className="doing-now"><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /><span>{step}</span></div>
-        {!LOCAL && shown.seen_at && <div className="said-by">{s.machine} reported this <Ago at={shown.seen_at} />. It does so about once a minute.</div>}
+        {!LOCAL && shown.seen_at && <div className="said-by">{s.machine} reported this <Ago at={shown.seen_at} />. Anything new shows within a minute.</div>}
       </div>
     </li>
   );
