@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Link } from '@/components/link';
 import { Ago } from '@/components/ago';
 import { DayLine } from '@/components/day-line';
-import { Empty, kept, PageHead, machineActivity } from '@/components/dash';
+import { Empty, kept, PageHead, machineActivity, personal } from '@/components/dash';
 import { Icon, type IconName } from '@/components/icons';
 import { SignIns } from '@/components/sign-ins';
 import { DEMO, DEMO_ACCOUNTS } from '@/lib/demo';
@@ -23,10 +23,12 @@ function load(m: Machine): '' | 'quiet' | 'fairly busy' | 'busy' {
   return used >= 0.9 || m.load.mem_free_pct <= 10 ? 'busy' : used >= 0.4 ? 'fairly busy' : 'quiet';
 }
 
-const live = (s: { state: string | null }) => stateOf(s.state).group !== 'done';
+const live = (s: { state: string | null }) => stateOf(s).group !== 'done';
 
 export default kept(async function Machines() {
-  const [{ machines }, activity] = await Promise.all([sf('machines', {}), machineActivity()]);
+  const [{ machines }, activity, mine] = await Promise.all([sf('machines', {}), machineActivity(), personal()]);
+  // What each is on comes with the sidebar's sessions, read once for both.
+  const now = new Map(mine.map((s) => [s.id, s]));
   const online = machines.filter((m) => m.online).length;
   return (
     <>
@@ -36,7 +38,8 @@ export default kept(async function Machines() {
       {machines.length ? (
         <div className="machines">
           {machines.map((m) => {
-            const { recent, count } = activity[m.id] ?? { recent: [], count: 0 };
+            const { recent: last, count } = activity[m.id] ?? { recent: [], count: 0 };
+            const recent = last.map((s) => now.get(s.id) ?? s);
             const busy = load(m);
             const [system] = m.platform.split('-'); // darwin-arm64
             return (
@@ -50,7 +53,7 @@ export default kept(async function Machines() {
                 <Link href={`/app/all?on=${encodeURIComponent(m.name)}`} className="link sm">{count} {count === 1 ? 'session' : 'sessions'}<Icon name="chevron" className="icon go" /></Link>
                 {recent.some(live) && (
                   <ul className="on-it">
-                    {recent.filter(live).slice(0, 4).map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><i className={`dot s-${stateOf(s.state).group}`} /><span>{s.title || 'Untitled session'}</span></Link></li>)}
+                    {recent.filter(live).slice(0, 4).map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><i className={`dot s-${stateOf(s).group}`} /><span>{s.title || 'Untitled session'}</span></Link></li>)}
                   </ul>
                 )}
                 {m.online && <SignIns machine={m.id} sample={DEMO ? DEMO_ACCOUNTS : undefined} />}

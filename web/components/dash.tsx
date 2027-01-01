@@ -50,7 +50,7 @@ export async function machineActivity(): Promise<Record<string, Activity>> {
 }
 
 /** Waits on the person who is signed in, not on a teammate. */
-export const needsMe = (s: Session) => stateOf(s.state).group === 'you' && !s.owner;
+export const needsMe = (s: Session) => stateOf(s).group === 'you' && !s.owner;
 
 export function PageHead({ title, sub, children }: { title: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode }) {
   return (

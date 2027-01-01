@@ -46,7 +46,7 @@ export function conversation(messages: Message[], steps: Step[] = []): Entry[] {
 }
 
 const KINDS: [RegExp, (n: number) => string][] = [
-  [/^(shell|Bash|PowerShell|exec_command)$/, (n) => `ran ${n === 1 ? 'a command' : `${n} commands`}`],
+  [/^(shell|Bash|PowerShell|exec_command|exec)$/, (n) => `ran ${n === 1 ? 'a command' : `${n} commands`}`],
   [/^(Edit|MultiEdit|Write|NotebookEdit|apply_patch)$/, (n) => `made ${n === 1 ? 'an edit' : `${n} edits`}`],
   [/^(Read|Grep|Glob|WebSearch|WebFetch|web_search|view_image)$/, (n) => `looked at ${n === 1 ? 'one thing' : `${n} things`}`],
   [/^(Agent|Task|spawn_agent)$/, (n) => `started ${n === 1 ? 'a subagent' : `${n} subagents`}`],

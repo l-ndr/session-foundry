@@ -16,7 +16,7 @@ const Mark = ({ s }: { s: Session }) => <span className={`glyph ${s.agent}`} tit
 
 /** One that waits on you: what it asks, and a box to answer it in. */
 export function TurnCard({ s }: { s: Session }) {
-  const { label } = stateOf(s.state);
+  const { label } = stateOf(s);
   // A question comes at the end of a reply, so that is the part to show.
   const end = asked(s.last_message ? ending(s.last_message, 320) : '');
   // What it needs, in its agent's own words: a prompt is in no reply.
@@ -31,14 +31,15 @@ export function TurnCard({ s }: { s: Session }) {
         {(lead || !ask) && <p dir="auto">{lead || label}</p>}
         {ask && <p className="ask" dir="auto">{ask}</p>}
       </Link>
-      {(LOCAL || attachCommand(s)) && <QuickReply session={s.id} machine={s.machine} agent={agentName(s.agent)} sample={DEMO} here={LOCAL} waiting={s.waiting} />}
+      {(LOCAL || attachCommand(s)) && <QuickReply session={s.id} machine={s.machine} agent={agentName(s.agent)} sample={DEMO} here={LOCAL} waiting={s.waiting} prompt={/[^?]$/.test(needs) ? needs : undefined} />}
     </article>
   );
 }
 
 /** One session on the Now list: the latest the agent said, and what it is on. */
 export function NowRow({ s }: { s: Session }) {
-  const { group, label } = stateOf(s.state);
+  const { group, label } = stateOf(s);
+  const goesOn = group === 'work' || group === 'background';
   const progress = progressOf(s.progress);
   const text = s.last_message ? plainLine(s.last_message) : '';
   return (
@@ -46,12 +47,12 @@ export function NowRow({ s }: { s: Session }) {
       <Mark s={s} />
       <div className="grow">
         <h3 className="t" dir="auto"><Link href={at(s)}>{s.title || 'Untitled session'}</Link></h3>
-        <Reply text={text || (group === 'work' ? 'Nothing said yet.' : label)} />
+        <Reply text={text || (goesOn ? 'Nothing said yet.' : label)} />
         <div className="m">{where(s)}</div>
       </div>
       <div className="now-end">
         <span className="when"><Ago at={s.updated_at} /></span>
-        {group === 'work' && <div className="step"><Chain {...progress} /><span title={progress.step}>{progress.step}</span></div>}
+        {goesOn && <div className="step">{group === 'work' && <Chain {...progress} />}<span title={progress.step}>{progress.step}</span></div>}
       </div>
     </article>
   );

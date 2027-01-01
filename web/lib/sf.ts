@@ -123,9 +123,9 @@ export async function me(): Promise<{ id: string; email: string }> {
   return { id: user.id, email: user.email ?? '' };
 }
 
-/** This person's machines, as the provider has them: not a removed one, nor what stands for the web. */
+/** This person's machines, as the provider has them, by name, so each keeps its place: not a removed one, nor what stands for the web. */
 export const mine = cache(async () => (await list('machines', { whose: 'mine', fields: ['name', 'platform', 'last_seen', 'revoked_at', 'cpus', 'load1', 'mem_free_pct', 'team_id', 'team_commands', 'team_start'] }, 'machines'))
-  .filter((m) => !m.revoked_at && m.platform !== 'web').sort((a, b) => b.last_seen.localeCompare(a.last_seen) || a.id.localeCompare(b.id)));
+  .filter((m) => !m.revoked_at && m.platform !== 'web').sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }) || a.id.localeCompare(b.id)));
 /** Every machine whose sessions the person can see. */
 const machineNames = cache(async () => new Map<string, { name: string; platform: string }>((await list('machines', { whose: 'all', fields: ['name', 'platform'] }, 'machines')).map((m) => [m.id, m])));
 

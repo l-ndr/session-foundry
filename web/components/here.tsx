@@ -8,6 +8,7 @@ import type { Session, Waiting } from '@/lib/sf';
 import { Asks } from './asks';
 import { Composer, Talk, useSent, type Item } from './chat';
 import { Icon } from './icons';
+import { Scroll } from './scroll';
 
 // The local provider: the page is on the computer the sessions run on, so its buttons run sf's own commands there
 // (providers/local/src/machine.ts), with no browser to let in and no screen to attach to.
@@ -44,7 +45,7 @@ export function ChatHere({ s, agent, items, more, working }: { s: Session; agent
   const { busy, run, bad } = useAct();
   return (
     <>
-      <div className="chat-scroll" tabIndex={0}><Talk items={items} sent={box} machine={s.machine} offline={false} more={more} working={working} /></div>
+      <Scroll><Talk items={items} sent={box} machine={s.machine} offline={false} more={more} working={working} /></Scroll>
       <footer>
         {s.waiting && <AsksHere key={s.waiting.request} id={s.id} waiting={s.waiting} />}
         <Composer sent={box} placeholder={s.waiting?.what === 'question' ? `Answer ${agent}` : `Message ${agent}`}>

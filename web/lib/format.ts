@@ -2,11 +2,15 @@
 
 import type { Progress } from './sf';
 
+export const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 /** app_now and app_session send the plan itself. Derive the same labels for dashboard and session pages. */
 export function progressOf(progress?: Progress | null) {
   const plan = progress?.plan;
   const count = plan?.length ? `${plan.filter((p) => p.state === 'done').length} of ${plan.length}` : undefined;
-  const step = plan?.find((p) => p.state === 'doing')?.text ?? progress?.last ?? 'Working';
+  const said = plan?.find((p) => p.state === 'doing')?.text ?? progress?.last ?? 'Working';
+  // Codex runs what it writes with a tool of this name, which says nothing to a person.
+  const step = said === 'exec' ? 'Running a command' : upper(said);
   return { plan, count, step };
 }
 
@@ -21,7 +25,7 @@ export function toldOf(says = ''): { text: string; soft?: 'work' | 'terminal' } 
 }
 
 /** sf's session states (sf_sessions.state) as the dashboard groups them. */
-export type Group = 'you' | 'work' | 'done';
+export type Group = 'you' | 'work' | 'background' | 'done';
 
 const STATES: Record<string, { label: string; group: Group }> = {
   waiting: { label: 'Needs you', group: 'you' },
@@ -30,7 +34,11 @@ const STATES: Record<string, { label: string; group: Group }> = {
   idle: { label: 'Done', group: 'done' },
 };
 
-export function stateOf(state: string | null | undefined): { label: string; group: Group } {
+/** What sf says of a session whose turn is over while something it started still runs (waits_on in cli/native/src/progress.rs). */
+const LEFT_RUNNING = /^waiting for /;
+
+export function stateOf({ state, progress }: { state: string | null; progress?: Progress | null }): { label: string; group: Group } {
+  if (state === 'running' && LEFT_RUNNING.test(progress?.last ?? '')) return { label: 'In the background', group: 'background' };
   return STATES[state ?? ''] ?? { label: 'Done', group: 'done' };
 }
 

@@ -11,6 +11,7 @@ import { stateOf } from '@/lib/format';
 import { DOCS } from '@/lib/join';
 import { LOCAL } from '@/lib/local';
 import { behind as providerBehind, has } from '@/lib/provider';
+import type { Session } from '@/lib/sf';
 import { teamNav } from '@/lib/team';
 import './dashboard.css';
 
@@ -28,9 +29,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     OWN_PROJECT && !LOCAL && !DEMO ? providerBehind() : undefined,
     DEMO || has('skills').catch(or(true)),
   ]);
+  const rank = (s: Session) => (needsMe(s) ? 0 : stateOf(s).group === 'background' ? 2 : 1);
   const waiting = list?.filter(needsMe).length;
-  const live = list?.filter((s) => stateOf(s.state).group !== 'done').toSorted((a, b) => Number(needsMe(b)) - Number(needsMe(a)))
-    .map((s) => ({ id: s.id, title: s.title || 'Untitled session', group: stateOf(s.state).group }));
+  const live = list?.filter((s) => stateOf(s).group !== 'done').toSorted((a, b) => rank(a) - rank(b))
+    .map((s) => ({ id: s.id, title: s.title || 'Untitled session', group: stateOf(s).group }));
   return (
     <div className="shell">
       <aside className="side">

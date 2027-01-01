@@ -19,6 +19,7 @@ const SESSIONS: Session[] = [
   S('h9p3e7d0', 'OAuth consent page', 'workstation', 'claude', 'web-app', 'main', 'waiting', 42),
   S('b7m2c4f8', 'Billing page and invoices', 'laptop', 'codex', 'web-app', 'billing', 'running', 1),
   S('s4n1b9a3', 'Search index migration', 'build-server', 'claude', 'api', 'main', 'running', 6),
+  S('e1x6j9p4', 'Nightly backup check', 'build-server', 'claude', 'api', 'backups', 'running', 12),
   S('t8v5d2e6', 'API integration tests', 'build-server', 'codex', 'api', 'tests', 'idle', 95),
   S('d2r7f1a4', 'Windows setup guide', 'workstation', 'codex', 'docs', 'main', 'idle', 380),
   S('m6q8a2b5', 'Bump dependencies', 'laptop', 'claude', 'sf-cli', 'main', 'idle', 1500),
@@ -48,6 +49,7 @@ const PROGRESS: Record<string, Progress> = {
   },
   h9p3e7d0: { needs: 'Bash: npm run db:migrate -- --env staging' },
   s4n1b9a3: { last: 'Copying rows to the new index, 70% done' },
+  e1x6j9p4: { last: 'waiting for the full restore into a scratch database' },
 };
 
 // One short conversation per session, oldest first: [minutes ago, who, text].
@@ -72,6 +74,10 @@ const TALK: Record<string, Turn[]> = {
   s4n1b9a3: [
     [50, 'user', 'Move the search index to the new schema without downtime.'],
     [6, 'assistant', 'The new index is built beside the old one and 70% of the rows are copied. I switch reads over once both give the same results.'],
+  ],
+  e1x6j9p4: [
+    [55, 'user', 'Check that last night\'s backup can be restored.'],
+    [12, 'assistant', 'The backup is complete and its checksum matches. I started a full restore into a scratch database, which takes about half an hour, and I compare the row counts when it is done. The plan is in [PR 48](https://github.com/acme/api/pull/48).'],
   ],
   t8v5d2e6: [
     [140, 'user', 'Write integration tests for the orders API.'],

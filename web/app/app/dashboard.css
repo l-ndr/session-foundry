@@ -56,7 +56,10 @@
 .state { flex: none; padding: 0 10px; border-radius: 99px; font-size: 12.5px; line-height: 24px; font-weight: 560; white-space: nowrap; background: #edf2ef; color: var(--muted); }
 .state.you { background: #fdecd2; color: #8a4a05; } .state.work { background: #def3e8; color: var(--green-dark); }
 .rows .item .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rows .item { align-items: baseline; padding: 12px 0; } .rows .item > .glyph { align-self: flex-start; } .rows .item > .m { flex: 0 0 236px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .rows .item > .when { flex: 0 0 82px; text-align: right; }
+.rows .item { align-items: baseline; padding: 12px 0; } .rows .item > .glyph { align-self: flex-start; }
+/* Machines are told apart by how their names end, so the folder gives way first. */
+.rows .item > .m { flex: 0 0 300px; display: flex; gap: 12px; margin: 0; white-space: nowrap; } .rows .item > .m span { min-width: 40px; overflow: hidden; text-overflow: ellipsis; } .rows .item > .m span:last-child { flex: none; max-width: 190px; margin-left: auto; }
+.rows .item > .when { flex: 0 0 82px; text-align: right; }
 .when { flex: none; font-size: 13.5px; line-height: 24px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .glyph { flex: none; width: 20px; height: 24px; display: grid; place-items: center; color: #16a470; }
 .glyph.codex { color: #5f6fc4; }
@@ -77,7 +80,7 @@
 .now-row .t a::after { content: ''; position: absolute; inset: 0; }
 .reply { margin-top: 3px; max-width: 600px; font-size: 15px; line-height: 1.5; color: var(--ink-2); border-radius: 6px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .now-row .m { margin-top: 5px; }
-.now-end { flex: none; display: grid; justify-items: end; gap: 8px; } .work .now-end { width: 230px; }
+.now-end { flex: none; display: grid; justify-items: end; gap: 8px; } .work .now-end, .background .now-end { width: 230px; }
 .step { display: grid; justify-items: end; gap: 3px; width: 100%; font-size: 13.5px; line-height: 1.4; color: var(--muted); text-align: right; } .step .chain { width: 150px; } .step > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
 
 /* The box to write to a session in. */
@@ -146,6 +149,8 @@
 .to-details { display: none; flex: none; }
 .chat-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column-reverse; overflow-y: auto; overscroll-behavior: contain; padding: 26px max(26px, (100% - 760px) / 2) 22px; }
 .chat-scroll:focus-visible { outline-offset: -3px; }
+/* First in a box laid out from its end, so it sticks to the bottom, and takes no room there. */
+.to-latest { position: sticky; bottom: 0; z-index: 1; flex: none; align-self: center; margin-top: -38px; background: #fff; box-shadow: 0 8px 20px -12px #143b2980; } .to-latest:hover { transform: none; }
 .chat footer { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 6px max(26px, (100% - 760px) / 2) 18px; } .chat footer > .faint { text-align: center; }
 /* Attached: the agent's own screen takes the conversation's place. */
 .talk-side { display: contents; } .talk-side[hidden], .live[hidden] { display: none; }
@@ -173,7 +178,7 @@
 .talk .theirs .glyph { width: 30px; height: 30px; margin-top: -2px; border-radius: 50%; background: #e2f4ea; } .talk .theirs .glyph.codex { background: #e6e9fa; } .talk .glyph svg { width: 16px; height: 16px; }
 .talk .waits > div { margin: -6px 0; padding: 16px 20px; border-radius: 20px; background: #fff5e5; } .talk .waits .prose code, .talk .waits .prose pre { background: #fff; } .talk .waits .glyph { margin-top: 10px; background: #fde7c6; color: #a85a06; }
 .said-by { margin-top: 6px; font-size: 12.5px; color: var(--faint); } .said-by .link { margin-left: 8px; font-size: inherit; } .said-by.bad { color: #a63a2b; } .mine.sending .text, .mine.waiting .text { opacity: .65; } .mine.failed .text, .mine.refused .text { background: #fbe9e5; }
-.said-by b { margin-left: 8px; font-weight: 600; color: var(--amber); }
+.said-by b { font-weight: 600; color: var(--amber); } .said-by * + b { margin-left: 8px; }
 .doing-now { display: flex; align-items: center; gap: 5px; min-height: 26px; font-size: 15px; color: var(--muted); } .doing-now span { margin-left: 7px; }
 .now i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #16a470; animation: typing 1.3s infinite; } .now i:nth-child(2) { animation-delay: .16s; } .now i:nth-child(3) { animation-delay: .32s; }
 @keyframes typing { 0%, 60%, 100% { opacity: .25; translate: 0; } 30% { opacity: 1; translate: 0 -3px; } }
@@ -188,6 +193,8 @@
 .prose p { color: inherit; white-space: pre-line; }
 .prose h3 { margin-top: 8px; font-size: 1.08em; font-weight: 580; letter-spacing: -.015em; }
 .prose ul, .prose ol { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px; }
+.prose a { color: var(--green); text-decoration: underline; text-decoration-color: #a9dcc3; text-underline-offset: 3px; } .prose a:hover { text-decoration-color: currentColor; }
+.prose hr { width: 100%; margin: 6px 0; border: 0; border-top: 1px solid var(--line-2); }
 .prose li::marker { color: #83a294; }
 .prose code { padding: 1px 6px; border-radius: 6px; background: #edf4f0; font-size: .88em; color: #08684e; }
 .prose pre, .raw { margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--wash); border: 1px solid var(--line); font-size: 13px; line-height: 1.6; overflow-x: auto; }

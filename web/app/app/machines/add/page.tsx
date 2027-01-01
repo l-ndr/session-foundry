@@ -42,17 +42,19 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
       </nav>
 
       {!byHand ? (
-        <div className="card stack" style={{ padding: 28, '--gap': '16px' } as React.CSSProperties}>
+        <div className="card" style={{ padding: 28 }}>
           <ol className="steps">
-            <Step title="Copy this prompt"><p>It tells the agent where to get sf and how to set it up for your account.</p></Step>
+            <Step title="Copy this prompt">
+              <p>It tells the agent where to get sf and how to set it up for your account.</p>
+              <pre className="cmd prompt-box">{prompt}</pre>
+              <div><CopyButton text={prompt} label="Copy setup prompt" className="button primary" /></div>
+            </Step>
             <Step title={`Paste it into Claude Code or Codex on the ${first ? 'machine' : 'new machine'}`}><p>It installs everything and stops only for what is yours to do.</p></Step>
             <Step title="Run the one command it gives you, in your own terminal, and type this code">
               <MachineCode />
               <p>{secret}</p>
             </Step>
           </ol>
-          <pre className="cmd prompt-box">{prompt}</pre>
-          <div><CopyButton text={prompt} label="Copy setup prompt" className="button primary" /></div>
         </div>
       ) : (
         <div className="card" style={{ padding: 28 }}>
