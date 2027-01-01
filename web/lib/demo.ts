@@ -3,8 +3,9 @@
 // exists. Never on in production: the dashboard then reads only the provider.
 
 import { inProject, SHARED, TEAM_PROGRESS, TEAM_SESSIONS, TEAM_TALK } from './demo-team';
+import { repoOf, stateOf } from './format';
 import type { Account } from './live';
-import type { FileRow, Machine, Message, Ops, Progress, Session, Shown, Step } from './sf';
+import type { FileRow, Machine, Message, Ops, Progress, Project, Session, Shown, Step } from './sf';
 
 export const DEMO = ['1', 'team', 'invited', 'new-team'].includes(process.env.SF_DEMO ?? '');
 
@@ -13,6 +14,12 @@ const S = (id: string, title: string, machine: string, agent: string, folder: st
   id, title, machine, agent, account: agent === 'claude' ? 'work' : 'personal', folder: `/home/you/code/${folder}`, branch, state,
   updated_at: ago(min), attach: `sf attach ${id}`, ...(inProject(folder) && { team: 'acme', project: inProject(folder) }), ...(id === SHARED && { team: 'acme', project: null }),
 });
+
+/** Threads of a Claude project, copied in. */
+const CLAUDE = { key: 'chan_demo', name: 'Launch plan' };
+const COPIES = ([['c1a7n5o2', 'Write the launch announcement', 25], ['c4p2r8i6', 'Check the pricing page on phones', 190], ['c9l3s6t1', 'List what is left before launch', 1440]] as const).map(([id, title, min]): Session => ({
+  id, title, machine: 'web', agent: 'claude', account: 'cloud', folder: null, branch: null, state: null, updated_at: ago(min), attach: null, link: 'https://claude.ai/code/session_demo',
+}));
 
 const SESSIONS: Session[] = [
   S('k3f9a1c2', 'Fix the large file upload test', 'laptop', 'claude', 'sf-cli', 'fix/upload', 'waiting', 4),
@@ -24,6 +31,7 @@ const SESSIONS: Session[] = [
   S('d2r7f1a4', 'Windows setup guide', 'workstation', 'codex', 'docs', 'main', 'idle', 380),
   S('m6q8a2b5', 'Bump dependencies', 'laptop', 'claude', 'sf-cli', 'main', 'idle', 1500),
   { id: 'w5c8n3u1', title: 'Allotment group', machine: 'laptop', agent: 'whatsapp', account: 'default', folder: null, branch: null, state: 'idle', updated_at: ago(210), attach: null },
+  ...COPIES,
   ...TEAM_SESSIONS,
 ];
 
@@ -38,6 +46,17 @@ export function demoActivity() {
     const rows = SESSIONS.filter((s) => !s.owner && s.machine === m.name);
     return [m.id, { count: rows.length, recent: rows.filter((s) => Date.parse(s.updated_at) >= Date.now() - 86_400_000) }];
   }));
+}
+
+export function demoProjects(key?: string): { projects: Project[]; sessions: Session[] } {
+  const groups = Map.groupBy(SESSIONS.filter((s) => !s.owner).sort((a, b) => b.updated_at.localeCompare(a.updated_at)), (s) => (COPIES.includes(s) ? CLAUDE.key : repoOf(s.folder)));
+  const count = (l: Session[], group: string) => l.filter((s) => stateOf(s).group === group).length;
+  return {
+    projects: [...groups].filter(([k]) => k && (key === undefined || k === key)).map(([k, l]) => ({
+      key: k, claude: k === CLAUDE.key, ...(k === CLAUDE.key && { name: CLAUDE.name }), sessions: l.length, waiting: count(l, 'you'), running: count(l, 'work'), updated_at: l[0].updated_at,
+    })),
+    sessions: (groups.get(key ?? '') ?? []).map((s) => ({ ...s, progress: PROGRESS[s.id] })),
+  };
 }
 
 const step = (text: string, state: 'done' | 'doing' | 'todo') => ({ text, state });
@@ -87,6 +106,12 @@ const TALK: Record<string, Turn[]> = {
     [420, 'user', 'Write a setup guide for Windows.'],
     [380, 'assistant', 'The guide covers installing, signing in and the scheduled task, with the three errors people meet most.'],
   ],
+  c1a7n5o2: [
+    [40, 'user', 'Write the launch announcement. Two versions, one short.'],
+    [25, 'assistant', 'Both are ready. The short one is four sentences, and the long one opens with the problem it solves. Which of the two should it open with?'],
+  ],
+  c4p2r8i6: [[200, 'user', 'Does the pricing page fit on a phone?'], [190, 'assistant', 'It fits at all three widths.']],
+  c9l3s6t1: [[1450, 'user', 'What is left before we launch?'], [1440, 'assistant', 'Two things: the announcement, and a last look at the pricing page.']],
   w5c8n3u1: [
     [260, 'assistant', 'Sam: The new shed arrives on Saturday\nPriya: [photo] This one\nSam: Can anyone help carry it?'],
     [235, 'user', 'I can, from 10. Shall I bring the van?'],

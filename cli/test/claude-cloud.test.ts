@@ -15,7 +15,7 @@ mkdirSync(path.join(dir, 'projects'), { recursive: true });
 mkdirSync(bin);
 Object.assign(process.env, { SF_HOME_OVERRIDE: tmp, SF_STATE_DIR: path.join(tmp, 'state'), SF_CREDSTORE: 'file', FAKE: tmp, PATH: `${bin}${path.delimiter}${process.env.PATH}` });
 delete process.env.CLAUDE_CONFIG_DIR;
-const { asTelemetry, cloudConversation, cloudThread, cloudTitle, copyCloud, saveCloud, tellCloud } = await import('../src/agents/claude-cloud.js');
+const { asTelemetry, cloudConversation, cloudProject, cloudThread, cloudTitle, copyCloud, saveCloud, tellCloud } = await import('../src/agents/claude-cloud.js');
 const { cloudEvents } = await import('../../providers/supabase/functions/sf-api/index.js');
 
 const THREAD = 'cse_01AbCdEfGh23456789';
@@ -65,10 +65,12 @@ test('a long copy goes in parts, never cut between two events of one time', { sk
   const secret = ['ghp', 'a1B2c3D4'.repeat(4) + 'e5F6'].join('_');
   const events = [0, 1, 2, 2, 3].map((s, i) => ({ kind: 'message' as const, role: 'user' as const, text: `${i} ${i ? 'word '.repeat(110_000) : secret}`, ts: at(s) }));
   const sent: any[] = [];
-  await saveCloud({ call: async (op: string, body: any) => (assert.equal(op, 'telemetry'), sent.push(body), {}) } as any, THREAD, events, `Keys ${secret}`);
+  await saveCloud({ call: async (op: string, body: any) => (assert.equal(op, 'telemetry'), sent.push(body), {}) } as any, THREAD, events, `Keys ${secret}`, { id: 'chan_1', name: `Plan ${secret}` });
   const parts = sent.map((b) => b.resourceLogs[0].scopeLogs[0].logRecords.map((r: any) => r.attributes.find((a: any) => a.key === 'prompt').value.stringValue));
   assert.deepEqual(parts.map((p) => p.map((t: string) => t[0]).join('')), ['0123', '4']);
   assert.match(sent[0].resourceLogs[0].scopeLogs[0].logRecords[0].attributes.find((a: any) => a.key === 'sf.title').value.stringValue, /^Keys /);
+  const kept = JSON.stringify(sent);
+  assert.ok(kept.includes('chan_1') && kept.includes('Plan '));
   assert.ok(!JSON.stringify(sent).includes(secret), 'secrets are taken out before it leaves');
 });
 
@@ -147,4 +149,11 @@ test('sf send reaches a cloud session with no sign-in to sf, and only with a mes
   assert.match(sf('sync', '--account', 'x').stderr, /--account goes with a cloud session/);
   assert.match(sf('sync', THREAD, '--dry-run').stderr, /--dry-run doesn't go with a cloud session/);
   assert.match(sf('sync', THREAD).stderr, /sf login/);
+});
+
+test("a copy knows the thread's Claude project, by name where anything it was sent says it", () => {
+  const sent = (tag: string, more: object = {}) => line('user', `<wake reason="mention">\n  <project ${tag} type="project"><thread ts="a"></thread></project></wake>`, 0, more);
+  assert.deepEqual(cloudProject([sent('id="chan_1"'), sent('id="chan_1" name="Launch &amp; after"')]), { id: 'chan_1', name: 'Launch & after' });
+  assert.deepEqual(cloudProject([sent('id="chan_1"')]), { id: 'chan_1' });
+  assert.equal(cloudProject([sent('id="chan_1"', { remoteSourced: undefined }), line('user', 'see <wake><project id="chan_2">', 1)]), undefined, 'not what somebody only quotes');
 });

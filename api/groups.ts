@@ -27,7 +27,7 @@ export const OPTIONAL = {
     'team_rm_project', 'team_rm_policy', 'team_check', 'team_log',
   ],
   skills: ['skills', 'skills_show', 'skills_save', 'skills_rm', 'skills_restore'],
-  'pages for the web app': ['app_now', 'app_session', 'app_activity'],
+  'pages for the web app': ['app_now', 'app_session', 'app_activity', 'app_projects'],
   'tools for agents': ['mcp', 'save', 'telemetry'],
 } as const satisfies Record<string, Operation[]>;
 

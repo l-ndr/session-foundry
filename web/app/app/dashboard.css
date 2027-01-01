@@ -13,10 +13,19 @@
 .side nav .count { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 99px; background: #e08a1e; color: #2b1700; font-size: 12px; line-height: 22px; font-weight: 640; text-align: center; }
 .side-live { flex: 1; min-height: 0; margin: 14px 0 10px; padding-top: 14px; border-top: 1px solid var(--line); overflow-y: auto; scrollbar-width: none; }
 .side nav .side-live a { min-height: 34px; gap: 12px; padding: 0 12px 0 17px; font-size: 14px; } .side-live a > span:not(.sr) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-live h2 { margin: 14px 0 2px; } .side nav .side-live h2 a { min-height: 30px; padding: 0 12px; font-size: 13px; font-weight: 560; color: var(--faint); } .side-live h2:first-child { margin-top: 0; }
 .side .me { margin-top: 4px; }
 .side .me button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px; padding: 0 12px; border-radius: 11px; font-size: 15px; color: var(--ink-2); } .side .me button:hover { background: #e7f1eb; }
 .only-here { padding: 0 12px; font-size: 13px; line-height: 1.5; color: var(--faint); }
 .main { width: 100%; max-width: 1000px; margin-inline: auto; padding: 44px clamp(20px, 4vw, 48px) 96px; display: flex; flex-direction: column; gap: 36px; }
+/* A project: its sessions, in a column beside the one that is open. */
+.threads { list-style: none; margin: 0; padding: 0; } .threads a { display: flex; align-items: baseline; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); } .threads a:hover { background: #f1f7f3; box-shadow: -14px 0 #f1f7f3, 14px 0 #f1f7f3; }
+.threads .dot { translate: 0 -1px; } .threads .grow { min-width: 0; } .threads .t { display: block; } .threads .m { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.project, .project-list { display: contents; }
+.project:has(.desk) { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.project:has(.desk) > .project-list { display: flex; flex-direction: column; gap: 24px; overflow-y: auto; padding: 22px 24px 40px; border-right: 1px solid var(--line); background: var(--paper); }
+.project:has(.desk) .page-title { font-size: 26px; } .project:has(.desk) .page-head p { margin-top: 4px; font-size: 14px; } .project:has(.desk) .t { font-size: 15px; }
+.project:has(.desk) .threads a { padding: 10px 12px; margin-inline: -12px; border: 0; border-radius: 12px; } .project:has(.desk) .threads a:hover { box-shadow: none; } .project .threads a[aria-current='page'] { background: #dff0e7; }
 /* A page that could not be read again (components/keep.tsx): said above it, and in view wherever the page is scrolled to. */
 .stale { position: sticky; top: 12px; z-index: 30; } .stale .alert { box-shadow: 0 10px 22px -18px #143b2950; }
 .stale .link { margin-inline-start: 4px; text-decoration: underline; text-underline-offset: 3px; } .stale .link:disabled { text-decoration: none; cursor: default; }
@@ -299,6 +308,9 @@ select.input { appearance: none; padding-right: 38px; text-overflow: ellipsis; b
 .lead-in { padding-bottom: 16px; max-width: 520px; font-size: 15px; }
 .allow { flex: 1 0 100%; display: grid; gap: 4px; justify-items: start; padding: 12px 18px 16px; border-radius: 16px; background: var(--wash); font-size: 14.5px; } .allow label { display: flex; align-items: center; gap: 10px; min-height: 40px; } .allow input { flex: none; width: 18px; height: 18px; accent-color: var(--green); } .allow p { margin-top: 8px; max-width: 560px; font-size: 14px; } .allow code { color: #08684e; overflow-wrap: anywhere; }
 
+/* Beside a project's sessions there is less room, so the details go below the conversation sooner. */
+@media (min-width: 1081px) and (max-width: 1500px) { .project .desk { display: block; overflow-y: auto; } .project .chat { height: 100%; } .project .to-details { display: inline-flex; } .project .desk aside { border: 0; border-top: 1px solid var(--line); } }
+@media (max-width: 1080px) { .project:has(.desk) { display: block; height: auto; } .project:has(.desk) > .project-list { display: none; } }
 @media (max-width: 1080px) { .desk { display: block; height: auto; } .main:has(.desk) > .stale { right: 16px; } .chat { height: 100vh; height: 100dvh; } .to-details { display: inline-flex; } .desk aside { border: 0; border-top: 1px solid var(--line); } }
 @media (max-width: 1000px) {
   .docs { grid-template-columns: minmax(0, 1fr); gap: 32px; }

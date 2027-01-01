@@ -37,7 +37,7 @@ const DIRECT = [
   'team', 'team_invite', 'team_join', 'team_put_team', 'team_put_project', 'team_put_session', 'team_put_group', 'team_put_role',
   'team_put_policy', 'team_put_machine', 'team_grant', 'team_rm_team', 'team_rm_member', 'team_rm_group', 'team_rm_role',
   'team_rm_project', 'team_rm_policy', 'team_check', 'team_log',
-  'skills', 'skills_show', 'skills_rm', 'skills_restore', 'app_now', 'app_session', 'app_activity',
+  'skills', 'skills_show', 'skills_rm', 'skills_restore', 'app_now', 'app_session', 'app_activity', 'app_projects',
 ];
 const HERE = ['login_start', 'login_finish', 'login_renew', 'logout', 'machines_rm', 'store_search', 'files_put', 'files_get', 'files_rm', 'live', 'pair_claim', 'trust_token', 'skills_save'];
 /** The agents' door, which index.ts answers. An agent's program may send more at once than sf does. */

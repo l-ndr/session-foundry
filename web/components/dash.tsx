@@ -1,10 +1,11 @@
 import { unstable_rethrow } from 'next/navigation';
 import { cache } from 'react';
-import { DEMO, demoActivity, demoShown } from '@/lib/demo';
+import { DEMO, demoActivity, demoProjects, demoShown } from '@/lib/demo';
 import { Icon, type IconName } from './icons';
 import { Keep } from './keep';
 import { stateOf } from '@/lib/format';
-import { ask, sf, SfError, type Session, type Shown } from '@/lib/sf';
+import { has } from '@/lib/provider';
+import { ask, sf, SfError, type Project, type Session, type Shown } from '@/lib/sf';
 
 // Pieces every dashboard page uses.
 
@@ -41,6 +42,12 @@ export const shownSession = cache(async (session: string, before?: number): Prom
     if (err instanceof SfError && err.status === 404) return null;
     throw err;
   }));
+
+/** Your projects, the latest first; with a key that one alone, and its newest sessions. None from a provider that can't tell yet. */
+export const projects = cache(async (key?: string): Promise<{ projects: Project[]; sessions?: Session[] }> => {
+  if (DEMO) return demoProjects(key);
+  return (await has('app_projects')) ? ask('app_projects', key === undefined ? {} : { key }) : { projects: [] };
+});
 
 type Activity = { count: number; recent: Pick<Session, 'id' | 'agent' | 'state' | 'title' | 'updated_at'>[] };
 

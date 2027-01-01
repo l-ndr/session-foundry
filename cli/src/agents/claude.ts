@@ -327,14 +327,14 @@ const TITLE_SCAN_BYTES = 16 * 1024 * 1024;
 
 // Context Claude Code adds to a prompt (the IDE extensions send the open file
 // and selection) in tags of its own; Claude Code strips them from titles too.
-const PROMPT_CONTEXT_BLOCK = /<(ide_opened_file|ide_selection|system-reminder)>[\s\S]*?<\/\1>/g;
+export const PROMPT_CONTEXT_BLOCK = /<(ide_opened_file|ide_selection|system-reminder)>[\s\S]*?<\/\1>/g;
 
 // Sessions started by a Claude project thread get each message wrapped in a
 // <wake> envelope; the person's words are in the <message trigger="true">.
 const WAKE = /^\s*<wake\b/;
 const WAKE_MESSAGE = /<message\b([^>]*)>([\s\S]*?)<\/message>/g;
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text.replace(/&(lt|gt|quot|#34|apos|#39|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', '#34': '"', apos: "'", '#39': "'", amp: '&' })[n as string]!);
 }
 

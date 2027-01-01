@@ -12,7 +12,7 @@ const { ACCESS, accessIn, forget, keep, newChallenge, RENEW, renewed } = await i
 const { summary } = await import('../lib/summary.ts');
 const { checkSkill } = await import('../lib/skill.ts');
 
-const OPS = ['ls', 'login_renew', 'live', 'app_now', 'app_session', 'app_activity'];
+const OPS = ['ls', 'login_renew', 'live', 'app_now', 'app_session', 'app_activity', 'app_projects'];
 const found = { api: 1, provider: 'made up', package: 'session-foundry-provider-made-up', base: 'https://provider.test/v1/', operations: OPS, routes: [{ base: 'https://provider.test/fast/', headers: { apikey: 'public' }, operations: ['ls'] }] };
 let asked: { url: string; headers: Headers; body: any; redirect?: string }[] = [];
 let says: (op: string, body: any) => Response | Promise<Response> = () => Response.json({});

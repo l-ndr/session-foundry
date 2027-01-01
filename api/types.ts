@@ -508,6 +508,10 @@ export interface AppNowIn { team?: string; project?: string }
 export interface AppNowOut { sessions: Doc[] }
 export interface AppSessionIn { id: Id; limit?: number; before?: number }
 export interface AppActivityIn {}
+/** A project is the Claude project that copied threads are of (`claude`), or a folder by its name. Without `key`, all of them, the latest first; with it, that one and its newest sessions. */
+export interface AppProjectsIn { key?: string }
+export interface AppProject { key: string; name?: string | null; claude: boolean; sessions: number; waiting: number; running: number; updated_at: Time }
+export interface AppProjectsOut { projects: AppProject[]; sessions?: Doc[] }
 
 // ---- The agents' door ----
 
@@ -583,6 +587,7 @@ export interface Operations {
   app_now: [AppNowIn, AppNowOut];
   app_session: [AppSessionIn, Doc];
   app_activity: [AppActivityIn, Doc];
+  app_projects: [AppProjectsIn, AppProjectsOut];
   mcp: [AgentIn, Doc];
   save: [AgentIn, Doc];
   telemetry: [AgentIn, Doc];

@@ -3239,8 +3239,11 @@ grant execute on function public.sf_search_hits(tsquery, extensions.halfvec, tex
 -- user message starts turn n (seq 2n), the newest reply is its answer (2n+1).
 -- Sending the same again adds nothing: cloud events have times, and older ones
 -- are skipped; of a chat, the messages it ends with already are.
+--
+-- cloud is the Claude project a thread is of: {project, projectName}. What it leaves out stays as it was saved.
+drop function if exists public.sf_save(text, jsonb, text, text, text, text);
 create or replace function public.sf_save(source text, events jsonb, native text default null, session text default null,
-  agent text default 'claude', title text default null) returns jsonb
+  agent text default 'claude', title text default null, cloud jsonb default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 #variable_conflict use_variable
 declare
@@ -3322,6 +3325,7 @@ begin
     last := greatest(last, at);
   end loop;
   if title is not null then m := m || jsonb_build_object('title', title); end if;
+  if cloud is not null then m := m || jsonb_build_object('cloud', coalesce(m -> 'cloud', '{}') || jsonb_strip_nulls(cloud)); end if;
   if added = 0 and s.updated_at = '-infinity' then
     delete from public.sf_sessions x where x.id = s.id;
     return jsonb_build_object('added', 0);
@@ -3363,7 +3367,7 @@ begin
     execute format('revoke execute on function public.%s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['sf_condition_keys()', 'sf_condition_ops()', 'sf_cond(jsonb, jsonb)', 'sf_statement_cond(jsonb)', 'sf_expand(jsonb)',
-    'sf_my_rules(text)', 'sf_command_action(text)', 'sf_token_scope()', 'sf_token_app()', 'sf_token_sessions(text)', 'sf_token_may(text)', 'sf_save(text, jsonb, text, text, text, text)',
+    'sf_my_rules(text)', 'sf_command_action(text)', 'sf_token_scope()', 'sf_token_app()', 'sf_token_sessions(text)', 'sf_token_may(text)', 'sf_save(text, jsonb, text, text, text, text, jsonb)',
     'sf_permission_policy(text, jsonb, uuid)', 'sf_permission_policy_rm(text, text, uuid)',
     'sf_permission_machine(text, text, uuid, boolean, boolean, boolean)', 'sf_permission_unused(text, integer)',
     'sf_team_command(uuid, uuid, uuid, text, text, text, text)', 'sf_command_sender(uuid)', 'sf_team_read(text, text)'] loop
@@ -4464,6 +4468,16 @@ exception when others then
   raise;
 end $$;
 
+create or replace function public.sf_api_app_projects(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.app_projects($1 ->> 'key');
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
 -- Only for people who are signed in. By name, so that one added above is covered without a word.
 do $$
 declare f regprocedure;
@@ -4780,6 +4794,8 @@ language sql stable security invoker set search_path = '' as $$
       'team', (select names -> 'teams' from directory) ->> s.team_id::text, 'project', s.project,
       'owner', case when s.owner_id <> (select auth.uid()) then (select names -> 'people' from directory) ->> s.owner_id::text end,
       'attach', case when s.owner_id = (select auth.uid()) and s.agent in ('claude', 'codex') and m.platform <> 'web' then 'sf attach ' || s.id end,
+      -- A copy of a Claude cloud session, which is answered there.
+      'link', case when m.platform = 'web' and s.account = 'cloud' and s.native_id ~ '^cse_[A-Za-z0-9]+$' then 'https://claude.ai/code/session_' || substr(s.native_id, 5) end,
       -- Its plan is part of what was said: only with a message the caller could read.
       'progress', case when exists (select 1 from found) then public.app_progress(s.progress) end),
     'messages', coalesce((select jsonb_agg(jsonb_build_object('seq', p.seq, 'role', p.role, 'ts', p.ts, 'text', public.app_cut(p.text)) order by p.seq) from page p), '[]'),
@@ -4812,6 +4828,37 @@ language sql stable security invoker set search_path = '' as $$
 $$;
 revoke execute on function public.app_machine_activity() from public, anon;
 grant execute on function public.app_machine_activity() to authenticated;
+
+-- The caller's coding sessions by project, the latest first: the Claude project that a copied thread is of, and
+-- otherwise the folder by its name, which is what people call the repo, on whatever machine it is. Claude Code's
+-- worktrees are in a folder of the repo's. With a key, that project alone, with its newest sessions.
+create or replace function public.app_projects(only_key text default null) returns jsonb
+language sql stable security invoker set search_path = '' as $$
+  with mine as materialized (
+    select s.id, s.agent, s.machine_id, s.updated_at, s.progress, v.meta,
+      public.app_state(s.state, s.state_at, s.progress_at, s.progress) as state,
+      coalesce(v.meta #>> '{cloud,project}',
+        substring(regexp_replace(v.meta ->> 'cwd', '[\\/]\.claude[\\/]worktrees[\\/].*$', '') from '([^\\/]+)[\\/]*$')) as key
+    from public.sf_sessions s cross join lateral (select public.sf_json(s.meta) as meta offset 0) v
+    where s.owner_id = (select auth.uid()) and s.deleted_at is null and s.agent in ('claude', 'codex') and s.meta like 'p1.%'
+  ), projects as (
+    select key, count(*) as sessions, count(*) filter (where state in ('waiting', 'error')) as waiting,
+      count(*) filter (where state = 'running') as running, max(updated_at) as updated_at, bool_or(meta #> '{cloud,project}' is not null) as claude,
+      -- A copy from after a summary may lack the name, which the project's other threads have.
+      (array_agg(meta #>> '{cloud,projectName}' order by updated_at desc) filter (where meta #>> '{cloud,projectName}' is not null))[1] as name
+    from mine where key is not null and (only_key is null or key = only_key)
+    group by key order by max(updated_at) desc, key limit 200
+  )
+  select jsonb_build_object('projects', coalesce((select jsonb_agg(to_jsonb(p) order by p.updated_at desc, p.key) from projects p), '[]'))
+    || case when only_key is null then '{}' else jsonb_build_object('sessions', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', s.id, 'agent', s.agent, 'machine', coalesce(m.name, 'unknown'), 'state', s.state, 'updated_at', s.updated_at,
+        'title', s.meta ->> 'title', 'folder', s.meta ->> 'cwd', 'branch', s.meta ->> 'gitBranch', 'progress', public.app_progress(s.progress)
+      ) order by s.updated_at desc, s.id desc)
+      from (select * from mine where key = only_key order by updated_at desc, id desc limit 200) s
+        left join public.sf_machines m on m.id = s.machine_id), '[]')) end
+$$;
+revoke execute on function public.app_projects(text) from public, anon;
+grant execute on function public.app_projects(text) to authenticated;
 
 -- Add a machine: a one-time code for sf login, made by the web app (lib/machine-code.ts there) for the
 -- person signed in to it. Like one from sf trust machine (sf_pairings says how), but it brings no key.

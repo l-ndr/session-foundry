@@ -48,7 +48,7 @@ export default async function Docs() {
         <article>
           <section id="here">
             <h2 className="doc-title">Your sessions</h2>
-            <p><Link href="/app" className="link">Now</Link> shows what needs you first, then what is running. <Link href="/app/all" className="link">Sessions</Link> finds any older one by what was said in it.</p>
+            <p><Link href="/app" className="link">Now</Link> shows what needs you first, then what is running. <Link href="/app/all" className="link">Sessions</Link> finds any older one by what was said in it. <Link href="/app/projects" className="link">Projects</Link> has them by folder, and the threads copied from a Claude project by that project.</p>
             <dl className="sheet">{STATES.map(([group, name, what]) => <div key={group}><dt><span className={`state ${group}`}>{name}</span></dt><dd>{what}</dd></div>)}</dl>
             <p>A session without a word beside it has nothing left to do.</p>
             {LOCAL ? <p>Write in the box under a session to answer it or to give it more to do.</p> : <>

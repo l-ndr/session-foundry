@@ -10,7 +10,7 @@ const QUIET_MS = 5 * 60_000;
 
 /** How far apart reads are while sessions keep moving: closest for the one that is open, and furthest where they are only in the sidebar. */
 function gap(path: string, moved?: string[]) {
-  const open = /^\/app\/s\/([^/]+)/.exec(path)?.[1];
+  const open = /^\/app\/(?:s|projects\/[^/]+)\/([^/]+)/.exec(path)?.[1];
   if (open && moved?.includes(decodeURIComponent(open))) return 4000;
   // Without ids it is a teammate's: it may be the one that is open.
   return path === '/app' || path.startsWith('/app/team') || (open && !moved) ? 10_000 : 30_000;

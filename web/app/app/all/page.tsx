@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { Form, Link } from '@/components/link';
-import { Empty, kept, PageHead } from '@/components/dash';
+import { Empty, kept, PageHead, projects } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { Trash } from '@/components/here';
 import { SessionRow } from '@/components/session-row';
@@ -56,7 +56,7 @@ export default kept(async function All({ searchParams }: { searchParams: Promise
 
   return (
     <>
-      <PageHead title={<>Find a <em>session.</em></>} />
+      <PageHead title={<>Find a <em>session.</em></>}>{(await projects()).projects.length > 0 && <Link href="/app/projects" className="button">By project</Link>}</PageHead>
       <div className="finder">
         <Form className="search" role="search" action="/app/all">
           <Icon name="find" />

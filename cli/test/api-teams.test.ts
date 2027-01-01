@@ -153,7 +153,7 @@ test('a token with a scope reads no more through these than it, own sessions inc
 
 test('every function of the API asks for a sign-in that wasn\'t ended, and nobody else may call one', { skip }, () => {
   const fns = pg.sql(`select proname from pg_proc where pronamespace = 'public'::regnamespace and proname like 'sf\\_api\\_%' order by 1`).split('\n');
-  assert.equal(fns.length, 58);
+  assert.equal(fns.length, 59);
   for (const fn of fns) assert.equal(ask('ann', fn.slice('sf_api_'.length), {}, { session_id: randomUUID() }).code, 'signed_out', fn);
   assert.equal(pg.sql(`select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and (proname like 'sf\\_api\\_%' or proname like 'sf\\_call\\_%' or proname in ('sf_steps_of', 'sf_files_public')) and has_function_privilege('anon', p.oid, 'execute')`), '0');
   assert.equal(pg.sql(`select string_agg(proname, ',') from pg_proc p where p.pronamespace = 'public'::regnamespace and prosecdef and (proname like 'sf\\_api\\_%' or proname like 'sf\\_call\\_%')`), '', 'they run as the caller');

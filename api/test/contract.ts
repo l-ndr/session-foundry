@@ -71,7 +71,7 @@ export function contract(name: string, open: () => Promise<Provider>) {
 
   const session = (key: string, rows: Partial<StoreSession> = {}, record: object = {}): StoreSession => ({
     record: {
-      id: id(key), machine_id: here, agent: 'claude', account: 'work', native_id: `${run}-${key}`, meta: p1({ title: `Made up ${key}` }),
+      id: id(key), machine_id: here, agent: 'claude', account: 'work', native_id: `${run}-${key}`, meta: p1({ title: `Made up ${key}`, cwd: '/home/me/code/api' }),
       line_count: 4, size_bytes: 100, created_at: MADE, updated_at: MADE, ...record,
     },
     ...rows,
@@ -558,6 +558,10 @@ export function contract(name: string, open: () => Promise<Provider>) {
     const page: any = await ask('app_session', { id: id('page'), limit: 1 });
     assert.deepEqual([page.session.id, page.messages.length], [id('page'), 1]);
     assert.ok((await ask('app_activity', {}))[here]);
+    if (!found.operations.includes('app_projects')) return;
+    const [project] = (await ask('app_projects', {})).projects;
+    assert.ok((await ask('app_projects', { key: project.key })).sessions!.length);
+    assert.deepEqual(await ask('app_projects', { key: project.key }, p.second), { projects: [], sessions: [] });
     assert.equal(await refused('app_session', { id: id('page') }, p.second), 'not_found');
     assert.ok(!(await ask('app_now', {}, p.second)).sessions.some((s) => s.id === id('page')));
   });
