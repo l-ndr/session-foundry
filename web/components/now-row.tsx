@@ -4,7 +4,7 @@ import { Chain } from './chain';
 import { AgentMark } from './agent-mark';
 import { QuickReply } from './quick-reply';
 import { Reply } from './reply';
-import { agentName, attachCommand, progressOf, repoOf, stateOf } from '@/lib/format';
+import { agentName, attachCommand, progressOf, repoOf, stateOf, titleOf } from '@/lib/format';
 import { DEMO } from '@/lib/demo';
 import { LOCAL } from '@/lib/local';
 import { asked, ending, plainLine } from '@/lib/markdown';
@@ -24,7 +24,7 @@ export function TurnCard({ s }: { s: Session }) {
   const { lead, ask } = !needs || end.ask ? end : { lead: end.lead.replace(needs, '').trim(), ask: needs };
   return (
     <article className={`turn ${s.agent}`}>
-      <header><Mark s={s} /><h3 className="t" dir="auto"><Link href={at(s)}>{s.title || 'Untitled session'}</Link></h3><span className="m">{where(s)}</span><span className="when"><Ago at={s.updated_at} /></span></header>
+      <header><Mark s={s} /><h3 className="t" dir="auto"><Link href={at(s)}>{titleOf(s)}</Link></h3><span className="m">{where(s)}</span><span className="when"><Ago at={s.updated_at} /></span></header>
       {/* The words are the way in too: the answer may need more than the question. */}
       <Link href={at(s)} className="turn-says" tabIndex={-1}>
         {s.state === 'error' && <p className="bad">{label}</p>}
@@ -46,7 +46,7 @@ export function NowRow({ s }: { s: Session }) {
     <article className={`now-row ${group} ${s.agent}`}>
       <Mark s={s} />
       <div className="grow">
-        <h3 className="t" dir="auto"><Link href={at(s)}>{s.title || 'Untitled session'}</Link></h3>
+        <h3 className="t" dir="auto"><Link href={at(s)}>{titleOf(s)}</Link></h3>
         <Reply text={text || (goesOn ? 'Nothing said yet.' : label)} />
         <div className="m">{where(s)}</div>
       </div>

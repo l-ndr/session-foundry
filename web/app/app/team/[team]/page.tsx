@@ -6,7 +6,7 @@ import { Empty, kept, teamSessions } from '@/components/dash';
 import { AgentMark } from '@/components/agent-mark';
 import { Icon } from '@/components/icons';
 import { Face, Said, TeamHead } from '@/components/team';
-import { agentName, progressOf, repoOf, stateOf } from '@/lib/format';
+import { agentName, progressOf, repoOf, stateOf, titleOf } from '@/lib/format';
 import { overlaps, personName } from '@/lib/overlap';
 import { me, type Session } from '@/lib/sf';
 import { myTeams, teamOf } from '@/lib/team';
@@ -49,7 +49,7 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
             <div key={c.repo + c.branch} className={`clash${c.branch ? '' : ' mild'}`}>
               <h2 className="h3">{[...new Set(c.sessions.map(who))].map(called).join(' and ')} {c.branch ? 'may be changing the same thing' : `are in ${c.repo} now`}</h2>
               {c.branch && <p>Same branch, <code>{c.branch}</code>, in {c.repo}</p>}
-              <ul>{c.sessions.map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><Face email={who(s)} />{s.title || 'Untitled session'}</Link></li>)}</ul>
+              <ul>{c.sessions.map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><Face email={who(s)} />{titleOf(s)}</Link></li>)}</ul>
             </div>
           ))}
         </section>
@@ -68,22 +68,22 @@ export default kept(async function Work({ params, searchParams }: { params: Prom
           <div>
             {live.map((s) => {
               const progress = progressOf(s.progress);
-              const { group } = stateOf(s);
+              const { group, label } = stateOf(s);
               const waits = group === 'you';
               return (
                 <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className={`lane-row ${s.agent}${waits ? ' waits' : ''}`}>
                   <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
-                  <span className="t">{s.title || 'Untitled session'}</span>
+                  <span className="t">{titleOf(s)}</span>
                   <span className="when">{waits ? 'Waiting' : progress.count ?? <Ago at={s.updated_at} />}</span>
                   {group === 'work' && <Chain {...progress} />}
-                  <span className="m">{!waits && <b>{progress.step}</b>}{[repoOf(s.folder), s.branch].filter(Boolean).join(' · ')}</span>
+                  <span className="m">{!waits && <b>{group === 'background' && `${label}: `}{progress.step}</b>}{[repoOf(s.folder), s.branch !== 'HEAD' && s.branch].filter(Boolean).join(' · ')}</span>
                 </Link>
               );
             })}
             {late.map((s) => (
               <Link key={s.id} href={`/app/s/${encodeURIComponent(s.id)}`} className="late-row">
                 <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
-                <span className="t">{s.title || 'Untitled session'}</span><span className="when"><Ago at={s.updated_at} /></span>
+                <span className="t">{titleOf(s)}</span><span className="when"><Ago at={s.updated_at} /></span>
               </Link>
             ))}
           </div>

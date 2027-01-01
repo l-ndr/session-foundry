@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 const { branch, curve, graph, GREY, hues, layout, lineage, tree } = await import('../lib/access.ts');
-const { ago, attachCommand, progressOf, repoOf, shellWord, size, stateOf, toldOf } = await import('../lib/format.ts');
+const { ago, attachCommand, progressOf, repoOf, shellWord, size, stateOf, titleOf, toldOf } = await import('../lib/format.ts');
 const { asked, blocks, ending, found, plainLine, spans } = await import('../lib/markdown.ts');
 const { overlaps, personName } = await import('../lib/overlap.ts');
 
@@ -36,7 +36,11 @@ test('states group into needs you, working and done', () => {
   // Its turn is over, and only what it started still runs.
   assert.equal(stateOf({ state: 'running', progress: { last: 'waiting for the tests and 2 more' } }).group, 'background');
   assert.equal(stateOf({ state: 'waiting', progress: { last: 'waiting for the tests' } }).group, 'you');
+  assert.equal(progressOf({ last: 'waiting for the tests and 2 more' }).step, 'The tests and 2 more', 'the page says that it waits');
+  assert.equal(titleOf({ title: '[REDACTED:env_value] go-live review' }), '••• go-live review');
+  assert.equal(titleOf({ title: null }), 'Untitled session');
   assert.equal(progressOf({ last: 'exec' }).step, 'Running a command');
+  assert.equal(progressOf({ last: 'waiting for v2.1: the deploy' }).step, 'v2.1: the deploy');
   assert.equal(progressOf({ last: 'editing a.ts' }).step, 'Editing a.ts');
   assert.equal(repoOf('/home/you/code/web-app/'), 'web-app');
   assert.equal(repoOf('C:\\code\\api'), 'api');

@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition, type ReactNode } from 'react';
 import { act, deleted, type Deleted, type Did } from '@/app/app/here';
-import { ago } from '@/lib/format';
+import { ago, titleOf } from '@/lib/format';
 import type { Session, Waiting } from '@/lib/sf';
 import { Asks } from './asks';
 import { Composer, Talk, useSent, type Item } from './chat';
@@ -48,7 +48,7 @@ export function ChatHere({ s, agent, items, more, working }: { s: Session; agent
       <Scroll><Talk items={items} sent={box} machine={s.machine} offline={false} more={more} working={working} /></Scroll>
       <footer>
         {s.waiting && <AsksHere key={s.waiting.request} id={s.id} waiting={s.waiting} />}
-        <Composer sent={box} placeholder={s.waiting?.what === 'question' ? `Answer ${agent}` : `Message ${agent}`}>
+        <Composer session={s.id} sent={box} placeholder={s.waiting?.what === 'question' ? `Answer ${agent}` : `Message ${agent}`}>
           {(working || s.waiting) && <button type="button" className="tool" disabled={busy} title="Interrupt what it is doing" onClick={() => run('stop', { id: s.id })}><Icon name="pause" />Stop</button>}
         </Composer>
         {bad}
@@ -109,7 +109,7 @@ export function Trash() {
       {bad}
       {list?.map((t) => (
         <div key={t.id} className="gone">
-          <span className="t" dir="auto">{t.title || 'Untitled session'}</span>
+          <span className="t" dir="auto">{titleOf(t)}</span>
           <span className="when">{ago(t.trashedAt)}</span>
           <button type="button" className="button sm" disabled={busy} onClick={() => run('restore', { id: t.id }, read)}>Bring back</button>
         </div>

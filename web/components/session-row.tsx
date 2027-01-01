@@ -1,7 +1,7 @@
 import { Link } from './link';
 import { Ago } from './ago';
 import { AgentMark } from './agent-mark';
-import { agentName, repoOf, stateOf } from '@/lib/format';
+import { agentName, repoOf, stateOf, titleOf } from '@/lib/format';
 import { found, plainLine } from '@/lib/markdown';
 import { personName } from '@/lib/overlap';
 import type { Session } from '@/lib/sf';
@@ -13,13 +13,11 @@ export function SessionRow({ s, said, find }: { s: Session; said?: string | null
   return (
     <Link href={`/app/s/${encodeURIComponent(s.id)}`} className="item">
       <span className={`glyph ${s.agent}`} title={agentName(s.agent)}><AgentMark agent={s.agent} /></span>
-      <div className="grow">
-        <div className="t" dir="auto" title={s.title ?? undefined}>{s.title || 'Untitled session'}</div>
-        {said && <p className="said" dir="auto">{mark(plainLine(said), find)}</p>}
-      </div>
+      <div className="t grow" dir="auto" title={titleOf(s)}>{titleOf(s)}</div>
       {st.group !== 'done' && <span className={`state ${st.group}`}>{st.group === 'you' && s.owner ? 'Waiting' : st.label}</span>}
       <span className="m">{where && <span>{where}</span>}<span>{s.machine}</span></span>
       <span className="when"><Ago at={s.updated_at} /></span>
+      {said && <p className="said" dir="auto">{mark(plainLine(said), find)}</p>}
     </Link>
   );
 }

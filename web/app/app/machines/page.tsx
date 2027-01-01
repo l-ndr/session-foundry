@@ -6,7 +6,7 @@ import { Empty, kept, PageHead, machineActivity, personal } from '@/components/d
 import { Icon, type IconName } from '@/components/icons';
 import { SignIns } from '@/components/sign-ins';
 import { DEMO, DEMO_ACCOUNTS } from '@/lib/demo';
-import { PLATFORMS, stateOf } from '@/lib/format';
+import { PLATFORMS, stateOf, titleOf } from '@/lib/format';
 import { sf, type Machine } from '@/lib/sf';
 
 export const metadata: Metadata = { title: 'Machines' };
@@ -53,7 +53,7 @@ export default kept(async function Machines() {
                 <Link href={`/app/all?on=${encodeURIComponent(m.name)}`} className="link sm">{count} {count === 1 ? 'session' : 'sessions'}<Icon name="chevron" className="icon go" /></Link>
                 {recent.some(live) && (
                   <ul className="on-it">
-                    {recent.filter(live).slice(0, 4).map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><i className={`dot s-${stateOf(s).group}`} /><span>{s.title || 'Untitled session'}</span></Link></li>)}
+                    {recent.filter(live).slice(0, 4).map((s) => <li key={s.id}><Link href={`/app/s/${encodeURIComponent(s.id)}`}><i className={`dot s-${stateOf(s).group}`} /><span>{titleOf(s)}</span></Link></li>)}
                   </ul>
                 )}
                 {m.online && <SignIns machine={m.id} sample={DEMO ? DEMO_ACCOUNTS : undefined} />}

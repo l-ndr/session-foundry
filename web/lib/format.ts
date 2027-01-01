@@ -2,7 +2,14 @@
 
 import type { Progress } from './sf';
 
-export const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** As a sentence starts; a name such as v2.1 or a.ts stays as it is. */
+export const upper = (s: string) => (/^\p{L}+(\P{L}?\s|$)/u.test(s) ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/** A session's name. A word in it that a secret variable also holds was taken out before upload (sf's redactor), and shows as dots. */
+export const titleOf = (s: { title?: string | null }) => s.title?.replace(/\[REDACTED:\w+\]/g, '•••') || 'Untitled session';
+
+/** What sf says of a session whose turn is over while something it started still runs, before the name of that (waits_on in cli/native/src/progress.rs). */
+const LEFT_RUNNING = /^waiting for /;
 
 /** app_now and app_session send the plan itself. Derive the same labels for dashboard and session pages. */
 export function progressOf(progress?: Progress | null) {
@@ -10,7 +17,7 @@ export function progressOf(progress?: Progress | null) {
   const count = plan?.length ? `${plan.filter((p) => p.state === 'done').length} of ${plan.length}` : undefined;
   const said = plan?.find((p) => p.state === 'doing')?.text ?? progress?.last ?? 'Working';
   // Codex runs what it writes with a tool of this name, which says nothing to a person.
-  const step = said === 'exec' ? 'Running a command' : upper(said);
+  const step = said === 'exec' ? 'Running a command' : upper(said.replace(LEFT_RUNNING, ''));
   return { plan, count, step };
 }
 
@@ -33,9 +40,6 @@ const STATES: Record<string, { label: string; group: Group }> = {
   running: { label: 'Working', group: 'work' },
   idle: { label: 'Done', group: 'done' },
 };
-
-/** What sf says of a session whose turn is over while something it started still runs (waits_on in cli/native/src/progress.rs). */
-const LEFT_RUNNING = /^waiting for /;
 
 export function stateOf({ state, progress }: { state: string | null; progress?: Progress | null }): { label: string; group: Group } {
   if (state === 'running' && LEFT_RUNNING.test(progress?.last ?? '')) return { label: 'In the background', group: 'background' };

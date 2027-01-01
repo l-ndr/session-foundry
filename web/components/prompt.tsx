@@ -23,7 +23,7 @@ export function Prompt({ session, agent, sample, later }: { session: string; age
     try {
       const me = await whoAmI();
       const asked = me && await asksNow(me, await whereIs(session), signal);
-      if (!signal.aborted) setNow((was) => (me ? asked ?? (later && was !== 'done' ? 'nothing' : 'none') : later ? 'let-in' : 'code'));
+      if (!signal.aborted) setNow((was) => (me ? asked ?? (was === 'done' ? 'done' : later ? 'nothing' : 'none') : later ? 'let-in' : 'code'));
     } catch {
       // Asleep, or its sf is older: the screen still answers it.
       if (!signal.aborted) setNow('attach');
@@ -48,7 +48,7 @@ export function Prompt({ session, agent, sample, later }: { session: string; age
   if (now === 'code') return <p className="faint">If it is asking for permission, <button type="button" className="link" onClick={() => setNow('let-in')}>answer it here</button>.</p>;
   if (now === 'let-in') return <div className="ask-in"><LetIn done={() => void look()} /></div>;
   if (now === 'attach') return <p className="faint">If it is asking for permission, attach and allow it there.</p>;
-  if (now === 'done') return <p className="faint" role="status">Answered. {agent} goes on.</p>;
+  if (now === 'done') return <p className="faint answered" role="status">Answered. {agent} goes on.</p>;
   return (
     <Asks waiting={now} busy={busy} bad={bad && <p className="bad" role="alert">{bad}</p>} decide={(d) => {
       if (sample !== undefined) return setNow('done');

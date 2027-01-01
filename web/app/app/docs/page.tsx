@@ -6,13 +6,21 @@ import { Icon } from '@/components/icons';
 import { apiAddress, WebAgents } from '@/edition';
 import { origin } from '@/lib/enter';
 import { DOCS } from '@/lib/join';
+import { LOCAL } from '@/lib/local';
 
 export const metadata: Metadata = { title: 'Docs' };
 
-// The short guide: connecting an agent, what to ask it, the commands used most
+// The short guide: what the pages show and do, connecting an agent, what to ask it, the commands used most
 // (as sf --help has them) and the API. What a person changes is in Settings.
 
-const PARTS = [['connect', 'Connect your agent'], ['ask', 'Ask it'], ['commands', 'Commands'], ['api', 'API']] as const;
+/** What the word beside a session means. */
+const STATES = [
+  ['you', 'Needs you', 'It asked you something, or waits for you to allow a step.'],
+  ['work', 'Working', 'Its turn is running.'],
+  ['background', 'In the background', 'Its turn is over, but a command or a subagent it started still runs. It goes on by itself.'],
+] as const;
+
+const PARTS = [['here', 'Your sessions'], ['connect', 'Connect your agent'], ['ask', 'Ask it'], ['commands', 'Commands'], ['api', 'API']] as const;
 
 const ASKS = ['What needs me right now?', 'Where did I fix the upload limit?', 'Start Codex on the workstation and add tests to the API.', 'Carry on the billing session in Claude Code.'];
 
@@ -20,7 +28,7 @@ const COMMANDS = [
   ['See what needs you and what is running', 'sf inbox'],
   ['Find a session by what was said', 'sf search "upload limit"'],
   ['Open one live, on any machine', 'sf attach <id>'],
-  ['Let a browser attach, from a session\'s page', 'sf trust browser'],
+  ['Let a browser write to your sessions', 'sf trust browser'],
   ['Send it a message', 'sf send <id> "Run the tests"'],
   ['Allow what it is asking', 'sf approve <id>'],
   ['Carry it on in a copy, in the other agent', 'sf fork <id> --agent codex'],
@@ -38,6 +46,17 @@ export default async function Docs() {
           <a href={`${DOCS}/`}>Full guide <Icon name="external" /></a>
         </nav>
         <article>
+          <section id="here">
+            <h2 className="doc-title">Your sessions</h2>
+            <p><Link href="/app" className="link">Now</Link> shows what needs you first, then what is running. <Link href="/app/all" className="link">Sessions</Link> finds any older one by what was said in it.</p>
+            <dl className="sheet">{STATES.map(([group, name, what]) => <div key={group}><dt><span className={`state ${group}`}>{name}</span></dt><dd>{what}</dd></div>)}</dl>
+            <p>A session without a word beside it has nothing left to do.</p>
+            {LOCAL ? <p>Write in the box under a session to answer it or to give it more to do.</p> : <>
+              <p>Write in the box under a session to answer it. When it asks for permission, the buttons to allow or refuse it are there too. <b>Attach</b> opens its own screen. The first time, the page asks for a code: run <code>sf trust browser</code> on one of your machines and type what it shows. The session&apos;s own machine needs <code>sf remote on</code>.</p>
+              <p className="faint">Machines report once a minute what their sessions are doing and asking. A reply can take 5 minutes to show here; <b>Attach</b> shows it as it is written.</p>
+            </>}
+          </section>
+
           <section id="connect">
             <h2 className="doc-title">Connect your agent</h2>
             <p>Once connected, your own agent can look after all your sessions for you.</p>
