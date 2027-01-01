@@ -99,6 +99,12 @@ function menu(current) {
   }).join('')}</ul>`;
 }
 
+/** The page to read after this one. */
+const next = (page) => {
+  const to = PAGES[PAGES.indexOf(page) + 1];
+  return to ? `<a href="${to.file}">Next: ${to.name}</a>` : '';
+};
+
 const html = (page) => `<!doctype html>
 <html lang="en">
 <head>
@@ -115,13 +121,13 @@ const html = (page) => `<!doctype html>
 <a class="skip" href="#content">Skip to the text</a>
 <header>
 <a class="brand" href="index.html"><img src="logo.svg" alt="" width="26" height="26">session foundry <span>docs</span></a>
-<a href="${REPO}">GitHub</a>
+<nav aria-label="Elsewhere"><a href="https://sessionfoundry.ai">sessionfoundry.ai</a><a href="${REPO}">GitHub</a></nav>
 </header>
 <details class="menu"><summary>${page.name}</summary><nav aria-label="Pages">${menu(page)}</nav></details>
 <div class="page">
 <aside><nav aria-label="Pages">${menu(page)}</nav></aside>
 <main id="content"${page.source ? '' : ' class="wide"'}>
-${page.body}<footer><a href="${REPO}/edit/main/${page.source ?? 'cli/src/help.ts'}">Edit this page</a></footer>
+${page.body}<footer><a href="${REPO}/edit/main/${page.source ?? 'cli/src/help.ts'}">Edit this page</a>${next(page)}</footer>
 </main>
 </div>
 </body>

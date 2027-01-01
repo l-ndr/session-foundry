@@ -3,7 +3,7 @@ import { Link } from '@/components/link';
 import { kept } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { Said, TeamHead } from '@/components/team';
-import { shellWord } from '@/lib/format';
+import { shellWord, titleOf } from '@/lib/format';
 import { personName } from '@/lib/overlap';
 import { me } from '@/lib/sf';
 import { mayIn, myMachines, myTeams, teamOf } from '@/lib/team';
@@ -56,7 +56,7 @@ export default kept(async function Shared({ params, searchParams }: { params: Pr
           <p className="lead-in">To share one session from any other folder, open it and choose Share. {team.shared.length ? 'You share these:' : 'You share none this way.'}</p>
           {team.shared.map((s) => (
             <div key={s.session} className="set-row">
-              <div><h3><Link href={`/app/s/${encodeURIComponent(s.session)}`}>{s.title || 'Untitled session'}</Link></h3></div>
+              <div><h3><Link href={`/app/s/${encodeURIComponent(s.session)}`}>{titleOf(s)}</Link></h3></div>
               <form action={shareSession}><Hidden session={s.session} stop="1" listed="1" /><button className="button sm">Stop sharing</button></form>
             </div>
           ))}

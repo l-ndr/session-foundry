@@ -128,7 +128,7 @@ export function demo(op: keyof Ops, input: any): unknown {
       const hits = SESSIONS.flatMap((s) => {
         if (input.on && s.machine !== input.on) return [];
         const m = said(s.id).findLast((x) => x.text.toLowerCase().includes(q)) ?? (`${s.title} ${s.folder}`.toLowerCase().includes(q) ? said(s.id).at(-1) : undefined);
-        return m ? [{ session: s, seq: m.seq, role: m.role, snippet: m.text }] : [];
+        return m ? [{ session: { ...s, progress: PROGRESS[s.id] }, seq: m.seq, role: m.role, snippet: m.text }] : [];
       });
       return { mode: 'hybrid', hits };
     }

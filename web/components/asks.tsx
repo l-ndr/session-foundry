@@ -10,7 +10,7 @@ export function Asks({ waiting, busy, bad, decide }: { waiting: Pick<Waiting, 'w
   return (
     <div className="asks" role="group" aria-label="It waits for you">
       <p>{waiting.what === 'approval' ? 'May it do this?' : 'It asks'}</p>
-      <pre dir="auto" tabIndex={0}>{waiting.text}</pre>
+      <pre dir="auto" tabIndex={0}>{waiting.text.replace(/^( *)--always allows: /gm, '$1for this session: ')}</pre>
       {waiting.what === 'approval' && (
         <div className="row">
           <button type="button" className="button sm primary" disabled={busy} onClick={() => decide('allow')}>Allow</button>

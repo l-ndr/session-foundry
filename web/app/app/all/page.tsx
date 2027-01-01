@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Link } from '@/components/link';
+import { Form, Link } from '@/components/link';
 import { Empty, kept, PageHead } from '@/components/dash';
 import { Icon } from '@/components/icons';
 import { Trash } from '@/components/here';
@@ -58,12 +58,12 @@ export default kept(async function All({ searchParams }: { searchParams: Promise
     <>
       <PageHead title={<>Find a <em>session.</em></>} />
       <div className="finder">
-        <form className="search" role="search" action="/app/all">
+        <Form className="search" role="search" action="/app/all">
           <Icon name="find" />
           <label htmlFor="q" className="sr">Search sessions</label>
           <input id="q" name="q" type="search" dir="auto" defaultValue={q} key={q} placeholder="Anything you or the agent said" className="input" enterKeyHint="search" />
           {on && <input type="hidden" name="on" value={on} />}
-        </form>
+        </Form>
         {machines.length > 1 && (
           <nav className="chips" aria-label="Machine">
             <Link href={link({ q })} className="chip" aria-current={!on}>All</Link>

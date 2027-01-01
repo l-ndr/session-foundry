@@ -14,7 +14,7 @@ export function QuickReply({ session, machine, agent, sample, here, waiting, pro
       {sent.notes.map((n) => <div key={n.id} className="quick-sent"><p dir="auto">{n.text}</p><Fate n={n} sent={sent} machine={machine} offline={false} /></div>)}
       <Soon sent={sent}><p className="faint" role="status">{machine} reports what comes of it within a minute.</p></Soon>
       {prompt && !here && <Prompt key={prompt} session={session} agent={agent} sample={sample ? prompt : undefined} later />}
-      {waiting?.what !== 'approval' && <Composer small sent={sent} placeholder={`Answer ${agent}`} />}
+      {waiting?.what !== 'approval' && <Composer session={session} small sent={sent} placeholder={`Answer ${agent}`} />}
     </div>
   );
 }

@@ -27,7 +27,7 @@ export default kept(async function AddMachine({ searchParams }: { searchParams: 
   const prompt = setupPrompt(first, loginCommand);
   const secret = first
     ? 'Then it shows a recovery code. Save it: it lets a new machine in when you have none at hand, and it never comes here.'
-    : 'Then your recovery code, once.';
+    : <>Then your recovery code, once: the one sf showed when you connected your first machine. Lost it? <code>sf trust recovery</code> on a connected machine makes a new one.</>;
 
   return (
     <>

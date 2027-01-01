@@ -11,6 +11,13 @@ printed is not there; Attach shows it. A message that another agent sent through
 sf has a dashed outline and says who sent it. A session has the name that
 `claude agents` or Codex shows for it.
 
+| Beside a session | What it means |
+| --- | --- |
+| **Needs you** | It asked you something, or waits for you to allow a step. |
+| **Working** | Its turn is running. |
+| **In the background** | Its turn is over, but a command or a subagent it started still runs. It goes on by itself. |
+| No word | Nothing of it runs. |
+
 ## On one computer, without an account
 
 ```sh

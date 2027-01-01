@@ -7,7 +7,7 @@ import { Icon } from '@/components/icons';
 import { Refresh } from '@/components/refresh';
 import { OWN_PROJECT } from '@/edition';
 import { DEMO } from '@/lib/demo';
-import { stateOf } from '@/lib/format';
+import { stateOf, titleOf } from '@/lib/format';
 import { DOCS } from '@/lib/join';
 import { LOCAL } from '@/lib/local';
 import { behind as providerBehind, has } from '@/lib/provider';
@@ -32,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const rank = (s: Session) => (needsMe(s) ? 0 : stateOf(s).group === 'background' ? 2 : 1);
   const waiting = list?.filter(needsMe).length;
   const live = list?.filter((s) => stateOf(s).group !== 'done').toSorted((a, b) => rank(a) - rank(b))
-    .map((s) => ({ id: s.id, title: s.title || 'Untitled session', group: stateOf(s).group }));
+    .map((s) => ({ id: s.id, title: titleOf(s), group: stateOf(s).group }));
   return (
     <div className="shell">
       <aside className="side">
