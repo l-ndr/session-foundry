@@ -22,10 +22,12 @@ export function summary(s: any, { me, machines, people, teams }: Names): Session
   const [m, p] = [doc(s.meta), doc(s.progress)];
   // One left alone for a week no longer waits on its person.
   const needs = typeof p.needs === 'string' && Date.now() - Date.parse(p.moved) < 7 * DAY ? p.needs : null;
-  // At work: its transcript moved, or its state says so, whichever is newer, in the last two hours.
+  // At work: its transcript moved, or its state says so, whichever is newer, in the last two hours; or by its state alone, in the last ten minutes.
   const [state, moved] = [Date.parse(s.state_at ?? '') || 0, Date.parse(s.progress_at ?? '') || 0];
-  const last = s.state === 'waiting' ? 0 : s.state === 'running' ? Math.max(state, moved) : s.state && state >= moved ? 0 : moved;
+  const last = s.state === 'waiting' ? 0 : s.state === 'running' ? Math.max(moved || Date.now() - state < 10 * 60_000 ? state : 0, moved) : s.state && state >= moved ? 0 : moved;
   const works = !needs && last > 0 && Date.now() - last < 2 * 3600_000;
+  // A state written down long ago may never have been taken back.
+  const over = s.state === 'running' || (s.state === 'waiting' && Date.now() - state >= 7 * DAY);
   const machine = machines.get(s.machine_id);
   const theirs = Boolean(s.owner_id) && s.owner_id !== me;
   const progress: Progress | null = works || needs ? { plan: p.plan ?? null, last: p.last ?? null, ...(needs && { needs }) } : null;
@@ -37,7 +39,7 @@ export function summary(s: any, { me, machines, people, teams }: Names): Session
     account: s.account,
     folder: m.cwd ?? null,
     branch: m.gitBranch ?? null,
-    state: needs ? 'waiting' : works ? 'running' : s.state ?? null,
+    state: needs ? 'waiting' : works ? 'running' : over ? 'idle' : s.state ?? null,
     updated_at: s.updated_at,
     // What an add-on brought is only read, and the local provider's id means nothing to sf in a terminal.
     attach: !LOCAL && !theirs && ['claude', 'codex'].includes(s.agent) && machine && machine.platform !== 'web' ? `sf attach ${s.id}` : null,

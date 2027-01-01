@@ -41,6 +41,10 @@ export interface TurnRow {
  * While a longer command runs, its machine moves progress_at on (progress.rs CONFIRM_MS).
  */
 export const ACTIVE_WITHIN_MS = 2 * 3600_000;
+/** And one said to run by its state alone for this long, though its machine looks at it every minute: it was killed. */
+const UNSEEN_MS = 10 * 60_000;
+/** A session left alone this long no longer waits for its person (app_state in schema.sql). */
+const WAITS_MS = 7 * 86_400_000;
 
 const at = (t: string | null | undefined) => (t ? Date.parse(t) : 0);
 
@@ -51,8 +55,14 @@ const at = (t: string | null | undefined) => (t ? Date.parse(t) : 0);
  */
 export function movedAt(r: TurnRow, now = Date.now()): string | undefined {
   const [state, moved] = [at(r.state_at), at(r.progress_at)];
-  const last = r.state === 'running' ? Math.max(state, moved) : r.state && state >= moved ? 0 : moved;
+  const last = r.state === 'waiting' ? 0 : r.state === 'running' ? Math.max(moved || now - state < UNSEEN_MS ? state : 0, moved) : r.state && state >= moved ? 0 : moved;
   return last && now - last < ACTIVE_WITHIN_MS ? new Date(last).toISOString() : undefined;
+}
+
+/** What a session is at now: a state written down long ago may never have been taken back. */
+export function stateNow(r: TurnRow, now = Date.now()): string | undefined {
+  if (movedAt(r, now)) return 'running';
+  return r.state === 'running' || (r.state === 'waiting' && now - at(r.state_at) >= WAITS_MS) ? 'idle' : (r.state ?? undefined);
 }
 
 /**
@@ -72,9 +82,6 @@ function seenHere(): [string, any][] {
     return [];
   }
 }
-
-/** A session left alone this long no longer waits for its person (app_state in schema.sql). */
-const WAITS_MS = 7 * 86_400_000;
 
 /** This machine's sessions that wait for their person as progress.rs last saw them, by transcript. */
 export function waitsHere(now = Date.now()): Set<string> {
@@ -116,7 +123,7 @@ export async function activeSessions(api: Api): Promise<ActiveSession[]> {
   const rows = await api.all('ls', { whose: 'mine', moved_since, fields: ['machine_id', 'agent', 'state', 'state_at', 'progress', 'progress_at'] });
   const out: ActiveSession[] = [];
   for (const r of rows) {
-    const moved = r.state === 'waiting' ? undefined : movedAt(r);
+    const moved = movedAt(r);
     // Without a turn in the transcript yet, an old report is about the turn before.
     if (!moved) continue;
     const { moved: quietSince, ...p } = r.progress_at ? parseProgress(r.progress) : {};

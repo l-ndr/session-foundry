@@ -256,15 +256,25 @@ function movedAt(s: Json): string | null {
   if (needs(s)) return null;
   const at = (t: unknown) => (t ? Date.parse(String(t)) : 0);
   const [state, moved] = [at(s.state_at), at(s.progress_at)];
-  const last = s.state === 'waiting' ? 0 : s.state === 'running' ? Math.max(state, moved) : s.state && state >= moved ? 0 : moved;
+  const last = s.state === 'waiting' ? 0 : s.state === 'running' ? Math.max(moved || Date.now() - state < 10 * 60_000 ? state : 0, moved) : s.state && state >= moved ? 0 : moved;
   return last && Date.now() - last < 2 * 3600_000 ? new Date(last).toISOString() : null;
 }
 
-/** What a session waits on its person for, as app_state in schema.sql takes it: one left alone for a week no longer does. */
+/** What a session is at now: a state written down long ago may never have been taken back. */
+function stateNow(s: Json): string | null {
+  if (needs(s)) return 'waiting';
+  if (movedAt(s)) return 'running';
+  return s.state === 'running' || (s.state === 'waiting' && Date.now() - Date.parse(s.state_at) >= WAITS_MS) ? 'idle' : (s.state ?? null);
+}
+
+/** One left alone this long no longer waits for its person, as app_state in schema.sql has it. */
+const WAITS_MS = 7 * 86_400_000;
+
+/** What a session waits on its person for, if anything. */
 function needs(s: Json): string | null {
   if (!String(s.progress ?? '').includes('"needs":')) return null;
   const p = plain(s.progress);
-  return typeof p.needs === 'string' && Date.now() - Date.parse(p.moved) < 7 * 86_400_000 ? p.needs : null;
+  return typeof p.needs === 'string' && Date.now() - Date.parse(p.moved) < WAITS_MS ? p.needs : null;
 }
 
 /** The turn a session is in: its plan (each step done, doing or todo) or latest step, since when, and when it last moved. */
@@ -296,7 +306,7 @@ function summary(s: Json, names: Names, c?: Caller): Json {
     account: s.account,
     folder: m.cwd ?? null,
     branch: m.gitBranch ?? null,
-    state: needs(s) ? 'waiting' : movedAt(s) ? 'running' : (s.state ?? null),
+    state: stateNow(s),
     updated_at: s.updated_at,
     // Native ids can repeat across accounts and machines. The cloud id identifies this exact session.
     // What an add-on brought is only read.

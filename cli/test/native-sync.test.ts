@@ -224,6 +224,16 @@ test('how far a session is: its plan or latest step, redacted, sent only when so
     await go({ SF_PROGRESS: '1' });
     assert.equal(row().progress_at, null, 'left behind by a crash: nobody is there');
 
+    // Closed in the middle of a turn, which its transcript doesn't say. While it is open, the turn goes on.
+    line('user', { role: 'user', content: 'now deploy it' });
+    tool('Bash', { command: 'npm run deploy' });
+    says('busy');
+    await go({ SF_PROGRESS: '1' });
+    assert.ok(row().progress_at);
+    rmSync(open);
+    await go({ SF_BEAT: '1' });
+    assert.equal(row().progress_at, null, 'nobody has it open: no turn runs');
+
     // It stands at a prompt, in the middle of a turn: Claude Code says so, and its last step is what it asks for.
     line('user', { role: 'user', content: 'and publish it' });
     tool('Bash', { command: 'npm publish' });
