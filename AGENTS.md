@@ -173,6 +173,9 @@ Each module starts with a comment on what it does and why; this is the map.
   An add-on follows `docs/addons.md`, and nothing in
   `cli/`, `providers/` or `web/` knows one by name. What add-ons need more goes in the standard, for all of them. People
   build on it, so a change that breaks an add-on raises `standard` (`STANDARD` in `addons.ts` and `addons.rs`).
+- **A subagent is part of its session.** Agents keep a subagent's transcript in a file of its own, Codex among the
+  sessions. The adapter says whose it is (`partOf` in `SessionInfo`, `part_of` in `agents.rs`), and then it is no session:
+  not listed, not uploaded. What it answered is in its session's steps (`heard_from`), its documents are its session's, and `sf rm` takes it along.
 - **Never modify a user's original transcript.** Forking or translating a
   session writes a new file (new native id); `sf rm` moves to the trash.
 - **Written transcripts must resume.** Rules:

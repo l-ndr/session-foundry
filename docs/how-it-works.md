@@ -35,8 +35,14 @@ can't fill your storage. `sf sync` names those, and `sf sync allow <id>` uploads
 one anyway. If you turn transcripts off again, `sf sync prune` removes the
 copies that are no longer kept up to date.
 
+**Subagents.** What a subagent does is part of the session that started it: that session shows that it was
+started and what it answered, and has the documents it wrote. Codex keeps a file of its own for each subagent, and for
+each helper it starts by itself, such as the "Guardian review" of an approval. sf lists and uploads none of these as a session. Their
+steps in between stay on the machine, as Claude Code's do. Those that sf 0.7.1 and older saved as
+sessions are hidden by the machine's next sync, the way `sf rm` does it (`sf restore`).
+
 **Removing a session.** `sf rm` moves a local transcript, with the tool output and
-subagents Claude Code keeps beside it, to the trash for seven days, unless its
+subagents its agent keeps beside it, to the trash for seven days, unless its
 session is still running: stop that first (`sf stop`). On a remote session it
 hides your cloud copy until you restore it.
 `sf restore` alone lists both. Use `sf restore <id>` with the full cloud id to unhide

@@ -145,6 +145,17 @@ async function savedChecks(claudeEntry, codexEntry) {
           [...fake.files.keys()].some((k) => k.endsWith(`/${f.session_id}/files/${f.name}`))));
       });
     }
+    await checkAsync("a subagent of Codex has a file of its own, and is listed and uploaded as its session's", async () => {
+      const files = () => fs.readdirSync(path.join(home, '.codex', 'sessions'), { recursive: true }).filter((f) => f.endsWith('.jsonl'));
+      const before = files();
+      sh(`${CODEX} exec --skip-git-repo-check --sandbox read-only "START_SUBAGENT" </dev/null`);
+      const made = files().filter((f) => !before.includes(f)).map((f) => f.match(/([0-9a-f-]{36})\.jsonl$/)[1]);
+      assert.equal(made.length, 2, 'the session and its subagent');
+      await first('sync');
+      const listed = JSON.parse(await first('ls', '--all', '--json')).filter((e) => made.includes(e.nativeId));
+      assert.deepEqual(listed.map((e) => e.title), ['START_SUBAGENT']);
+      assert.deepEqual(fake.tables.sf_sessions.filter((s) => made.includes(s.native_id)).map((s) => s.native_id), [listed[0].nativeId]);
+    });
     await checkAsync('a synced local trash slot restores both copies', async () => {
       await first('rm', codexEntry.id, '-y');
       const trash = JSON.parse(await first('restore', '--json')).filter((t) => t.nativeId === codexEntry.nativeId);

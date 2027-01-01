@@ -10,7 +10,7 @@ use std::path::Path;
 
 const CACHE: &str = "index-cache.json";
 /// catalog.ts CACHE_FORMAT: raised with what is read of a session, so that each is read again.
-const FORMAT: u64 = 2;
+const FORMAT: u64 = 3;
 
 /// What a state file has of each session is under its transcript's path, and an agent moves one: Claude Code to another
 /// project folder when its session goes into a worktree, Codex to its archive. Under a new path a session takes what was
@@ -32,6 +32,11 @@ pub fn follow(state: &mut Map<String, Value>, sessions: &[SessionInfo]) {
 }
 
 pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
+    list_all(accounts).0
+}
+
+/// The sessions, and the transcripts of subagents, which are part of one (SessionInfo::part_of).
+pub fn list_all(accounts: &[Account]) -> (Vec<SessionInfo>, Vec<SessionInfo>) {
     let cache = paths::read_state(CACHE);
     let mut next = Map::new();
     let mut infos = Vec::new();
@@ -71,5 +76,5 @@ pub fn list_sessions(accounts: &[Account]) -> Vec<SessionInfo> {
         paths::write_state(CACHE, &next);
     }
     infos.sort_by(|x, y| y.updated_at.cmp(&x.updated_at));
-    infos
+    infos.into_iter().partition(|i| i.part_of.is_none())
 }

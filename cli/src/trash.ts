@@ -8,7 +8,8 @@ import { makeStateDir, sayHere, sfStateDir, writeJson } from './util.js';
 /**
  * `sf rm` moves a transcript into sf's trash instead of deleting it, with the
  * folder its agent keeps beside it: tool output and subagents' transcripts can
- * hold as much as the transcript does. `sf restore` moves both back. Anything
+ * hold as much as the transcript does. So do the subagents' transcripts that its
+ * agent keeps among the sessions (`parts`, as Codex does). `sf restore` moves all back. Anything
  * in the trash for over 7 days is purged, and so are transcripts read from the
  * cloud (pulled/ in engine.ts), after a day.
  */
@@ -19,6 +20,8 @@ interface TrashMeta {
   info: SessionInfo;
   id: string;
   trashedAt: string;
+  /** Where its subagents' transcripts were; they are in PARTS, by file name. */
+  parts?: string[];
 }
 
 /** One for this machine: what the page of a provider here deletes, sf restore brings back, and that provider's folder may be made anew. */
@@ -28,6 +31,7 @@ function trashDir() {
 
 /** Its name in a slot; no transcript has it. */
 const FOLDER = 'folder';
+const PARTS = 'parts';
 
 function isFolder(dir: string) {
   return lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -44,14 +48,25 @@ function moveFolder(from: string, to: string) {
   rmSync(from, { recursive: true, force: true });
 }
 
-export function trashSession(info: SessionInfo & { id: string }): string {
+/** Moves a file, also to another disk. One that is there already is not replaced. */
+function moveFile(from: string, to: string) {
+  try {
+    linkSync(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw err;
+    copyFileSync(from, to, constants.COPYFILE_EXCL);
+  }
+  unlinkSync(from);
+}
+
+export function trashSession(info: SessionInfo & { id: string }, parts: string[] = []): string {
   // Or the add-on's next run would bring it back.
   if (!isAgent(info.agent)) setRemoved(info.agent, info.nativeId, true);
   makeStateDir();
   mkdirSync(trashDir(), { recursive: true, mode: 0o700 });
   const slot = mkdtempSync(path.join(trashDir(), 'session-'));
   const target = path.join(slot, path.basename(info.path));
-  const meta: TrashMeta = { info, id: info.id, trashedAt: new Date().toISOString() };
+  const meta: TrashMeta = { info, id: info.id, trashedAt: new Date().toISOString(), ...(parts.length ? { parts } : {}) };
   // Record how to restore it before moving the only copy.
   try {
     writeJson(path.join(slot, 'meta.json'), meta, true);
@@ -68,6 +83,14 @@ export function trashSession(info: SessionInfo & { id: string }): string {
     } catch (err) {
       // The session itself is in the trash, so this is said and not a failure.
       sayHere(`The rest of this session stays in ${folder}`, (err as Error).message);
+    }
+    if (parts.length) mkdirSync(path.join(slot, PARTS), { mode: 0o700 });
+    for (const part of parts) {
+      try {
+        moveFile(part, path.join(slot, PARTS, path.basename(part)));
+      } catch (err) {
+        sayHere(`A subagent's transcript of this session stays at ${part}`, (err as Error).message);
+      }
     }
     return slot;
   } catch (err) {
@@ -116,6 +139,12 @@ export function restoreSession(idOrPrefix: string): TrashMeta {
   // Should this fail, the slot stays, with the folder in it until it is purged.
   const folder = readerOf(t.info.agent).folderOf?.(t.info.path);
   if (folder && isFolder(path.join(t.slot, FOLDER))) moveFolder(path.join(t.slot, FOLDER), folder);
+  for (const part of t.parts ?? []) {
+    const kept = path.join(t.slot, PARTS, path.basename(part));
+    if (!existsSync(kept) || existsSync(part)) continue;
+    mkdirSync(path.dirname(part), { recursive: true, mode: 0o700 });
+    moveFile(kept, part);
+  }
   rmSync(t.slot, { recursive: true, force: true });
   return t;
 }

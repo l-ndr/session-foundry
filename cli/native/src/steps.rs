@@ -3,7 +3,7 @@
 //! cuts it (sf_steps). It is read from lines the redactor has already cleaned.
 //! Thinking stays out, and so does what a sub-agent does (only its answer shows).
 
-use crate::agents::{Agent, Said};
+use crate::agents::{heard_from, Agent, Said};
 use crate::js::{len16, str_of, text_of, truncate_middle, truthy};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -47,6 +47,12 @@ impl Steps {
         let mut found = Vec::new();
         if let Some(s) = said.filter(|s| s.role == "assistant") {
             found.push(json!({ "kind": "message", "role": "assistant", "text": truncate_middle(&s.text, MAX_MESSAGE), "ts": s.ts }));
+        }
+        if let Some((who, text)) = heard_from(agent, j) {
+            // As a call and its answer, which is what it is to the agent, and what every reader of steps knows.
+            let (id, ts) = (format!("subagent_{line}"), j.get("timestamp"));
+            self.call(Some(&json!(id)), "subagent", json!({ "description": short_input("", &json!(who)) }), ts, &mut found);
+            self.result(Some(&json!(id)), &text, false, ts, &mut found);
         }
         match agent {
             Agent::Claude => self.claude(j, &mut found),
@@ -204,6 +210,16 @@ mod tests {
         assert_eq!(s.rows.len(), 1);
         let got: Vec<String> = s.rows[0].steps.iter().map(|x| format!("{} {}", x["kind"], if x["output"].is_null() { if x["text"].is_null() { &x["input"] } else { &x["text"] } } else { &x["output"] })).collect();
         assert_eq!(got, [r#""message" "Looking.""#, r#""tool_call" {"file_path":"x.ts"}"#, r#""tool_result" "[3 lines]""#, r#""tool_call" {"command":"npm test"}"#]);
+    }
+
+    #[test]
+    fn what_a_background_subagent_answered() {
+        let notice = |rest: &str| json!({ "type": "user", "message": { "role": "user", "content": format!("<task-notification>\n<task-id>a1</task-id>\n{rest}\n</task-notification>") } });
+        let s = steps(Agent::Claude, &[notice("<summary>Agent \"look in src\" finished</summary>\n<result>It is in\nthe parser.</result>"), notice("<summary>Background command \"build\" completed</summary>")]);
+        let found: Vec<&Value> = s.rows.iter().flat_map(|r| &r.steps).collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0]["name"].as_str(), found[0]["input"]["description"].as_str()), (Some("subagent"), Some("look in src")));
+        assert_eq!(found[1]["output"], "It is in\nthe parser.");
     }
 
     #[test]

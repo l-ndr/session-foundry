@@ -154,7 +154,8 @@ fn changed(e: &SessionInfo, prev: Option<&Value>, version: &str, local: bool) ->
     prev.get("size").and_then(Value::as_u64) != Some(st.len()) || prev.get("mtimeMs").and_then(Value::as_f64) != Some(mtime_ms(&st))
 }
 
-pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
+/// `parts`: the subagents' transcripts, which are no sessions of their own (catalog.rs list_all).
+pub fn push(sb: &mut Api, entries: &[SessionInfo], parts: &[SessionInfo], o: &PushOptions) -> Result<PushResult, Error> {
     // A second uploader could retire the checkpoint's files while we scan.
     let _lock = if o.dry_run {
         None
@@ -163,10 +164,11 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<Pu
     };
     let mut state = load_state();
     follow(&mut state, entries);
+    follow(&mut state, parts);
     let started = Instant::now();
     // Only Claude needs to rebuild conversations for edits of the first prompt.
     let steps = |n| format!("{SLIM_VERSION}@{}+{REDACT_VERSION}+s{n}:{}", o.machine_id, sb.project_id());
-    let (codex, claude) = (steps(3), steps(4));
+    let (codex, claude) = (steps(4), steps(4));
     let version = |e: &SessionInfo| if e.agent == Some(Agent::Codex) { codex.as_str() } else { claude.as_str() };
     // A provider can be without files: then it has the conversations, and the transcripts stay here.
     // A dry run asks nothing of it.
@@ -185,14 +187,24 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<Pu
         })
         .collect();
     let mut result = PushResult { sessions: 0, lines: 0, skipped: entries.len() - todo.len(), pending: 0, pending_bytes: 0, failed: vec![], failed_paths: vec![], held, files: 0 };
-    let file_entries = if o.files && files { entries } else { &[] };
-    let files_pending = crate::files::pending(sb, file_entries, o.machine_id);
+    // A document that a subagent wrote is its session's.
+    let owners: HashMap<_, _> = entries.iter().map(|e| ((e.agent.map(Agent::name), &e.account, &e.native_id), e)).collect();
+    let file_entries: Vec<SessionInfo> = if o.files && files {
+        let of = |p: &SessionInfo| owners.get(&(p.agent.map(Agent::name), &p.account, p.part_of.as_ref()?)).map(|e| SessionInfo { native_id: e.native_id.clone(), ..p.clone() });
+        entries.iter().cloned().chain(parts.iter().filter_map(of)).collect()
+    } else {
+        vec![]
+    };
+    let files_pending = crate::files::pending(sb, &file_entries, o.machine_id);
+    // Those an sf before 2.28 took for sessions.
+    let strays: Vec<&SessionInfo> = parts.iter().filter(|p| state.contains_key(&p.path)).collect();
     if o.dry_run {
-        result.pending = todo.len();
+        result.pending = todo.len() + strays.len();
         result.pending_bytes = todo.iter().filter_map(|(e, _)| std::fs::metadata(&e.path).ok()).map(|m| m.len()).sum();
         result.files = files_pending;
         return Ok(result);
     }
+    hide_strays(sb, &strays, o.machine_id, &mut state)?;
     if todo.is_empty() && files_pending == 0 {
         return Ok(result);
     }
@@ -246,8 +258,9 @@ pub fn push(sb: &mut Api, entries: &[SessionInfo], o: &PushOptions) -> Result<Pu
     save(sb, &mut batch, &mut state, &mut result)?;
     if files_pending > 0 && result.pending == 0 {
         // After the sessions: a file goes up only once its session's row is there.
-        let ready = |e: &SessionInfo| checkpoint(&state, e, o.machine_id).is_some_and(|s| s["version"] == version(e));
-        let r = crate::files::sync(sb, file_entries, o.machine_id, &ready)?;
+        let up = |e: &SessionInfo| checkpoint(&state, e, o.machine_id).is_some_and(|s| s["version"] == version(e));
+        let ready = |e: &SessionInfo| up(e) || (e.part_of.is_some() && owners.get(&(e.agent.map(Agent::name), &e.account, &e.native_id)).is_some_and(|o| up(o)));
+        let r = crate::files::sync(sb, &file_entries, o.machine_id, &ready)?;
         result.files = r.uploaded;
         result.failed.extend(r.failed);
     }
@@ -472,6 +485,22 @@ fn retire_renamed(sb: &mut Api, saved: &[&Ready], state: &Map<String, Value>) ->
     // Shown before the old one is hidden: under a name it had before, it was hidden itself.
     sb.call("restore", &json!({ "ids": back }))?;
     sb.call("rm", &json!({ "ids": shown })).map(|_| ())
+}
+
+/// Hides the sessions that subagents' transcripts were saved as, the way sf rm does, so sf restore brings one back.
+fn hide_strays(sb: &mut Api, strays: &[&SessionInfo], machine: &str, state: &mut Map<String, Value>) -> Result<(), Error> {
+    for some in strays.chunks(500) {
+        let ids: Vec<&str> = some.iter().filter_map(|p| state[&p.path]["id"].as_str()).collect();
+        // Of this machine only, as in retire_renamed.
+        let r = sb.call("ls", &json!({ "ids": ids, "machines": [machine], "fields": ["id"] }))?;
+        let shown: Vec<&str> = r["sessions"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_str()).collect();
+        if !shown.is_empty() {
+            sb.call("rm", &json!({ "ids": shown }))?;
+        }
+        some.iter().for_each(|p| drop(state.remove(&p.path)));
+        save_state(state);
+    }
+    Ok(())
 }
 
 /// The transcript files each of these sessions has.

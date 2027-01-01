@@ -3,7 +3,7 @@
 //! a command waits, or the hourly account report is due, this hands over to Node.
 
 use crate::agents::iso;
-use crate::catalog::list_sessions;
+use crate::catalog::list_all;
 use crate::engine::{push, PushOptions};
 use crate::paths::{self, write_private};
 use crate::progress;
@@ -418,7 +418,8 @@ fn upload(sb: &mut Api, p: &crate::store::Project, machine: &str) -> Result<bool
     crate::addons::refresh(None, true);
     let full = PushOptions { budget_ms: Some(PART_MS), ..PushOptions::saved(p, machine) };
     let look = PushOptions { dry_run: true, ..PushOptions::saved(p, machine) };
-    let changed = push(sb, &list_sessions(&list_accounts()), &look)?;
+    let (sessions, parts) = list_all(&list_accounts());
+    let changed = push(sb, &sessions, &parts, &look)?;
     // Without your shell's variables, a secret set only there would go up unredacted.
     if changed.pending == 0 && changed.files == 0 {
         said_failures(&[]);
@@ -437,9 +438,9 @@ fn upload(sb: &mut Api, p: &crate::store::Project, machine: &str) -> Result<bool
     let said = std::fs::read_to_string(failures_file()).unwrap_or_default();
     let mut failures: Vec<String> = Vec::new();
     loop {
-        let mut sessions = list_sessions(&list_accounts());
+        let (mut sessions, parts) = list_all(&list_accounts());
         sessions.retain(|e| !failed.contains(&e.path));
-        let r = push(sb, &sessions, &full)?;
+        let r = push(sb, &sessions, &parts, &full)?;
         if r.sessions > 0 {
             log(&format!("pushed {} lines from {} sessions{}", r.lines, r.sessions, if r.pending > 0 { format!(", {} to go", r.pending) } else { String::new() }));
         }
@@ -549,7 +550,8 @@ pub fn push_command(args: &[String]) -> std::process::ExitCode {
         Err(e) => return reply(json!({ "error": e })),
     };
     crate::addons::refresh(None, false);
-    let entries: Vec<_> = list_sessions(&list_accounts())
+    let (entries, parts) = list_all(&list_accounts());
+    let entries: Vec<_> = entries
         .into_iter()
         .filter(|e| only.is_empty() || only.contains(&e.path.as_str()))
         .collect();
@@ -561,7 +563,7 @@ pub fn push_command(args: &[String]) -> std::process::ExitCode {
         progress: flag("--progress").then_some(&show as &dyn Fn(usize, usize, &crate::agents::SessionInfo)),
         ..PushOptions::saved(&project, &machine)
     };
-    match push(&mut sb, &entries, &o) {
+    match push(&mut sb, &entries, &parts, &o) {
         Err(f) => reply(json!({ "error": f.message })),
         Ok(r) => reply(json!({
             "sessions": r.sessions,
