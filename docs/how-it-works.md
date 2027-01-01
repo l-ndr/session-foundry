@@ -1,5 +1,9 @@
 # How sf works
 
+A session is the context an agent needs: what was said, decided and done. sf takes them from
+the transcripts Claude Code and Codex write and from [add-ons](addons.md), such as WhatsApp chats, and
+keeps them all in one form. What starts, messages or attaches to a session is for coding agents' only.
+
 - [What goes up](#what-goes-up)
 - [What runs in the background](#what-runs-in-the-background)
 - [Search](#search)
@@ -143,6 +147,11 @@ machine reads this from the transcript, so the agent is never interrupted.
 A session can also be waiting for something it started, such as a build or a
 subagent. sf then says `waiting for` it. A dev server left running looks the
 same, because the agent doesn't tell the two apart.
+
+Once nothing of it runs, the session is idle. Claude Code keeps a record of each
+session it has open, so sf also sees within a minute that one was closed or
+killed in the middle of a turn. Codex keeps none: such a turn counts as running
+until it has been quiet for two hours.
 
 `sf status` and the web app also say that a session needs you when its turn
 ended in a question, when it stands at a prompt, or when Claude Code wrote down

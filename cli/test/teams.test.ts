@@ -1590,6 +1590,10 @@ test('filters and deletion apply before search limits, and dashboard reads stay 
   const state = (progress: string) => as(`select public.app_state('idle', now(), null, ${lit(progress)})`);
   const needs = (days: number) => `p1.${JSON.stringify({ needs: 'Which one?', moved: new Date(Date.now() - days * 86_400_000).toISOString() })}`;
   assert.deepEqual([needs(1), needs(8), 'p1.{"needs":"x","moved":"soon"}', 'p1.{"needs":', 'p1.{"last":"x"}'].map(state), ['waiting', 'idle', 'idle', 'idle', 'idle']);
+  // A state that says it runs is believed for two hours, or ten minutes once its machine sees no turn.
+  const runs = (state: string, since: string, moved?: string) => as(`select public.app_state('${state}', now() - interval '${since}', ${moved ? `now() - interval '${moved}'` : 'null'}, null)`);
+  assert.deepEqual([runs('running', '1 minute'), runs('running', '20 minutes'), runs('running', '20 minutes', '25 minutes'), runs('running', '2 days', '2 days'), runs('waiting', '2 days'), runs('waiting', '8 days')],
+    ['running', 'idle', 'running', 'idle', 'waiting', 'idle']);
   as(`insert into public.sf_live (id,session_id,machine_id,body,sig)
     select gen_random_uuid(),'bulk-0','${machine('solo')}','x','y' from generate_series(1,45)`);
   const recent = `select count(*) from public.sf_recent_live(array['bulk-0'],'${machine('solo')}')`;

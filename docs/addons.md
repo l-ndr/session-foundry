@@ -1,8 +1,8 @@
 # Add-ons
 
-sf reads Claude Code and Codex. An add-on brings it anything else: chats, notes, another
-agent. It is a small program that prints sessions, and sf does the rest, so what an add-on
-brings is searched, uploaded and shown like every other session, in the same tables.
+A session is context an agent can use, and not all of it is in coding agents. sf reads Claude
+Code and Codex by itself. An add-on brings it anything else: chats, notes, another agent.
+It is a small program that prints sessions, and sf does the rest, so what an add-on brings is searched, uploaded and shown like every other session, in the same tables.
 
 - [Use one](#use-one)
 - [WhatsApp](#whatsapp)

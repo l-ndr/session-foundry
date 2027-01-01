@@ -18,10 +18,10 @@ import { signInEnded } from '../sync/api.js';
 import { markDeleted, pull, remoteLatest, remoteSessions, savedConversation, transcriptParts } from '../sync/engine.js';
 import type { SessionFile } from '../sync/files.js';
 import { isOnline } from '../sync/check.js';
-import { atWorkHere, movedAt, parseProgress, planCount, waitsElsewhere, waitsHere, type Progress } from '../sync/progress.js';
+import { atWorkHere, movedAt, parseProgress, planCount, stateNow, waitsElsewhere, waitsHere, type Progress } from '../sync/progress.js';
 import { machineNames, safeMachineName } from '../remote/device.js';
 import { requestId } from '../remote/protocol.js';
-import { loadLocalStates } from '../remote/states.js';
+import { loadLocalStates, type LocalState } from '../remote/states.js';
 import { overview, Shown } from '../overview.js';
 import { expectReply, type Expect } from '../remote/replies.js';
 import { type Flags, requireConnection, printJson, NOT_SIGNED_IN, die, confirm, countOf, onScreen } from './common.js';
@@ -194,6 +194,9 @@ async function finish(launch: Launch, print?: boolean) {
   process.exit(await run(launch));
 }
 
+/** What a session the daemon hosts is at now. `moved`: when it last moved in a turn, as atWorkHere has it. */
+const hostedNow = (h: LocalState, moved?: number) => stateNow({ state: h.state, state_at: h.at, progress_at: moved ? new Date(moved).toISOString() : null });
+
 /** Marks local sessions that are running, or that this machine's daemon hosts. */
 function withStates(entries: Entry[], conn?: Connection): Entry[] {
   const hosted = conn ? loadLocalStates() : {};
@@ -202,7 +205,7 @@ function withStates(entries: Entry[], conn?: Connection): Entry[] {
     // What an add-on brought is never at work.
     if (e.remoteId || !isAgent(e.agent)) continue;
     const h = conn ? hosted[inCloud(conn, e)] : undefined;
-    if (h && h.state !== 'idle') e.state = h.state;
+    if (h && h.state !== 'idle') e.state = hostedNow(h, working.get(e.path));
     // At work, or written to a moment ago, unless sf saw its turn end after that. Its last lines may come just after the end.
     else if ((working.has(e.path) || looksRunning(e.path)) && !(h && Date.parse(h.at) + 5000 > Math.max(Date.parse(e.updatedAt), working.get(e.path) ?? 0))) e.state = 'running';
   }
@@ -420,7 +423,8 @@ export async function sessionStatus(e: Entry): Promise<Status> {
     last(readerOf(e.agent).read(e.path).events);
     const st = conn ? loadLocalStates()[session] : undefined;
     // The daemon's last word, unless the session went on by itself since (what it left running ended).
-    if (st && !(st.state === 'idle' && atWorkHere().has(e.path))) out.state = st.state;
+    const moved = atWorkHere().get(e.path);
+    if (st && !(st.state === 'idle' && moved)) out.state = hostedNow(st, moved) ?? out.state;
     if (!isAgent(e.agent)) return out;
     // Known here without the cloud, but for the plan; offline, it is left out.
     if (conn) await turn(conn, session).catch(() => undefined);

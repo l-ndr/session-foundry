@@ -109,7 +109,7 @@ const FILES: Record<string, FileRow[]> = {
 
 export function demoShown(id: string): Shown | null {
   const s = SESSIONS.find((x) => x.id === id);
-  return s ? { session: { ...s, progress: PROGRESS[id] }, messages: said(id), steps: steps(id), more: false, files: FILES[id] ?? [], online: true, synced_at: ago(0.5) } : null;
+  return s ? { session: { ...s, progress: PROGRESS[id] }, messages: said(id), steps: steps(id), more: false, files: FILES[id] ?? [], online: true, seen_at: ago(0.5) } : null;
 }
 
 export function demo(op: keyof Ops, input: any): unknown {

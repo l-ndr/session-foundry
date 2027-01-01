@@ -19,12 +19,12 @@ const REPO = 'https://github.com/l-ndr/session-foundry';
 
 /** In the menu's order. A page without a source is made below. */
 const PAGES = [
-  { file: 'index.html', source: 'README.md', name: 'Get started', about: 'Install sf, sync your machines, and work with every coding agent session in one place.' },
+  { file: 'index.html', source: 'README.md', name: 'Get started', about: 'Install sf, sync your machines, and work with every session in one place.' },
   { file: 'how-it-works.html', source: 'docs/how-it-works.md', name: 'How it works', about: 'What sf uploads, what runs in the background, search, attach and working on other machines.' },
-  { file: 'web-app.html', source: 'docs/web-app.md', name: 'The web app', about: 'Your coding agent sessions in a browser, on your own computer.' },
+  { file: 'web-app.html', source: 'docs/web-app.md', name: 'The web app', about: 'Your sessions in a browser, on your own computer.' },
   { file: 'agents.html', source: 'docs/agents.md', name: 'For agents', about: 'The sf MCP server and API, saved chats, cloud sessions and skills.' },
   { file: 'teams.html', source: 'docs/teams.md', name: 'Teams', about: 'Share coding agent sessions with the people you work with.' },
-  { file: 'addons.html', source: 'docs/addons.md', name: 'Add-ons', about: 'Bring sf more than coding agent sessions, such as WhatsApp chats, and make an add-on of your own.' },
+  { file: 'addons.html', source: 'docs/addons.md', name: 'Add-ons', about: 'Bring in sessions from anywhere else, such as WhatsApp chats, and make an add-on of your own.' },
   { file: 'providers.html', source: 'docs/providers.md', name: 'Providers', about: 'Where your sessions sync to: the two that come from sf, and how to make another.' },
   { file: 'commands.html', name: 'Commands', about: 'Every sf command and its flags.' },
   { file: 'security.html', source: 'SECURITY.md', name: 'Security', about: 'What sf protects, against whom, and what it does not.' },
