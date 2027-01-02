@@ -510,6 +510,25 @@ grant execute on function public.sf_machine_ok(uuid), public.sf_session_writable
 revoke execute on function public.sf_guard_signup() from public, anon, authenticated;
 revoke execute on function public.sf_keep_revoked() from public, anon, authenticated;
 
+-- What tells of a change, for the triggers below and the web app's: each of `notices` is { to, topic, event, payload }, with
+-- `to` the people who may listen to the topic. It goes through Realtime, which asks the policies who may and needs no `to`.
+-- A project whose live updates are served elsewhere has a sf_private.tell of its own, and sf_private.live for
+-- where that is (sf_api_live): what it says true to goes that way alone.
+create or replace function public.sf_tell(notices jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+declare told boolean;
+begin
+  if to_regprocedure('sf_private.tell(jsonb)') is not null then
+    execute 'select sf_private.tell($1)' into told using notices;
+  end if;
+  if told is not true then
+    perform realtime.send(n -> 'payload', n ->> 'event', n ->> 'topic', true) from jsonb_array_elements(notices) n;
+  end if;
+exception when others then
+  null; -- never let a notice stop the write it tells of
+end $$;
+revoke execute on function public.sf_tell(jsonb) from public, anon, authenticated;
+
 -- Realtime: while a session open in a terminal can get messages, its machine
 -- waits on the private channel sf:<machine id> (cli/native/src/listen.rs)
 -- instead of looking once a minute. A new command sends an empty nudge there;
@@ -523,11 +542,7 @@ revoke execute on function public.sf_keep_revoked() from public, anon, authentic
 create or replace function public.sf_command_nudge() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  begin
-    perform realtime.send('{}'::jsonb, 'command', 'sf:' || new.target_machine::text, true);
-  exception when others then
-    null; -- never let a nudge stop a command from being queued
-  end;
+  perform public.sf_tell(jsonb_build_array(jsonb_build_object('to', jsonb_build_array(new.owner_id), 'topic', 'sf:' || new.target_machine, 'event', 'command', 'payload', '{}'::jsonb)));
   return null;
 end $$;
 drop trigger if exists sf_command_nudge on public.sf_commands;
@@ -544,18 +559,13 @@ revoke execute on function public.sf_command_nudge() from public, anon, authenti
 create or replace function public.sf_reply_nudge() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  begin
-    if tg_table_name = 'sf_live' then
-      perform realtime.send(jsonb_build_object('session', new.session_id), 'live', 'sf-replies:' || coalesce(new.reader, new.owner_id)::text, true);
-    elsif new.status is distinct from old.status then
-      perform realtime.send(jsonb_build_object('command', new.id), 'result', 'sf-replies:' || new.owner_id::text, true);
-      if new.sender_owner is not null then
-        perform realtime.send(jsonb_build_object('command', new.id), 'result', 'sf-replies:' || new.sender_owner::text, true);
-      end if;
-    end if;
-  exception when others then
-    null; -- never let a nudge stop the write
-  end;
+  if tg_table_name = 'sf_live' then
+    perform public.sf_tell((select jsonb_build_array(jsonb_build_object('to', jsonb_build_array(r), 'topic', 'sf-replies:' || r, 'event', 'live', 'payload', jsonb_build_object('session', new.session_id)))
+      from coalesce(new.reader, new.owner_id) r));
+  elsif new.status is distinct from old.status then
+    perform public.sf_tell((select jsonb_agg(jsonb_build_object('to', jsonb_build_array(r), 'topic', 'sf-replies:' || r, 'event', 'result', 'payload', jsonb_build_object('command', new.id)))
+      from unnest(array[new.owner_id, new.sender_owner]) r where r is not null));
+  end if;
   return null;
 end $$;
 drop trigger if exists sf_reply_nudge on public.sf_live;
@@ -3624,6 +3634,42 @@ exception when others then
   raise;
 end $$;
 
+-- What sf-api's live gives: the topics of what was asked for, each checked to be the caller's, and when that runs out. A
+-- project whose live updates are served elsewhere (sf_private.live) adds the address and the ticket, which its caller can't
+-- ask for alone: it would be signed for any topic.
+create or replace function public.sf_live_for(asked jsonb) returns jsonb
+language plpgsql stable security definer set search_path = '' set timezone = 'UTC' as $$
+declare
+  me uuid := (select auth.uid());
+  topics jsonb;
+  place jsonb;
+begin
+  perform public.sf_check_signin();
+  if asked ->> 'machine' is not null and not public.sf_machine_ok((asked ->> 'machine')::uuid) then
+    perform public.sf_call_refuse('denied', 'This machine is not yours, or was removed.');
+  end if;
+  topics := jsonb_strip_nulls(jsonb_build_object('machine', 'sf:' || (asked ->> 'machine')::uuid,
+    'replies', case when (asked ->> 'replies')::boolean then 'sf-replies:' || me end, 'screen', 'sf-screen:' || me || ':' || (asked ->> 'screen')));
+  if (asked ->> 'moved')::boolean then
+    topics := topics || (select jsonb_object_agg(case when t like 'app-team:%' then 'moved:' || substr(t, 10) else 'moved' end, t) from unnest(public.app_topics()) t);
+  end if;
+  if to_regprocedure('sf_private.live(jsonb)') is not null then
+    execute 'select sf_private.live($1)' into place using topics;
+  end if;
+  return jsonb_build_object('topics', topics, 'expires', to_timestamp(((select auth.jwt()) ->> 'exp')::bigint)) || coalesce(place, '{}');
+end $$;
+revoke execute on function public.sf_live_for(jsonb) from public, anon;
+grant execute on function public.sf_live_for(jsonb) to authenticated;
+create or replace function public.sf_api_live(jsonb) returns jsonb
+language plpgsql stable security invoker set search_path = '' set timezone = 'UTC' as $$
+begin
+  perform public.sf_call_start($1);
+  return public.sf_live_for($1);
+exception when others then
+  perform public.sf_call_failed(sqlstate, sqlerrm);
+  raise;
+end $$;
+
 -- The one call of a machine where nothing happens, so it is the one that has to stay cheap: each lookup by an index.
 create or replace function public.sf_api_beat(jsonb) returns jsonb
 language plpgsql security invoker set search_path = '' set timezone = 'UTC' as $$
@@ -4505,24 +4551,24 @@ create or replace function public.app_session_moved() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare changed jsonb;
 begin
-  begin
-    if tg_op = 'UPDATE' then
-      select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed
-      from moved m join was w on w.id = m.id where w.* is distinct from m.*;
-    else
-      select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed from moved m;
-    end if;
-    -- Which ones goes only to their owner: a teammate may not be allowed to see them all.
-    perform realtime.send(x.said, 'moved', x.topic, true)
-    from (select 'app:' || c.owner as topic, jsonb_build_object('sessions', jsonb_agg(c.id)) as said
-        from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid) group by c.owner
-      union all
-      select distinct 'app-team:' || c.team, '{}'::jsonb from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid)
-      where exists (select 1 from public.sf_members mm where mm.team_id = c.team and mm.user_id = c.owner and mm.joined_at is not null)) x;
-  exception when others then
-    null; -- never let a nudge stop an upload
-  end;
+  if tg_op = 'UPDATE' then
+    select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed
+    from moved m join was w on w.id = m.id where w.* is distinct from m.*;
+  else
+    select jsonb_agg(jsonb_build_object('id', m.id, 'owner', m.owner_id, 'team', m.team_id)) into changed from moved m;
+  end if;
+  -- Which ones goes only to their owner: a teammate may not be allowed to see them all.
+  perform public.sf_tell(jsonb_agg(x.notice || '{"event":"moved"}'))
+  from (select jsonb_build_object('to', jsonb_build_array(c.owner), 'topic', 'app:' || c.owner, 'payload', jsonb_build_object('sessions', jsonb_agg(c.id))) as notice
+      from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid) group by c.owner
+    union all
+    select jsonb_build_object('to', (select jsonb_agg(mm.user_id) from public.sf_members mm where mm.team_id = t.team and mm.joined_at is not null), 'topic', 'app-team:' || t.team, 'payload', '{}'::jsonb)
+    from (select distinct c.team from jsonb_to_recordset(changed) c(id text, owner uuid, team uuid)
+      where exists (select 1 from public.sf_members mm where mm.team_id = c.team and mm.user_id = c.owner and mm.joined_at is not null)) t) x
+  having count(*) > 0;
   return null;
+exception when others then
+  return null; -- never let a nudge stop an upload
 end $$;
 revoke execute on function public.app_session_moved() from public, anon, authenticated;
 drop trigger if exists app_session_new on public.sf_sessions;

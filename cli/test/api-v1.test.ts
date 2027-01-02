@@ -46,9 +46,8 @@ test('discovery lists every required operation, and never a direct way to one th
 });
 
 test('a project with a domain of its own gives out that one everywhere, and asks at its first', async () => {
-  const jwt = ['{"alg":"none"}', '{"sub":"u1","exp":2000000000}', ''].map((x) => Buffer.from(x).toString('base64url')).join('.');
   answers['/auth/v1/otp'] = () => ({ body: {} });
-  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: { sessions: [] } });
+  answers['/rest/v1/rpc/sf_api_live'] = () => ({ body: { topics: { replies: 'sf-replies:u1' }, expires: '2033-05-18T03:33:20+00:00' } });
   answers['/rest/v1/rpc/sf_api_files_'] = () => ({ body: { owner: 'u1', names: ['a.gz'], kept: [] } });
   answers['/storage/v1/object/sign/'] = () => ({ body: [{ signedURL: '/get' }] });
   answers['/storage/v1/object/upload/sign/'] = () => ({ body: { url: '/put' } });
@@ -58,9 +57,9 @@ test('a project with a domain of its own gives out that one everywhere, and asks
     const file = { session_id: 's', what: 'transcript', names: ['a.gz'] };
     const given = [found.base, found.routes[0].base,
       (await ask('login_start', { with: 'google', redirect: 'https://app.example/auth/callback', challenge: 'c'.repeat(43) }, undefined, more)).body.url,
-      (await ask('files_get', file, jwt, more)).body.links?.[0].url,
-      (await ask('files_put', file, jwt, more)).body.links?.[0].url,
-      (await ask('live', { replies: true }, jwt, more)).body.url?.replace(/^ws/, 'http')];
+      (await ask('files_get', file, 'at', more)).body.links?.[0].url,
+      (await ask('files_put', file, 'at', more)).body.links?.[0].url,
+      (await ask('live', { replies: true }, 'at', more)).body.url?.replace(/^ws/, 'http')];
     for (const url of given) assert.ok(url?.startsWith(at), `${url} is not at ${at}`);
     assert.equal((await ask('login_start', { email: 'first@example.test' }, undefined, more)).status, 200);
     assert.ok(asked.length > 4 && asked.every((a) => a.path.startsWith('/')), 'the function asks at the first address');
@@ -194,17 +193,18 @@ test('a long-lived token reads sessions as its owner, and does nothing else', as
   assert.equal((await ask('ls', {}, 'sft_unknown')).body.code, 'signed_out');
 });
 
-test('live gives the topics by name, and the sign-in it was asked with as the ticket', async () => {
-  const jwt = ['{"alg":"none"}', '{"sub":"u1","exp":2000000000}', ''].map((x) => Buffer.from(x).toString('base64url')).join('.');
-  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ status: 401, body: { code: 'PGRST303', message: 'JWT expired' } });
-  assert.equal((await ask('live', { replies: true }, jwt)).status, 401);
-  answers['/rest/v1/rpc/sf_api_ls'] = () => ({ body: { sessions: [] } });
-  assert.deepEqual((await ask('live', { machine: 'm1', replies: true, screen: 's1' }, jwt)).body, {
-    url: 'ws://sb.test/realtime/v1/websocket?apikey=public&vsn=1.0.0', ticket: jwt, expires: '2033-05-18T03:33:20.000Z',
-    topics: { machine: 'realtime:sf:m1', replies: 'realtime:sf-replies:u1', screen: 'realtime:sf-screen:u1:s1' },
+test('live gives what the database allows: Realtime with the sign-in it was asked with, or the place the project has for it', async () => {
+  const may = { topics: { machine: 'sf:m1', 'moved:t1': 'app-team:t1' }, expires: '2033-05-18T03:33:20+00:00' };
+  answers['/rest/v1/rpc/sf_api_live'] = () => ({ status: 401, body: { code: 'PGRST303', message: 'JWT expired' } });
+  assert.equal((await ask('live', { replies: true }, 'at')).status, 401);
+  answers['/rest/v1/rpc/sf_api_live'] = (a) => (assert.equal(a.authz, 'Bearer at'), { body: may });
+  assert.deepEqual((await ask('live', { machine: 'm1', moved: true }, 'at')).body, {
+    url: 'ws://sb.test/realtime/v1/websocket?apikey=public&vsn=1.0.0', ticket: 'at', expires: may.expires,
+    topics: { machine: 'realtime:sf:m1', 'moved:t1': 'realtime:app-team:t1' },
   });
-  answers['/rest/v1/rpc/app_topics'] = (a) => (assert.equal(a.authz, `Bearer ${jwt}`), { body: ['app:u1', 'app-team:t1', 'app-team:t2'] });
-  assert.deepEqual((await ask('live', { moved: true }, jwt)).body.topics, { moved: 'realtime:app:u1', 'moved:t1': 'realtime:app-team:t1', 'moved:t2': 'realtime:app-team:t2' });
+  const elsewhere = { ...may, url: 'wss://live.test/u1', ticket: 'signed' };
+  answers['/rest/v1/rpc/sf_api_live'] = () => ({ body: elsewhere });
+  assert.deepEqual((await ask('live', { machine: 'm1' }, 'at')).body, elsewhere);
 });
 
 test('the calls a minute that a project allows count here too', async () => {

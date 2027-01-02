@@ -266,30 +266,15 @@ async function files(env: Env, op: string, given: Json, may: Json, authz: string
 }
 
 /**
- * Supabase Realtime. The ticket is the caller's own sign-in: whether it may join a topic is for the policies on
- * realtime.messages to say (schema.sql); that it is a sign-in at all, the database has said (run).
+ * Where live updates are, once the database has checked who asks and named the topics (sf_api_live). It names the
+ * address and the ticket too where they are served elsewhere. Otherwise it is Supabase Realtime, and the ticket is the
+ * caller's own sign-in: whether it may join a topic is then also for the policies on realtime.messages to say.
  */
-async function live(env: Env, given: Json, authz: string): Promise<Json> {
-  const ticket = authz.slice('Bearer '.length);
-  let who: Json;
-  try {
-    who = JSON.parse(atob(ticket.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-  } catch {
-    throw new Error('live: the access token is no JWT');
-  }
-  // The person's own channel, and one for each team they are in: the database lists those it lets them listen to.
-  const moved: string[] = given.moved ? await rpc(env, 'app_topics', '{}', authz, null).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`app_topics: ${r.status}`)))) ?? [] : [];
-  return {
-    url: `${siteOf(env).replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
-    ticket, expires: new Date(who.exp * 1000).toISOString(),
-    topics: {
-      ...(given.machine && { machine: `realtime:sf:${given.machine}` }),
-      ...(given.replies && { replies: `realtime:sf-replies:${who.sub}` }),
-      ...(given.screen && { screen: `realtime:sf-screen:${who.sub}:${given.screen}` }),
-      ...Object.fromEntries(moved.map((t) => [t.startsWith('app-team:') ? `moved:${t.slice('app-team:'.length)}` : 'moved', `realtime:${t}`])),
-    },
-  };
-}
+const live = (env: Env, may: Json, authz: string): Json => (may.url ? may : {
+  url: `${siteOf(env).replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(env.anonKey)}&vsn=1.0.0`,
+  ticket: authz.slice('Bearer '.length), expires: may.expires,
+  topics: Object.fromEntries(Object.entries(may.topics).map(([what, topic]) => [what, `realtime:${topic}`])),
+});
 
 async function run(req: Request, project: Env, op: string, o: Way): Promise<Response> {
   const env = { ...project, from: callerOf(req.headers) };
@@ -343,10 +328,6 @@ async function run(req: Request, project: Env, op: string, o: Way): Promise<Resp
     if (!(await auth(env, `logout?scope=${others ? 'others' : 'local'}`, { authz }))) throw new No('signed_out', 'This sign-in has ended. Run sf login.');
   };
   if (op === 'logout') return await end(Boolean(given.others)), Response.json({});
-  if (op === 'live') {
-    const known = await database(env, 'ls', '{"ids":[]}', authz, null);
-    return known.ok ? Response.json(await live(env, given, authz)) : new Response(await known.text(), { status: known.status, headers: { 'content-type': 'application/json' } });
-  }
   if (DOOR.includes(op) || op === 'trust_token') return Response.json(await o.door(op, given, lasting || authz));
   if (lasting) given = FOR_TOKENS[op](given);
   let body = lasting ? JSON.stringify(given) : text;
@@ -376,6 +357,7 @@ async function run(req: Request, project: Env, op: string, o: Way): Promise<Resp
     return Response.json(shown);
   }
   if (lasting && op === 'ls' && said.ok) return Response.json(await unsaid(env, await said.json(), authz));
+  if (op === 'live' && said.ok) return Response.json(live(env, await said.json(), authz));
   if (op.startsWith('files_') && said.ok) return Response.json(await files(env, op, given, await said.json(), authz));
   const headers = new Headers({ 'content-type': 'application/json' });
   const after = said.headers.get('retry-after');

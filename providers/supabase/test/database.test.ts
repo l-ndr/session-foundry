@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { PACKAGE_ROOT } from '../../../cli/src/util.js';
 import { NEW_PROJECT, STAND_INS, startPg, type Pg } from '../../../cli/test/pg.js';
@@ -177,6 +178,40 @@ test('a session that moves nudges its owner, and its team if it has one; others 
   const hears = (p: Who, topic: string) => pg.as(id(p), `select set_config('realtime.topic', '${topic}', true) \\g /dev/null\nselect count(*) from realtime.messages`) === '1';
   assert.ok(hears('ann', `app:${id('ann')}`) && hears('bob', `app-team:${team}`));
   assert.ok(!hears('bob', `app:${id('ann')}`) && !hears('cat', `app-team:${team}`));
+});
+
+test('live names only topics of the caller\'s own, and a project may serve them elsewhere', { skip }, () => {
+  const ann = id('ann');
+  const live = (given: object) => `select public.sf_api_live('${JSON.stringify(given)}')`;
+  const claims = { exp: 2000000000 };
+  const all = { machine: machine('ann'), replies: true, screen: 'one' };
+  assert.deepEqual(JSON.parse(pg.as(ann, live(all), claims)), { expires: '2033-05-18T03:33:20+00:00', topics: { machine: `sf:${machine('ann')}`, replies: `sf-replies:${ann}`, screen: `sf-screen:${ann}:one` } });
+  assert.match(pg.tryAs(id('bob'), live(all), claims).error ?? '', /not yours/);
+  assert.match(pg.tryAs(id('bob'), live(all).replace('sf_api_live', 'sf_live_for'), claims).error ?? '', /not yours/);
+  assert.match(pg.tryAs(ann, live(all).replace('sf_api_live', 'sf_live_for'), { ...claims, session_id: randomUUID() }).error ?? '', /sign-in was ended/);
+  assert.match(pg.tryAs(ann, `select public.sf_tell('[]')`).error ?? '', /permission denied/);
+
+  pg.sql(`create schema if not exists sf_private; create table public.told (notices jsonb);
+    create function sf_private.live(topics jsonb) returns jsonb language sql as $$ select '{"url":"wss://live.test","ticket":"t"}'::jsonb $$;
+    create function sf_private.tell(notices jsonb) returns boolean language sql as $$ insert into public.told values (notices); select true $$;`);
+  try {
+    nudges();
+    assert.deepEqual(JSON.parse(pg.as(ann, live({ replies: true }), claims)), { expires: '2033-05-18T03:33:20+00:00', topics: { replies: `sf-replies:${ann}` }, url: 'wss://live.test', ticket: 't' });
+    pg.sql(`update public.sf_sessions set line_count = coalesce(line_count, 0) + 1 where id = 'shared'`);
+    const team = pg.sql(`select id from public.sf_teams where name = 'acme'`);
+    const told = JSON.parse(pg.sql('select notices from public.told')).sort((a: any, b: any) => a.topic.localeCompare(b.topic));
+    told.forEach((n: any) => n.to.sort());
+    assert.deepEqual(told, [
+      { to: [ann], topic: `app:${ann}`, event: 'moved', payload: { sessions: ['shared'] } },
+      { to: [ann, id('bob')].sort(), topic: `app-team:${team}`, event: 'moved', payload: {} },
+    ].sort((a, b) => a.topic.localeCompare(b.topic)));
+    assert.deepEqual(nudges(), [], 'what it says true to goes nowhere else');
+    pg.sql(`create or replace function sf_private.tell(notices jsonb) returns boolean language sql as $$ select false $$;
+      update public.sf_sessions set line_count = line_count + 1 where id = 'own'`);
+    assert.equal(nudges().length, 1);
+  } finally {
+    pg.sql('drop function sf_private.live(jsonb); drop function sf_private.tell(jsonb); drop table public.told');
+  }
 });
 
 test('the map of who may do what: the whole team for its Owner, nothing for someone outside', { skip }, () => {

@@ -147,7 +147,7 @@ export async function functionsProvider(db: Database): Promise<Provider> {
     if (!who) return say(401, { code: 'PGRST301', message: 'JWSError' });
     if (who.until < Date.now()) return say(401, { code: 'PGRST303', message: 'JWT expired', details: null, hint: null });
     const trace = req.headers.traceparent;
-    const got = await db.call(fn, raw.toString(), { sub: who.person.id, email: who.person.email, session_id: who.session }, trace ? { traceparent: trace } : {});
+    const got = await db.call(fn, raw.toString(), { sub: who.person.id, email: who.person.email, session_id: who.session, exp: Math.floor(who.until / 1000) }, trace ? { traceparent: trace } : {});
     const back: Record<string, string> = trace ? { traceparent: String(trace) } : {};
     if (got.out !== undefined) return say(Number(got.status || 200), got.out, back);
     if (!got.detail?.startsWith('{')) return say(got.message?.includes('invalid input syntax for type json') ? 400 : 500, { code: '22P02', message: got.message });

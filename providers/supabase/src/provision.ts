@@ -24,7 +24,7 @@ export type Fetch = typeof fetch;
  * with any change to this folder's database or functions, so that an older package does not take a project back.
  * sf and the web app know no number: they see which operations the provider answers, and ask npm about its package.
  */
-export const SETUP_VERSION = 31;
+export const SETUP_VERSION = 32;
 
 export const AGAIN = 'sf setup --provider supabase';
 
